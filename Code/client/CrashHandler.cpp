@@ -3,6 +3,7 @@
 #include <Games/Skyrim/Watches/BoneHold.h>
 #include <Games/Skyrim/Watches/EyeBoneWatch.h>
 #include <BranchInfo.h>
+#include <BSSpinLock.h>
 #include "CrashHandler.h"
 #include <DbgHelp.h>
 #include <Windows.h>
@@ -1131,6 +1132,39 @@ void LogHealth(const int64_t aSinceBeatMs) noexcept
                  cHaveMemory ? counters.WorkingSetSize / (1024 * 1024) : 0, CountThreads(), aSinceBeatMs);
 }
 
+#ifdef SKYRIMVR
+// TEMPORARY: the lock SkyrimVM::Freeze takes before a save or a load, to name its holder in a freeze.
+// It is a static of the game (VR 1.4.15).
+// The main loop takes it for each frame when its try-lock succeeds, and releases it near the frame's end.
+constexpr uintptr_t kScriptLockRva = 0x34229F8;
+
+/**
+ * Log which thread holds the lock that a save waits for before it freezes the scripts, and how many times.
+ * The lock is only read, never taken, so this cannot block on a stuck game.
+ *
+ * @param aMainThreadId The game's main thread, logged beside the holder to compare the two.
+ */
+void LogScriptLockHolder(const DWORD aMainThreadId) noexcept
+{
+    BSSpinLock lock{}; // a copy to read; never locked or unlocked
+    SIZE_T copied = 0;
+    const auto* pLock = reinterpret_cast<LPCVOID>(kGameImageBase + kScriptLockRva);
+    if (!ReadProcessMemory(GetCurrentProcess(), pLock, &lock, sizeof(lock), &copied) || copied != sizeof(lock))
+    {
+        spdlog::error("FreezeWatchdog: the script freeze lock could not be read");
+        return;
+    }
+    const uint32_t cOwner = lock.OwningThread;
+    const long cCount = lock.LockCount;
+    spdlog::error("FreezeWatchdog: the script freeze lock is held by thread {}, count {} (the main thread is {})", cOwner, cCount, aMainThreadId);
+}
+#endif
+
+/**
+ * Watch the game's frames from a thread of its own, and log where the game is when they stop or slow down.
+ *
+ * @return Never returns.
+ */
 DWORD WINAPI WatchdogMain(LPVOID) noexcept
 {
     int64_t nextHealthMs = NowMs() + 30000;
@@ -1223,6 +1257,9 @@ DWORD WINAPI WatchdogMain(LPVOID) noexcept
         const DWORD cUpdate = s_updateThreadId.load(std::memory_order_relaxed);
         if (cUpdate != cMain)
             LogThread("thread that last ran our update", cUpdate);
+#ifdef SKYRIMVR
+        LogScriptLockHolder(cMain);
+#endif
 
         // Every thread's stack, once per stall: a main thread waiting says nothing about what it waits for.
         // The newest is freeze.small.dmp; a few earlier ones are kept under their own time, so freezes never fill the folder.
