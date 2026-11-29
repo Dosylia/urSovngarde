@@ -1225,10 +1225,11 @@ DWORD WINAPI WatchdogMain(LPVOID) noexcept
             LogThread("thread that last ran our update", cUpdate);
 
         // Every thread's stack, once per stall: a main thread waiting says nothing about what it waits for.
-        // One file, overwritten by the next freeze, so freezes never fill the folder.
+        // The newest is freeze.small.dmp; a few earlier ones are kept under their own time, so freezes never fill the folder.
         if (reportsForBeat == 1)
         {
             const auto cPath = TiltedPhoques::GetPath() / "logs" / "freeze.small.dmp";
+            SmallDump::KeepEarlierFreeze(cPath);
             DWORD error = 0;
             // No size target: past it only the writing thread's stack is kept, and that is this watchdog's.
             if (const uint64_t cSize = SmallDump::Write(cPath, nullptr, nullptr, error, nullptr, UINT64_MAX))

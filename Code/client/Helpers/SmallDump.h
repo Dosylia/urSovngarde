@@ -11,6 +11,7 @@
 #include <DbgHelp.h>
 
 #include <algorithm>
+#include <cwchar>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -23,6 +24,20 @@ constexpr size_t cKeep = 3;
 inline bool IsSmallDumpName(const std::wstring& acName) noexcept
 {
     return acName.rfind(L"crash_UTC_", 0) == 0 && acName.size() > 10 && acName.ends_with(L".small.dmp");
+}
+
+// Freeze dumps kept besides freeze.small.dmp, about 5 MB each.
+constexpr size_t cKeepEarlierFreezes = 5;
+
+/**
+ * Check whether a file name is that of an earlier freeze's dump.
+ *
+ * @param acName The file name, without its folder.
+ * @return True for freeze_UTC_<time>.small.dmp.
+ */
+inline bool IsEarlierFreezeName(const std::wstring& acName) noexcept
+{
+    return acName.rfind(L"freeze_UTC_", 0) == 0 && acName.ends_with(L".small.dmp");
 }
 
 // Crash reports only carry small dumps under 4 MB; above this a dump is written again with fewer stacks.
@@ -131,22 +146,60 @@ inline uint64_t Write(const std::filesystem::path& acPath, PEXCEPTION_POINTERS a
     return detail::WriteOnce(acPath, apInfo, pass, aError);
 }
 
-// Keeps the newest `cKeep` small dumps in `acFolder` and deletes the others (never any other file).
-inline void Prune(const std::filesystem::path& acFolder) noexcept
+/**
+ * Delete the oldest dumps of one kind in a folder, and no other file.
+ * The UTC time in their names sorts them.
+ *
+ * @param acFolder The folder.
+ * @param apIsKind True for the file names of that kind.
+ * @param aKeep How many of the newest stay.
+ */
+inline void PruneOldest(const std::filesystem::path& acFolder, bool (*apIsKind)(const std::wstring&) noexcept, const size_t aKeep) noexcept
 {
     std::error_code ec;
     std::vector<std::filesystem::path> dumps;
     for (const auto& entry : std::filesystem::directory_iterator(acFolder, ec))
     {
-        if (entry.is_regular_file(ec) && IsSmallDumpName(entry.path().filename().wstring()))
+        if (entry.is_regular_file(ec) && apIsKind(entry.path().filename().wstring()))
             dumps.push_back(entry.path());
     }
-    // The UTC stamp in the name sorts by time.
     std::sort(dumps.begin(), dumps.end());
-    while (dumps.size() > cKeep)
+    while (dumps.size() > aKeep)
     {
         std::filesystem::remove(dumps.front(), ec);
         dumps.erase(dumps.begin());
     }
+}
+
+/**
+ * Delete the oldest crash dumps in a folder, so that the newest `cKeep` stay, and no other file.
+ *
+ * @param acFolder The folder.
+ */
+inline void Prune(const std::filesystem::path& acFolder) noexcept
+{
+    PruneOldest(acFolder, &IsSmallDumpName, cKeep);
+}
+
+/**
+ * Rename the last freeze's dump after the time it was written, so that the next one does not overwrite it.
+ * Only the newest `cKeepEarlierFreezes` renamed dumps are kept.
+ * Does nothing when there is no dump.
+ *
+ * @param acDump The dump the next freeze is about to be written to.
+ */
+inline void KeepEarlierFreeze(const std::filesystem::path& acDump) noexcept
+{
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    SYSTEMTIME written{};
+    if (!GetFileAttributesExW(acDump.c_str(), GetFileExInfoStandard, &data) || !FileTimeToSystemTime(&data.ftLastWriteTime, &written))
+        return;
+
+    wchar_t name[64]{};
+    swprintf_s(name, L"freeze_UTC_%04u-%02u-%02u_%02u-%02u-%02u.small.dmp", written.wYear, written.wMonth, written.wDay, written.wHour, written.wMinute,
+               written.wSecond);
+    std::error_code ec;
+    std::filesystem::rename(acDump, acDump.parent_path() / name, ec);
+    PruneOldest(acDump.parent_path(), &IsEarlierFreezeName, cKeepEarlierFreezes);
 }
 } // namespace SmallDump

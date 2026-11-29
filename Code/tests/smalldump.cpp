@@ -79,3 +79,26 @@ TEST_CASE("A small crash dump is a real minidump and stays small", "[smalldump]"
     }
     std::filesystem::remove_all(folder);
 }
+
+TEST_CASE("A freeze dump is kept when the next freeze comes", "[smalldump]")
+{
+    const auto folder = std::filesystem::temp_directory_path() / L"tp-freezedump-test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    const auto newest = folder / L"freeze.small.dmp";
+    for (int day = 1; day <= 5; ++day)
+        std::ofstream(folder / (L"freeze_UTC_2026-01-0" + std::to_wstring(day) + L"_08-00-00.small.dmp")) << "x";
+    std::ofstream(newest) << "x";
+
+    SmallDump::KeepEarlierFreeze(newest);
+
+    CHECK_FALSE(std::filesystem::exists(newest));
+    // Five earlier ones stay: the oldest made room for the one just renamed.
+    CHECK_FALSE(std::filesystem::exists(folder / L"freeze_UTC_2026-01-01_08-00-00.small.dmp"));
+    CHECK(std::filesystem::exists(folder / L"freeze_UTC_2026-01-02_08-00-00.small.dmp"));
+    size_t left = 0;
+    for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator(folder))
+        ++left;
+    CHECK(left == SmallDump::cKeepEarlierFreezes);
+    std::filesystem::remove_all(folder);
+}

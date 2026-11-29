@@ -677,7 +677,9 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       `FreezeWatchdog` at 16:23:26 and 16:24:55 (`no frame of ours for 25 s`), with stalls before each; the main thread waiting in the game with hdtsmp64.dll (HDT-SMP) and AccuratePenetration.dll in its stack; both recovered.
       From 16:22:42 to 16:24:30 player 1's game sent Aela's (1A697) `equips 0:1397D` with count 100 about 25 to 30 times a second (paused during the first freeze, stopped when the second began); player 2's game received it 2101 times and logged `RemoveAllItems: 1A697 holds 101 of item 1397D in extra data but counts 100`.
       Candidate, not shown: each equip makes HDT-SMP rebuild her physics. Why the equip repeats (the 101 against 100 count, our equipment check, her AI) is not read yet.
-      The dumps are lost: the watchdog writes every dump to the same `freeze.small.dmp`, and a loading screen at 16:35 overwrote both; dumps need a time in their name.
+      The dumps are lost: the watchdog wrote every dump to the same `freeze.small.dmp`, and a loading screen at 16:35 overwrote both.
+      Since build v1.9.83-4-ge0dcf44b-dirty.8736182 (client on C:\Fus_new, not seen in play) the newest freeze is still `freeze.small.dmp`, and the five before it are kept beside it as `freeze_UTC_<time>.small.dmp` (`SmallDump::KeepEarlierFreeze`, unit test `[smalldump]`).
+      Reports and `collect-logs` still carry the newest only: read the earlier ones in the player's `logs` folder.
 - [ ] **Player 1 bumped into an NPC there only for player 2** (play 2026-11-21 16:36 on MGO, bfe1cd00, around a loading screen). Not read yet.
       In player 1's log that second: player 2's previous copy FF001FCF disabled and held 60 s (9 handles still on it), copy FF001FF4 `came back with its cell after its removal; ... switched off`, and wolf copy FF001FF5 standing in for reference DC556 not loaded there. Which one, if any, player 1 bumped into is not known; the time may be player 2's clock (2 s ahead).
 - [ ] **Player 2's game slowed to 6 fps and froze for a moment near the cart fight** (play 2026-11-21 14:12 to 14:17 on MGO, 8825f9f).
