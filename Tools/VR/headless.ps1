@@ -216,6 +216,48 @@ function Close-RigMo2 {
     catch { $rigMo2 | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } }
 }
 
+# Mod Organizer leaves plugin_loadcheck.tmp when it was ended while loading a plugin, and asks about that plugin at its next start.
+# Nobody answers that question on the rig, so with no Mod Organizer of this instance running, the mark is removed: the plugin loads as usual.
+function Clear-StalePluginCheck {
+    $mark = Join-Path $fusRoot 'plugin_loadcheck.tmp'
+    if (-not (Test-Path -LiteralPath $mark) -or @(Get-Mo2Processes | Where-Object { $_.Own }).Count -gt 0) { return }
+    # The mark lists each plugin as it loads; the last one is the plugin it was loading when it was ended.
+    $lastLoaded = @(Get-Content -LiteralPath $mark -ErrorAction SilentlyContinue | Where-Object { $_.Trim() }) | Select-Object -Last 1
+    $plugin = if ($lastLoaded) { Split-Path -Leaf $lastLoaded.Trim() } else { '?' }
+    Remove-Item -LiteralPath $mark -Force
+    Write-Host "Mod Organizer was ended while loading its plugin '$plugin' last time; the question it would ask about it is cleared." -ForegroundColor Yellow
+}
+
+# The dialogs this instance's Mod Organizer shows, as "title: text and buttons" (its main window left out).
+# They tell why the game did not start: a plugin error, a launch Windows refused.
+# Every named element is read, since a dialog's text can be a text element or a plain pane.
+function Get-Mo2Dialogs {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $automation = [System.Windows.Automation.AutomationElement]
+    $everything = [System.Windows.Automation.Condition]::TrueCondition
+    $maxChars = 400
+    foreach ($entry in @(Get-Mo2Processes | Where-Object { $_.Own })) {
+        $ofProcess = New-Object System.Windows.Automation.PropertyCondition($automation::ProcessIdProperty, [int]$entry.Id)
+        foreach ($window in $automation::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $ofProcess)) {
+            # The main window is titled "<game> - Mod Organizer v2.5.2"; its mod list would be read element by element.
+            if ($window.Current.Name -match 'Mod Organizer v\d') { continue }
+            $text = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $everything) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' / '
+            if ($text) { "$($window.Current.Name): $($text.Substring(0, [Math]::Min($maxChars, $text.Length)))" }
+        }
+    }
+}
+
+# The wait for the game to start, which names what Mod Organizer shows when it runs out.
+function Wait-GameStart {
+    try { Wait-Until { Get-Health } 180 'DevBench to answer (the game to start)' }
+    catch {
+        $timeout = $_
+        $dialogs = @(try { Get-Mo2Dialogs } catch { })
+        if ($dialogs.Count -eq 0) { throw $timeout }
+        throw "$($timeout.Exception.Message) Mod Organizer shows: $($dialogs -join ' | ')"
+    }
+}
+
 # The rig's frame rate: SteamVR's null headset draws into a desktop window, so the game runs at the monitors' refresh
 # rate (the fastest one), not at the headset's 90 Hz. HIGGS splits Havok's step by it: two steps a frame below 70 fps,
 # as for the players near 45, and one above. A monitor left at 100 Hz makes a rig run that physics and timing tests
@@ -517,6 +559,7 @@ try {
 
     # The player's own Mod Organizer is used as it is; with only another instance's running (the flat rig's), this one starts beside it.
     Close-RigMo2
+    Clear-StalePluginCheck
     $mo2Running = @(Get-Mo2Processes)
     $ownPrimary = @($mo2Running | Where-Object { $_.Own -and -not $_.Multiple })
     $mo2Options = if ($mo2Running.Count -gt 0 -and $ownPrimary.Count -eq 0) { '--multiple ' } else { '' }
@@ -526,7 +569,7 @@ try {
         Start-Process -FilePath $mo2 -ArgumentList "${mo2Options}run `"$python`" -a `"$anchor`""
     }
     else { Start-Process -FilePath $mo2 -ArgumentList "${mo2Options}`"moshortcut://:$mo2Shortcut`"" }
-    Wait-Until { Get-Health } 180 'DevBench to answer (the game to start)'
+    Wait-GameStart
 
     Wait-Until { (Invoke-Tool 'menu' @{ action = 'list' }).openMenus -contains 'Main Menu' } $MenuTimeout 'the main menu' -NeedsGame
 
