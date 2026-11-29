@@ -1,0 +1,65 @@
+# Copies of ours, one of them dead, that the server removes while the game still holds them, as the start leaves this game's loaded cells: where they stand as they are switched off, and how they leave the waiting list.
+#
+#   python Tools\VR\live-check.py live-copy-grid-edge
+#   python Tools\VR\live-check.py --expect-fail live-copy-grid-edge     on a build without the diagnostic: must be RED, its CopyOff lines without the copy's place
+#
+# A diagnostic run: the place in the client's CopyOff lines, and its CopyWait lines, are what it is for.
+# In the crash the server removed a dead copy the game still held; it was switched off, and 11 ms later the game's movement code read it deleted (SkyrimVR.exe+0x714EB2).
+# Here two bears of this bot's stand at the start, cell (34, -9), and the bot kills one; the player steps four cells north, as in live-range-centre.
+# The game moves its centre only once the player is two cells from it: to (34, -7) at the second step, to (34, -5) at the fourth, and the start then leaves its loaded cells.
+# The server then removes the bears from this game while the game still holds them (`Temporary Remote Held ...; the server removed it`), which a build without the diagnostic logs too.
+# The removal with a copy's 3D still on (`CopyPlace:`) is not reached here: the copies lose their 3D with their cell.
+# A "CopyWait: ... found marked deleted" soon after the dead bear's CopyOff means the game deletes such a copy itself.
+# A "Temporary Remote Deleted ...: the game let go of it" about 60 s after it means it did not.
+log live copy grid edge
+waitfor connected 45
+collect spawn death
+expect known me
+waitfor known other 40
+wait 3
+stay
+
+log -- two bears of this bot's at the start, one of them killed
+npc temp 23A8A
+npc temp 23A8A
+waitfor owned == 2 30
+wait 8
+log REQUIRE atleast 2 Spawn Actor: FF\w+, and NPC .*[Bb]ear
+log DO logmark
+npclife dead 0
+wait 6
+log DO god on
+wait 2
+
+log -- the player steps four cells north, each time just past the cell's edge, as by walking
+log DO console player.setpos z -4500
+log DO console player.setpos y -32468
+wait 6
+log DO console player.setpos z -4500
+log DO console player.setpos y -28372
+wait 6
+log DO console player.setpos z -4500
+log DO console player.setpos y -24276
+wait 6
+log DO console player.setpos z -4500
+log DO console player.setpos y -20180
+wait 12
+# Any centre from (34, -6) on leaves the start out of the loaded cells.
+log REQUIRE logged Grid change: reporting centre \(34, -[456]\)
+log REQUIRE logged Temporary Remote Held \w+: \d+ handle\(s\) still on it, disabled and queued \(\d+ of \d+ slots used\); the server removed it
+log CHECK logged CopyOff: \w+ switched off at the start of a frame, on the main thread; .*; cell \w+, attached \w+, in high process \w+, dead or dying true, -?\d+ units from the player
+log CHECK logged CopyOff: \w+ switched off at the start of a frame, on the main thread; .*; cell \w+, attached \w+, in high process \w+, dead or dying false, -?\d+ units from the player
+log CHECK game alive
+
+log -- each removed copy waits 60 s: the game lets go of it, or gets rid of it itself
+wait 65
+log CHECK logged (CopyWait: \w+ \(queued by server\) found .* ms after it was queued|Temporary Remote Deleted \w+: )
+log CHECK game alive
+
+log -- back to the start
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 10
+log DO god off
+wait 2
+log done
+stop

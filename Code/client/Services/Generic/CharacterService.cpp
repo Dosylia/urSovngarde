@@ -18,6 +18,7 @@
 #include <Copies/RecentModelChanges.h>
 #include <Copies/SceneLines.h>
 #include <Copies/FrameStartSwitchOff.h>
+#include <Copies/CopyRemovalDiag.h>
 #include <CrashHandler.h>
 #include <unordered_set>
 #include <Copies/CopyRemovalPolicy.h>
@@ -404,14 +405,29 @@ TiltedPhoques::Map<uint32_t, uint32_t> s_lastConnectionCopies;
 // Removed copies the game still holds handles on: disabled, and freed once the game lets go (CopyRemovalPolicy.h).
 // The list never holds more than kMaxWaiting, whatever the game does, so copies cannot pile up.
 // RecentDeletes records every deletion, so the crash handler can tell when a register points at a freed copy.
+/** A removed copy on the waiting list. */
 struct WaitingCopy
 {
     uint32_t FormId{};
     uint32_t Handle{}; // tells this copy from a later actor on the same form id
     std::chrono::steady_clock::time_point QueuedAt{};
+    CopyRemovalDiag::RemovalPath QueuedBy{}; // TEMPORARY: the removal that queued it, for the CopyWait line
 };
 
 TiltedPhoques::Vector<WaitingCopy> s_waitingCopies;
+
+/**
+ * Put a removed copy on the waiting list: it is queued to be switched off at the start of the next frame, and freed once the game lets go of it (RunWaitingCopies).
+ *
+ * @param apActor The copy; never null.
+ * @param aFormId Its form id.
+ * @param aQueuedBy The removal that queues it.
+ */
+void QueueWaitingCopy(const Actor* apActor, const uint32_t aFormId, const CopyRemovalDiag::RemovalPath aQueuedBy) noexcept
+{
+    FrameStartSwitchOff::Queue(apActor);
+    s_waitingCopies.push_back(WaitingCopy{aFormId, apActor->GetHandle().handle.iBits, std::chrono::steady_clock::now(), aQueuedBy});
+}
 
 // The waiting entry of that actor, by handle as well as id, or null when it is not waiting to be freed.
 WaitingCopy* FindWaitingCopy(const Actor* apActor) noexcept
@@ -720,13 +736,15 @@ void RunWaitingCopies() noexcept
     {
         // By handle: the game reuses a freed form id, and an id lookup would then free the actor that has it now.
         Actor* pActor = Cast<Actor>(TESObjectREFR::GetByHandle(waiting.Handle));
+        const uint32_t waitedMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - waiting.QueuedAt).count());
         if (!pActor || pActor->IsDeleted() || !pActor->IsTemporary())
         {
+            // TEMPORARY: which waiting copies are found gone, and how soon after they were queued (live-copy-grid-edge).
+            CopyRemovalDiag::LogGoneWhileWaiting(waiting.FormId, pActor, waiting.QueuedBy, waitedMs);
             CopyRegistry::ForgetOwnCopy(waiting.FormId);
             continue; // gone already, which is the outcome we wanted
         }
 
-        const auto waitedMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - waiting.QueuedAt).count());
         const bool overBound = stillWaiting.size() >= CopyRemovalPolicy::kMaxWaiting;
         const uint32_t handles = OutstandingHandles(pActor);
         const auto reason = CopyRemovalPolicy::ReleaseReason(handles, waitedMs, overBound);
@@ -1381,10 +1399,12 @@ void CharacterService::DisableQueuedCopies() noexcept
         pActor->Disable();
 #ifdef SKYRIMVR
         const char* cpLanded = pActor->IsDisabled() ? "disabled at once" : "the disable not landed yet";
+        // TEMPORARY: where the copy stands as it is switched off (live-copy-grid-edge).
+        const std::string cPlace = CopyRemovalDiag::DescribePlace(pActor);
         if (const uint32_t cThread = GetCurrentThreadId(); cThread == GameMainThreadId())
-            spdlog::info("CopyOff: {:X} switched off at the start of a frame, on the main thread; {}", pActor->formID, cpLanded);
+            spdlog::info("CopyOff: {:X} switched off at the start of a frame, on the main thread; {}; {}", pActor->formID, cpLanded, cPlace);
         else
-            spdlog::info("CopyOff: {:X} switched off at the start of a frame, on thread {}; {}", pActor->formID, cThread, cpLanded);
+            spdlog::info("CopyOff: {:X} switched off at the start of a frame, on thread {}; {}; {}", pActor->formID, cThread, cpLanded, cPlace);
 #endif
     }
 }
@@ -1431,8 +1451,7 @@ void CharacterService::DeleteTempActor(const uint32_t aFormId) noexcept
         {
             spdlog::info("Temporary Remote Held {:X}: {} handle(s) still on it, disabled and queued ({} of {} slots used); the server removed it",
                          aFormId, handles, s_waitingCopies.size() + 1, CopyRemovalPolicy::kMaxWaiting);
-            FrameStartSwitchOff::Queue(pActor);
-            s_waitingCopies.push_back(WaitingCopy{aFormId, pActor->GetHandle().handle.iBits, std::chrono::steady_clock::now()});
+            QueueWaitingCopy(pActor, aFormId, CopyRemovalDiag::RemovalPath::Server);
             ReleaseGhostOf(aFormId);
             return;
         }
@@ -1657,8 +1676,7 @@ void CharacterService::OnConnected(const ConnectedEvent& acConnectedEvent) const
                 {
                     spdlog::info("Leftover copy {:X} from the last connection: {} handle(s) still on it, disabled and queued ({} of {} slots used)",
                                  formIdComponent.Id, handles, s_waitingCopies.size() + 1, CopyRemovalPolicy::kMaxWaiting);
-                    FrameStartSwitchOff::Queue(pActor);
-                    s_waitingCopies.push_back(WaitingCopy{formIdComponent.Id, pActor->GetHandle().handle.iBits, std::chrono::steady_clock::now()});
+                    QueueWaitingCopy(pActor, formIdComponent.Id, CopyRemovalDiag::RemovalPath::Leftover);
                 }
                 else
                 {
@@ -3817,6 +3835,10 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
                          pPlayer ? glm::distance(static_cast<glm::vec3>(pSeen->position), static_cast<glm::vec3>(pPlayer->position)) : -1.f, pCell ? pCell->formID : 0,
                          pCell && pCell->IsAttached(), pSeen->IsDisabled(), pSeen->flags);
         }
+
+        // TEMPORARY: where a copy of ours stands when it is removed with its 3D (live-copy-grid-edge).
+        if (pSeen && !cGameMade && !pSeen->IsDeleted() && pSeen->GetNiNode())
+            CopyRemovalDiag::LogRemovedWith3D(pSeen);
     }
 
     if (m_world.all_of<RemoteComponent>(aEntity))
@@ -3882,8 +3904,7 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
                                  aFormId, handles, s_waitingCopies.size() + 1, CopyRemovalPolicy::kMaxWaiting);
 
                     // Disabled, not freed: silent, no AI, not drawn, and nothing dangling.
-                    FrameStartSwitchOff::Queue(pActor);
-                    s_waitingCopies.push_back(WaitingCopy{aFormId, pActor->GetHandle().handle.iBits, std::chrono::steady_clock::now()});
+                    QueueWaitingCopy(pActor, aFormId, CopyRemovalDiag::RemovalPath::Discovery);
                     ReleaseGhostOf(aFormId);
                     DeleteRemoteEntityComponents(aEntity);
 
