@@ -6,7 +6,7 @@
     python Tools/VR/live-check.py --expect-fail live-x   on a build without the fix live-x guards: it must fail
     powershell -File Tools/VR/run-live.ps1         the same, with the game brought up before and down after
 
-Each script ends with one verdict, also appended to the history file (toolbox test-history/live.jsonl, with the
+Each script ends with one verdict, also appended to the history file (the one LIVE_CHECK_HISTORY names, else build/live-history.jsonl, with the
 build, the rig's frame rate and the bot's fake network): ok; FAILED (a check failed); INVALID (a `log REQUIRE`
 precondition did not hold, or the bot warned that a line could not do its part, such as "nobody to hit": the run
 proves nothing either way); INCONCLUSIVE (nothing failed, but a check found nothing to judge and said SKIPPED);
@@ -139,10 +139,10 @@ Each result in the history carries the modlist and the Mod Organizer profile it 
 
 Checks are asked while the script carries on, so a script puts a wait after each group of them.
 """
-import io, json, math, os, queue, re, shutil, subprocess, sys, threading, time, urllib.request
+import hashlib, io, json, math, os, queue, re, shutil, subprocess, sys, threading, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pcfolders import client_dir, fus_root, pc_folder  # noqa: E402
+from pcfolders import client_dir, fus_root  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 RELEASE = os.path.join(ROOT, 'build', 'windows', 'x64', 'release')
@@ -157,7 +157,7 @@ SHOTS = os.path.join(RELEASE, 'logs', 'shots')
 CAPTURES = os.path.join(FUS_ROOT, 'overwrite', 'SKSE', 'Plugins', 'devbench', 'captures')   # where MO2 puts what DevBench writes under Data
 
 # The default suite (--all, --list, run-live.ps1): the tests that count, each shown RED on a build without its fix and ok
-# with it (test-history/live.jsonl), and the basics they stand on. A test joins once it has both; every other script
+# with it (in the history file), and the basics they stand on. A test joins once it has both; every other script
 # runs by name. Rebuilt 2026-10-31: the old list held 8 of the 39 proven tests, and 13 scripts nobody had run in two weeks.
 # Order matters: live-teleport-far leaves the player at the far end of the map, and live-world-object brings it back.
 ALL = ['live-copy', 'live-npc', 'live-walk', 'live-equip',
@@ -538,8 +538,8 @@ def setup():
 
 
 SETUP = setup()
-# The run history: LIVE_CHECK_HISTORY, else the test history of this PC's toolbox, else the old toolbox beside the repo.
-HISTORY = os.environ.get('LIVE_CHECK_HISTORY') or os.path.join(pc_folder('toolbox') or os.path.join(os.path.dirname(ROOT), 'TiltedEvolution-toolbox'), 'test-history', 'live.jsonl')
+# Where each run's verdict is kept: the file LIVE_CHECK_HISTORY names (set on the rig's PC), else one in the build folder.
+HISTORY = os.environ.get('LIVE_CHECK_HISTORY') or os.path.join(ROOT, 'build', 'live-history.jsonl')
 
 
 def record(entry):
@@ -2561,10 +2561,13 @@ def main():
         return 2
 
     # Scripts are tracked in Code/bot/scripts; the bot reads them from the release folder.
+    # Each run records its script's hash, so a script edited between two runs on one build is not taken for a flaky test.
     src = os.path.join(ROOT, 'Code', 'bot', 'scripts')
+    script_hashes = {}
     for name in scripts:
         with io.open(os.path.join(src, name + '.txt'), 'rb') as f:
             data = f.read()
+        script_hashes[name] = hashlib.sha1(data).hexdigest()[:12]
         with io.open(os.path.join(RELEASE, 'scripts', name + '.txt'), 'wb') as f:
             f.write(data)
 
@@ -2598,7 +2601,7 @@ def main():
         except Exception:
             table.append((name, 0, 0, 'NOT RUN: the game is gone'))
             failed += 1
-            record({'time': started, 'script': name, 'verdict': 'not run', 'note': 'the game is gone', 'expect_fail': expect_fail})
+            record({'time': started, 'script': name, 'script_hash': script_hashes[name], 'verdict': 'not run', 'note': 'the game is gone', 'expect_fail': expect_fail})
             continue
         run = Run(name)
         results = run.run()
@@ -2611,7 +2614,7 @@ def main():
         shots += run.shots
         lines = session_lines()
         fps, network = run_conditions(lines[getattr(run, 'log_start', 0):], getattr(run, 'bot_env', os.environ))
-        record({'time': started, 'script': name, 'build': client_build(lines), 'verdict': kind, 'expect_fail': expect_fail,
+        record({'time': started, 'script': name, 'script_hash': script_hashes[name], 'build': client_build(lines), 'verdict': kind, 'expect_fail': expect_fail,
                 'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
                 'checks': [{'result': 'skip' if ok is None else ('pass' if ok else 'fail'), 'check': text, 'detail': str(detail)[:300]}
                            for ok, text, detail in results]})
