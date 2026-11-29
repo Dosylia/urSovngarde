@@ -137,6 +137,24 @@ String ReviverName(const PartyService& acParty, const uint32_t aReviverId) noexc
     const auto cName = cPlayers.find(aReviverId);
     return cName != cPlayers.end() ? cName->second : String("A party member");
 }
+
+/**
+ * Tell whether a cell is the room Skyrim VR keeps the player in at its main menu (VRPlayroom01).
+ * The game can connect from there, but it is no place to respawn: a respawn there crashed the game a second later.
+ *
+ * @param apCell The cell; null is not the room.
+ * @return True for the main menu's room; always false outside VR.
+ */
+bool IsMainMenuRoom([[maybe_unused]] const TESObjectCELL* apCell) noexcept
+{
+#ifdef SKYRIMVR
+    // SkyrimVR.esm always loads sixth, after Skyrim, Update and the three add-ons.
+    constexpr uint32_t cMainMenuRoom = 0x50008D4;
+    return apCell && apCell->formID == cMainMenuRoom;
+#else
+    return false;
+#endif
+}
 } // namespace
 
 #ifdef SKYRIMVR
@@ -525,6 +543,9 @@ void PlayerService::OnPartyLeftEvent(const PartyLeftEvent& acEvent) noexcept
 
 // The respawn steps are timed with a steady clock, not frame deltas, so a stutter cannot leave the camera stuck.
 // Upstream fix for issue #878.
+/**
+ * @brief Takes the player from down to revived or respawned: waits for a revive, then fades and respawns.
+ */
 void PlayerService::RunRespawnUpdates() noexcept
 {
     if (!m_isDeathSystemEnabled)
@@ -677,6 +698,12 @@ void PlayerService::RunRespawnUpdates() noexcept
             pSafeCell = CellLookup::FindOrLoad(m_world, m_respawnPoint.CellId, m_respawnPoint.WorldSpaceId, m_respawnPoint.Position);
             if (!pSafeCell)
                 spdlog::warn("PlayerService: the safe point's cell is not in this game; respawning at the game's own spot");
+            // A party leader on an older build can still send the main menu's room as their safe point.
+            if (IsMainMenuRoom(pSafeCell))
+            {
+                spdlog::warn("PlayerService: the safe point is the main menu's room; respawning at the game's own spot");
+                pSafeCell = nullptr;
+            }
         }
         pPlayer->RespawnPlayer(pSafeCell, m_respawnPoint.Position);
 
@@ -768,6 +795,10 @@ BSTEventResult PlayerService::OnEvent(const TESLoadGameEvent*, const EventDispat
     return BSTEventResult::kOk;
 }
 
+/**
+ * @brief Records where the player stands as the safe point to respawn at, and sends it to the server.
+ * Records nothing while offline, in combat, down or getting up, or in the main menu's room.
+ */
 void PlayerService::RecordSafePoint() noexcept
 {
     if (!m_transport.IsConnected())
@@ -777,6 +808,12 @@ void PlayerService::RecordSafePoint() noexcept
     TESObjectCELL* pCell = pPlayer ? pPlayer->GetParentCellEx() : nullptr;
     if (!pCell || m_downState != DownState::kUp || m_standingUp || pPlayer->actorState.IsBleedingOut())
         return;
+    // A connection made at the main menu: the room there is not part of the game.
+    if (IsMainMenuRoom(pCell))
+    {
+        spdlog::info("PlayerService: no safe point here, the main menu's room");
+        return;
+    }
     // A fight here would greet the player again as it came back; the last safe point stays.
     if (pPlayer->IsInCombat())
     {

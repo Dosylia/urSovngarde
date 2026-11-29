@@ -70,7 +70,10 @@ private:
      * Also notes every loading screen, which tells a save loaded while down from a bleedout that ended by itself.
      */
     void RunSafePointUpdates() noexcept;
-    //! Here, unless the player is in combat or down; sent to the server.
+    /**
+     * @brief Records where the player stands as the safe point to respawn at, and sends it to the server.
+     * Records nothing while offline, in combat, down or getting up, or in the main menu's room.
+     */
     void RecordSafePoint() noexcept;
     //! Fades out and respawns the player once the screen is black, at that point when known.
     void StartRespawn(const SafePoint& acWhere) noexcept;
