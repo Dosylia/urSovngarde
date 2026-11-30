@@ -2,6 +2,7 @@
 #include <BuildVersion.h>
 
 #include <TiltedOnlineApp.h>
+#include <Games/Skyrim/MainLoop.h>
 
 #include <DInputHook.hpp>
 #include <dinput.h>
@@ -249,9 +250,7 @@ TiltedOnlineApp::~TiltedOnlineApp() = default;
 
 void* TiltedOnlineApp::GetMainAddress() const
 {
-    POINTER_SKYRIMSE(void, winMain, 36544, 36544);
-
-    return winMain.GetPtr();
+    return MainLoop::FindWinMain();
 }
 
 bool TiltedOnlineApp::BeginMain()

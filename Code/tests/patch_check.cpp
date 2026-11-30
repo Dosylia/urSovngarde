@@ -39,9 +39,9 @@ struct Pages
 // Writes "call apTarget" at apAt.
 void PutCall(uint8_t* apAt, const uint8_t* apTarget)
 {
-    apAt[0] = 0xE8;
-    const auto cDisplacement = static_cast<int32_t>(apTarget - (apAt + 5));
-    std::memcpy(apAt + 1, &cDisplacement, sizeof(cDisplacement));
+    apAt[0] = PatchCheck::kCallOpcode;
+    const auto cOffset = static_cast<int32_t>(apTarget - (apAt + PatchCheck::kCallLength));
+    std::memcpy(apAt + PatchCheck::kCallOffsetPosition, &cOffset, sizeof(cOffset));
 }
 } // namespace
 
@@ -66,6 +66,70 @@ TEST_CASE("A patch accepts a call only when it leads to code", "[patchcheck]")
     CHECK_FALSE(PatchCheck::IsCall(pAt));
 
     CHECK_FALSE(PatchCheck::IsCall(nullptr));
+}
+
+TEST_CASE("A call's target is counted from the end of the call", "[patchcheck]")
+{
+    // E8 10 00 00 00 at 0x1000 goes to 0x1000 + 5 + 0x10; E8 FB FF FF FF (-5) goes back to the call itself.
+    const uint8_t cForward[5] = {0xE8, 0x10, 0x00, 0x00, 0x00};
+    const uint8_t cToItself[5] = {0xE8, 0xFB, 0xFF, 0xFF, 0xFF};
+    CHECK(PatchCheck::CallTargetOf(cForward) == reinterpret_cast<uintptr_t>(cForward) + 0x15);
+    CHECK(PatchCheck::CallTargetOf(cToItself) == reinterpret_cast<uintptr_t>(cToItself));
+
+    // The offset alone: +0x10 forward, -5 back; and only E8 starts a relative call.
+    CHECK(PatchCheck::CallOffsetOf(cForward) == 0x10);
+    CHECK(PatchCheck::CallOffsetOf(cToItself) == -5);
+    const uint8_t cJump[5] = {0xE9, 0x10, 0x00, 0x00, 0x00};
+    CHECK(PatchCheck::IsRelativeCall(cForward));
+    CHECK_FALSE(PatchCheck::IsRelativeCall(cJump));
+    CHECK_FALSE(PatchCheck::IsRelativeCall(nullptr));
+}
+
+TEST_CASE("A patch expecting one call takes only that call", "[patchcheck]")
+{
+    Pages pages;
+    REQUIRE(pages.Code());
+    uint8_t* pAt = pages.Code();
+    const uint8_t* pExpected = pages.Code() + 0x100;
+
+    PutCall(pAt, pExpected);
+    CHECK(PatchCheck::IsCallTo(pAt, reinterpret_cast<uintptr_t>(pExpected)));
+    CHECK_FALSE(PatchCheck::IsCallTo(pAt, reinterpret_cast<uintptr_t>(pExpected) + 1));
+
+    // The same offset after a jump is not a call.
+    pAt[0] = 0xE9;
+    CHECK_FALSE(PatchCheck::IsCallTo(pAt, reinterpret_cast<uintptr_t>(pExpected)));
+    CHECK_FALSE(PatchCheck::IsCallTo(nullptr, reinterpret_cast<uintptr_t>(pExpected)));
+}
+
+TEST_CASE("A call swap takes the game's call or another plugin's swap of it, and nothing else", "[patchcheck]")
+{
+    Pages pages;
+    REQUIRE(pages.Code());
+    uint8_t* pAt = pages.Code();
+    // The "game" is the first half of the code page; its second half stands for a plugin's code.
+    const auto cGameBegin = reinterpret_cast<uintptr_t>(pages.Code());
+    const auto cGameEnd = cGameBegin + Pages::cPage / 2;
+    const uint8_t* pMainUpdate = pages.Code() + 0x100;
+
+    PutCall(pAt, pMainUpdate);
+    CHECK(PatchCheck::IsCallToOrSwapped(pAt, pMainUpdate, cGameBegin, cGameEnd));
+
+    // Another plugin swapped the call first: it leads to that plugin's code, outside the game.
+    PutCall(pAt, pages.Code() + Pages::cPage / 2 + 0x40);
+    CHECK(PatchCheck::IsCallToOrSwapped(pAt, pMainUpdate, cGameBegin, cGameEnd));
+
+    // A call to another function of the game is some other call: the offset is wrong for this game.
+    PutCall(pAt, pages.Code() + 0x200);
+    CHECK_FALSE(PatchCheck::IsCallToOrSwapped(pAt, pMainUpdate, cGameBegin, cGameEnd));
+
+    // A call outside the game that does not lead to code is no swap either.
+    PutCall(pAt, pages.Data() + 0x40);
+    CHECK_FALSE(PatchCheck::IsCallToOrSwapped(pAt, pMainUpdate, cGameBegin, cGameEnd));
+
+    // Main::Update's address not known: nothing is taken.
+    PutCall(pAt, pMainUpdate);
+    CHECK_FALSE(PatchCheck::IsCallToOrSwapped(pAt, nullptr, cGameBegin, cGameEnd));
 }
 
 TEST_CASE("A patch accepts only the bytes it expects", "[patchcheck]")

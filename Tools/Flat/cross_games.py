@@ -10,11 +10,11 @@ import urllib.request
 
 
 def game(name, port, root_variable, client_folder):
-    """One rig game: its DevBench address and its client log, found through a user variable naming its Mod Organizer folder."""
+    """One rig game: its Mod Organizer folder (root, named by a user variable), its DevBench address and its client log."""
     root = os.environ.get(root_variable)
     if not root:
         sys.exit('INVALID: set the %s user variable' % root_variable)
-    return {'name': name, 'devbench': 'http://127.0.0.1:%d/api/tool/' % port,
+    return {'name': name, 'root': root, 'devbench': 'http://127.0.0.1:%d/api/tool/' % port,
             'log': os.path.join(root, 'tools', client_folder, 'logs', 'tp_client.log')}
 
 

@@ -108,11 +108,11 @@ void CombatService::FightBack(Actor* apActor, const uint32_t aAttackerPlayerId, 
     }
 
     auto view = m_world.view<FormIdComponent, PlayerComponent>();
-    const auto it = Utils::FindById<PlayerComponent>(view, aAttackerPlayerId);
-    if (!it)
+    const auto cAttackerEntity = Utils::FindById<PlayerComponent>(view, aAttackerPlayerId);
+    if (!cAttackerEntity)
         return;
 
-    Actor* pAttacker = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(*it).Id));
+    Actor* pAttacker = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(*cAttackerEntity).Id));
     if (!pAttacker || pAttacker == apActor)
         return;
 
@@ -172,12 +172,12 @@ void CombatService::OnProjectileLaunchedEvent(const ProjectileLaunchedEvent& acE
 
     uint32_t shooterFormId = acEvent.ShooterID;
     auto view = m_world.view<FormIdComponent, LocalComponent>();
-    const auto shooterEntityIt = Utils::FindByFormId(view, shooterFormId);
+    const auto cShooterEntity = Utils::FindByFormId(view, shooterFormId);
 
-    if (!shooterEntityIt)
+    if (!cShooterEntity)
         return;
 
-    LocalComponent& localComponent = view.get<LocalComponent>(*shooterEntityIt);
+    LocalComponent& localComponent = view.get<LocalComponent>(*cShooterEntity);
 
     ProjectileLaunchRequest request{};
 
@@ -221,15 +221,15 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
     ModSystem& modSystem = World::Get().GetModSystem();
 
     auto remoteView = m_world.view<RemoteComponent, FormIdComponent>();
-    const auto remoteIt = Utils::FindById<RemoteComponent>(remoteView, acMessage.ShooterID);
+    const auto cShooterEntity = Utils::FindById<RemoteComponent>(remoteView, acMessage.ShooterID);
 
-    if (!remoteIt)
+    if (!cShooterEntity)
     {
         spdlog::warn("Shooter with remote id {:X} not found.", acMessage.ShooterID);
         return;
     }
 
-    FormIdComponent formIdComponent = remoteView.get<FormIdComponent>(*remoteIt);
+    FormIdComponent formIdComponent = remoteView.get<FormIdComponent>(*cShooterEntity);
 
     // Not while this game is paused (the journal, the console).
     // A projectile launched into a paused world hangs where it was made, and all of them land at once on unpause.
@@ -257,7 +257,13 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
         return;
     }
 
+    // A projectile needs its shooter: the copy may be gone from this game (unloaded, being replaced) while its id is still known.
     launchData.pShooter = Cast<TESObjectREFR>(TESForm::GetById(formIdComponent.Id));
+    if (!launchData.pShooter)
+    {
+        spdlog::debug("Remote projectile not launched: shooter {:X} is not loaded here", formIdComponent.Id);
+        return;
+    }
 
     launchData.Origin.x = acMessage.OriginX;
     launchData.Origin.y = acMessage.OriginY;
@@ -317,7 +323,7 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
 
     // Another player's arrow: its hit or miss here decides the hit their game reports on this player (the defender's own copy).
     // A spell's hit is their game's alone: it is what the caster's game saw that counts, so a sword blow after it is not the spell.
-    if (result.handle.iBits != 0 && acMessage.SpellID.BaseId == 0 && m_world.all_of<PlayerComponent>(*remoteIt))
+    if (result.handle.iBits != 0 && acMessage.SpellID.BaseId == 0 && m_world.all_of<PlayerComponent>(*cShooterEntity))
         PvpProjectiles::NoteLaunched(formIdComponent.Id);
 
     // Pairs with the sender's "Projectile launch" line: what this side actually launched for a remote shooter.
@@ -347,18 +353,18 @@ void CombatService::OnHitEvent(const HitEvent& acEvent) const noexcept
 
     auto view = m_world.view<FormIdComponent, LocalComponent>(entt::exclude<ObjectComponent>);
 
-    const auto hitteeIt = Utils::FindByFormId(view, acEvent.HitteeId);
+    const auto cHitteeEntity = Utils::FindByFormId(view, acEvent.HitteeId);
 
-    if (!hitteeIt)
+    if (!cHitteeEntity)
     {
         spdlog::warn(__FUNCTION__ ": hittee form id component not found, form id: {:X}", acEvent.HitterId);
         return;
     }
 
-    if (m_world.any_of<CombatComponent>(*hitteeIt))
+    if (m_world.any_of<CombatComponent>(*cHitteeEntity))
         return;
 
-    m_world.emplace_or_replace<CombatComponent>(*hitteeIt, acEvent.HitterId);
+    m_world.emplace_or_replace<CombatComponent>(*cHitteeEntity, acEvent.HitterId);
 
     pHittee->SetCombatTargetEx(pHitter);
 #endif

@@ -153,9 +153,9 @@ void ActorValueService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcep
         return;
 
     auto view = m_world.view<FormIdComponent>();
-    const auto it = Utils::FindById<FormIdComponent>(view, acEvent.FormId);
-    if (it)
-        m_world.remove<ActorValuesComponent>(*it);
+    const auto cActorEntity = Utils::FindById<FormIdComponent>(view, acEvent.FormId);
+    if (cActorEntity)
+        m_world.remove<ActorValuesComponent>(*cActorEntity);
 }
 
 namespace
@@ -173,8 +173,8 @@ TiltedPhoques::Map<uint32_t, CopyRevival> s_copyRevivals;
 bool IsAliveAtOwner(const uint32_t aFormId) noexcept
 {
     auto view = World::Get().view<FormIdComponent, RemoteComponent>();
-    const auto it = Utils::FindByFormId(view, aFormId);
-    return it && !view.get<RemoteComponent>(*it).DeadAtOwner;
+    const auto cActorEntity = Utils::FindByFormId(view, aFormId);
+    return cActorEntity && !view.get<RemoteComponent>(*cActorEntity).DeadAtOwner;
 }
 
 /**
@@ -334,15 +334,15 @@ void ActorValueService::OnHealthChange(const HealthChangeEvent& acEvent) noexcep
 
     auto view = m_world.view<FormIdComponent>();
 
-    const auto hitteeIt = Utils::FindByFormId(view, acEvent.HitteeId);
+    const auto cHitteeEntity = Utils::FindByFormId(view, acEvent.HitteeId);
 
-    if (!hitteeIt)
+    if (!cHitteeEntity)
     {
         spdlog::warn("Health change event form id component not found, form id: {:X}", acEvent.HitteeId);
         return;
     }
 
-    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*hitteeIt);
+    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*cHitteeEntity);
     if (!serverIdRes.has_value())
     {
         // Named, once per actor every 10 s with what it missed meanwhile: a fight logged this ten times a second, saying nobody.
@@ -364,7 +364,7 @@ void ActorValueService::OnHealthChange(const HealthChangeEvent& acEvent) noexcep
             const auto* pBase = pActor ? Cast<TESNPC>(pActor->baseForm) : nullptr;
             spdlog::warn("Health change of {:X} ('{}', base {:X}) not sent: it has no server id{}; {} change(s), {:.1f} health in all, since the last such line",
                          acEvent.HitteeId, pBase ? pBase->fullName.value.AsAscii() : "?", pBase ? pBase->formID : 0,
-                         m_world.all_of<WaitingForAssignmentComponent>(*hitteeIt) ? ", its assignment is still pending" : " and none is pending", unsent.Count, unsent.Delta);
+                         m_world.all_of<WaitingForAssignmentComponent>(*cHitteeEntity) ? ", its assignment is still pending" : " and none is pending", unsent.Count, unsent.Delta);
             unsent = Unsent{cNow + std::chrono::seconds(10)};
         }
         return;
@@ -372,7 +372,7 @@ void ActorValueService::OnHealthChange(const HealthChangeEvent& acEvent) noexcep
 
     uint32_t serverId = serverIdRes.value();
 
-    if (acEvent.DeltaHealth < 0.f && m_world.all_of<LocalComponent>(*hitteeIt))
+    if (acEvent.DeltaHealth < 0.f && m_world.all_of<LocalComponent>(*cHitteeEntity))
         m_healthResends.insert(acEvent.HitteeId);
 
     if (acEvent.DeltaHealth > -1.0f && acEvent.DeltaHealth < 1.0f)
@@ -696,11 +696,11 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
     auto view = m_world.view<FormIdComponent, RemoteComponent>();
 
     // Separated from the epoch test so a stale epoch can be told apart from a character we simply do not have.
-    const auto itor = Utils::FindById<RemoteComponent>(view, acMessage.Id);
+    const auto cActorEntity = Utils::FindById<RemoteComponent>(view, acMessage.Id);
 
-    if (itor)
+    if (cActorEntity)
     {
-        const auto& remoteFound = view.get<RemoteComponent>(*itor);
+        const auto& remoteFound = view.get<RemoteComponent>(*cActorEntity);
         if (acMessage.OwnershipEpoch == 0 || remoteFound.OwnershipEpoch != acMessage.OwnershipEpoch)
         {
             ReportEpochMiss("an actor value change", acMessage.Id, acMessage.OwnershipEpoch, remoteFound.OwnershipEpoch);
@@ -708,10 +708,10 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
         }
     }
 
-    if (!itor)
+    if (!cActorEntity)
         return;
 
-    auto& formIdComponent = view.get<FormIdComponent>(*itor);
+    auto& formIdComponent = view.get<FormIdComponent>(*cActorEntity);
     Actor* const pActor = Cast<Actor>(TESForm::GetById(formIdComponent.Id));
 
     if (!pActor)
@@ -801,11 +801,11 @@ void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges&
     auto view = m_world.view<FormIdComponent, RemoteComponent>();
 
     // Separated from the epoch test so a stale epoch can be told apart from a character we simply do not have.
-    const auto it = Utils::FindById<RemoteComponent>(view, acMessage.Id);
+    const auto cActorEntity = Utils::FindById<RemoteComponent>(view, acMessage.Id);
 
-    if (it)
+    if (cActorEntity)
     {
-        const auto& remoteFound = view.get<RemoteComponent>(*it);
+        const auto& remoteFound = view.get<RemoteComponent>(*cActorEntity);
         if (acMessage.OwnershipEpoch == 0 || remoteFound.OwnershipEpoch != acMessage.OwnershipEpoch)
         {
             ReportEpochMiss("a health broadcast", acMessage.Id, acMessage.OwnershipEpoch, remoteFound.OwnershipEpoch);
@@ -813,10 +813,10 @@ void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges&
         }
     }
 
-    if (!it)
+    if (!cActorEntity)
         return;
 
-    auto& formIdComponent = view.get<FormIdComponent>(*it);
+    auto& formIdComponent = view.get<FormIdComponent>(*cActorEntity);
     Actor* pActor = Cast<Actor>(TESForm::GetById(formIdComponent.Id));
 
     if (!pActor)
@@ -839,11 +839,11 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
     auto view = m_world.view<RemoteComponent>();
 
     // Separated from the epoch test so a stale epoch can be told apart from a character we simply do not have.
-    const auto it = Utils::FindById<RemoteComponent>(view, acMessage.Id);
+    const auto cActorEntity = Utils::FindById<RemoteComponent>(view, acMessage.Id);
 
-    if (it)
+    if (cActorEntity)
     {
-        const auto& remoteFound = view.get<RemoteComponent>(*it);
+        const auto& remoteFound = view.get<RemoteComponent>(*cActorEntity);
         if (acMessage.OwnershipEpoch == 0 || remoteFound.OwnershipEpoch != acMessage.OwnershipEpoch)
         {
             ReportEpochMiss("a death state change", acMessage.Id, acMessage.OwnershipEpoch, remoteFound.OwnershipEpoch);
@@ -863,19 +863,19 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
         spdlog::info("Death sync: {} for server id {:X} arrived and was not applied: {}", acMessage.IsDead ? "a death" : "a revival", acMessage.Id, acpWhy);
     };
 
-    if (!it)
+    if (!cActorEntity)
     {
         say("no copy of that character here");
         return;
     }
 
     // Kept even when the copy is already in that state here: the corpse placement waits for this word.
-    auto& remote = view.get<RemoteComponent>(*it);
+    auto& remote = view.get<RemoteComponent>(*cActorEntity);
     remote.DeadAtOwner = acMessage.IsDead;
 
     // A life sent here is its owner's revive, which the server now marks (RevivedSinceDeath); a death clears that.
     // The copy is killed or brought back once it has its 3D, from its spawn request (CharacterService::RunRemoteUpdates).
-    if (auto* pWaiting = m_world.try_get<WaitingFor3D>(*it))
+    if (auto* pWaiting = m_world.try_get<WaitingFor3D>(*cActorEntity))
     {
         pWaiting->SpawnRequest.RevivedSinceDeath = !acMessage.IsDead;
         pWaiting->SpawnRequest.IsDead = acMessage.IsDead;
@@ -884,7 +884,7 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
         return;
     }
 
-    const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(*it);
+    const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(*cActorEntity);
     if (!pFormIdComponent)
     {
         say("its copy has no actor in the game");

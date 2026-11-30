@@ -10,11 +10,9 @@
 #include <Forms/SpellItem.h>
 #include <Helpers/ReadableMemory.h>
 #include <Helpers/PatchCheck.h>
-#ifdef SKYRIMVR
 #include <Games/Skyrim/VR/VRBodySync.h>
 #include <PlayerCharacter.h>
 #include <atomic>
-#endif
 
 TP_THIS_FUNCTION(TLaunch, BSPointerHandle<Projectile>*, BSPointerHandle<Projectile>, Projectile::LaunchData& arData);
 static TLaunch* RealLaunch = nullptr;
@@ -68,21 +66,34 @@ static uint32_t ValidFormId(const void* apForm) noexcept
     return formId;
 }
 
-#ifdef SKYRIMVR
 // A held spell is cast again on its caster's copy, and each frame a flame or a beam takes its shooter's aim.
 // A copy's aim is its body's. The real spell follows the hand, as turned by whatever spell mods the caster runs.
 // So the real one's angles travel with the VR pose, and these calls give them to the copy's.
-// They are the four calls to the actor's aim in the two updates (VR 0x140768570 and 0x14075E720), heading then pitch in each.
-// The real angles are read where each update turns the player's own spell to its hand: a launch's angles can be the game's aim assist.
+// They are the four calls to the actor's aim in the flame's and the beam's updates, heading then pitch in each.
+// The flat game makes the same four calls, and there too a VR player's copy has no aim of its own: its body plays no aiming animation.
+#ifdef SKYRIMVR
+// The updates are VR 0x140768570 (flame) and 0x14075E720 (beam).
 constexpr uintptr_t kAimHeading = 0x6104F0;
 constexpr uintptr_t kAimPitch = 0x610590;
 constexpr uintptr_t kFlameHeadingCall = 0x76869B;
 constexpr uintptr_t kFlamePitchCall = 0x7686AE;
 constexpr uintptr_t kBeamHeadingCall = 0x75E8CF;
 constexpr uintptr_t kBeamPitchCall = 0x75E8E2;
+// This player's own angles are read where each update turns its spell to its hand: a launch's angles can be the game's aim assist.
 constexpr uintptr_t kHandAim = 0x778ED0;
 constexpr uintptr_t kFlameHandAimCall = 0x76875B;
 constexpr uintptr_t kBeamHandAimCall = 0x75E987;
+#else
+// The actor's aim, and the flame's and the beam's updates with how far into each they call it, checked on SkyrimSE.exe 1.7.104.
+constexpr uint32_t kAimHeadingId = 37929;
+constexpr uint32_t kAimPitchId = 37930;
+constexpr uint32_t kFlameUpdateId = 43894;
+constexpr uint32_t kBeamUpdateId = 43749;
+constexpr size_t kFlameHeadingOffset = 0x128;
+constexpr size_t kFlamePitchOffset = 0x13B;
+constexpr size_t kBeamHeadingOffset = 0x1AB;
+constexpr size_t kBeamPitchOffset = 0x1BE;
+#endif
 
 using TActorAim = float(Actor*);
 static TActorAim* RealFlameHeading = nullptr;
@@ -90,11 +101,19 @@ static TActorAim* RealFlamePitch = nullptr;
 static TActorAim* RealBeamHeading = nullptr;
 static TActorAim* RealBeamPitch = nullptr;
 
+#ifdef SKYRIMVR
 using THandAim = void(Projectile*, const void*);
 static THandAim* RealFlameHandAim = nullptr;
 static THandAim* RealBeamHandAim = nullptr;
+#endif
 
-// Whether a second has passed since this said true last. The updates can run on any thread.
+/**
+ * Check if a second has passed since this said true last for one log line, so the line is written at most once a second.
+ * The updates can run on any thread.
+ *
+ * @param aNext When the line may be written next, in milliseconds of the steady clock; moved on a second when this says true.
+ * @return True when the line may be written now.
+ */
 static bool SecondPassed(std::atomic<int64_t>& aNext) noexcept
 {
     const int64_t cNow = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -102,13 +121,29 @@ static bool SecondPassed(std::atomic<int64_t>& aNext) noexcept
     return cNow >= next && aNext.compare_exchange_strong(next, cNow + 1000);
 }
 
+/**
+ * Read where the owner of another player's copy aims its held spell, as its pose carries it.
+ *
+ * @param apShooter The actor the flame or the beam belongs to, or null.
+ * @param aZAngle Set to the heading, in radians, when there is an aim.
+ * @param aXAngle Set to the pitch, in radians, when there is an aim.
+ * @return True for another player's copy whose pose carries an aim; false for any other actor, which keeps the game's own aim.
+ */
 static bool OwnerSpellAim(const Actor* apShooter, float& aZAngle, float& aXAngle) noexcept
 {
+    if (!apShooter)
+        return false;
     const ActorExtension* pExtension = const_cast<Actor*>(apShooter)->GetExtension();
     return pExtension && pExtension->IsRemotePlayer() && VRBodySync::CopySpellAim(apShooter->formID, aZAngle, aXAngle);
 }
 
-// How far the copy's held spell passes from this player, so that a session's log says it.
+/**
+ * Log where a copy's held spell goes and how far it passes from this player, at most once a second.
+ *
+ * @param apShooter The copy holding the spell.
+ * @param aZAngle The spell's heading, in radians.
+ * @param aXAngle The spell's pitch, in radians.
+ */
 static void SayCopySpellAim(const Actor* apShooter, const float aZAngle, const float aXAngle) noexcept
 {
     static std::atomic<int64_t> s_next{0};
@@ -121,6 +156,12 @@ static void SayCopySpellAim(const Actor* apShooter, const float aZAngle, const f
                  glm::degrees(aZAngle), glm::degrees(aXAngle), glm::degrees(std::remainder(cToPlayer - aZAngle, glm::two_pi<float>())), glm::length(cWay));
 }
 
+/**
+ * The flame's call to its shooter's heading: the owner's aim for another player's copy, the game's own otherwise.
+ *
+ * @param apShooter The actor the flame belongs to.
+ * @return The heading, in radians.
+ */
 static float HookFlameHeading(Actor* apShooter)
 {
     float zAngle = 0.f, xAngle = 0.f;
@@ -130,12 +171,24 @@ static float HookFlameHeading(Actor* apShooter)
     return zAngle;
 }
 
+/**
+ * The flame's call to its shooter's pitch: the owner's aim for another player's copy, the game's own otherwise.
+ *
+ * @param apShooter The actor the flame belongs to.
+ * @return The pitch, in radians.
+ */
 static float HookFlamePitch(Actor* apShooter)
 {
     float zAngle = 0.f, xAngle = 0.f;
     return OwnerSpellAim(apShooter, zAngle, xAngle) ? xAngle : RealFlamePitch(apShooter);
 }
 
+/**
+ * The beam's call to its shooter's heading: the owner's aim for another player's copy, the game's own otherwise.
+ *
+ * @param apShooter The actor the beam belongs to.
+ * @return The heading, in radians.
+ */
 static float HookBeamHeading(Actor* apShooter)
 {
     float zAngle = 0.f, xAngle = 0.f;
@@ -145,12 +198,19 @@ static float HookBeamHeading(Actor* apShooter)
     return zAngle;
 }
 
+/**
+ * The beam's call to its shooter's pitch: the owner's aim for another player's copy, the game's own otherwise.
+ *
+ * @param apShooter The actor the beam belongs to.
+ * @return The pitch, in radians.
+ */
 static float HookBeamPitch(Actor* apShooter)
 {
     float zAngle = 0.f, xAngle = 0.f;
     return OwnerSpellAim(apShooter, zAngle, xAngle) ? xAngle : RealBeamPitch(apShooter);
 }
 
+#ifdef SKYRIMVR
 static void NoteHandAim(const Projectile* apThis) noexcept
 {
     VRBodySync::NoteSpellAim(apThis->rotation.z, apThis->rotation.x);
@@ -173,28 +233,145 @@ static void HookBeamHandAim(Projectile* apThis, const void* apHandMatrix)
     NoteHandAim(apThis);
 }
 
-static void HookHeldSpellAim() noexcept
+#endif
+
+/**
+ * The four calls to the actor's aim in the flame's and the beam's updates, and the two aim functions they call.
+ */
+struct CopyAimCalls
+{
+    uint8_t* pFlameHeading = nullptr;
+    uint8_t* pFlamePitch = nullptr;
+    uint8_t* pBeamHeading = nullptr;
+    uint8_t* pBeamPitch = nullptr;
+    uintptr_t AimHeading = 0;
+    uintptr_t AimPitch = 0;
+};
+
+/**
+ * Find the four calls to the actor's aim in the flame's and the beam's updates.
+ *
+ * @return Where each call is and the aim functions they must call; null calls and functions when the game's addresses are not known.
+ */
+static CopyAimCalls FindCopyAimCalls() noexcept
+{
+#ifdef SKYRIMVR
+    const auto cExe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const auto cAt = [cExe](const uintptr_t aOffset) { return reinterpret_cast<uint8_t*>(cExe + aOffset); };
+    return {cAt(kFlameHeadingCall), cAt(kFlamePitchCall), cAt(kBeamHeadingCall), cAt(kBeamPitchCall), cExe + kAimHeading, cExe + kAimPitch};
+#else
+    const VersionDbPtr<uint8_t> aimHeading(kAimHeadingId);
+    const VersionDbPtr<uint8_t> aimPitch(kAimPitchId);
+    const VersionDbPtr<uint8_t> flameUpdate(kFlameUpdateId);
+    const VersionDbPtr<uint8_t> beamUpdate(kBeamUpdateId);
+    return {PatchCheck::At(flameUpdate.Get(), kFlameHeadingOffset), PatchCheck::At(flameUpdate.Get(), kFlamePitchOffset),
+            PatchCheck::At(beamUpdate.Get(), kBeamHeadingOffset),   PatchCheck::At(beamUpdate.Get(), kBeamPitchOffset),
+            reinterpret_cast<uintptr_t>(aimHeading.Get()),          reinterpret_cast<uintptr_t>(aimPitch.Get())};
+#endif
+}
+
+/**
+ * Check that the four calls are the game's own calls to the actor's aim, so swapping them changes nothing else.
+ *
+ * @param acCalls The calls FindCopyAimCalls found.
+ * @return True when each one calls the aim it should.
+ */
+static bool AreCopyAimCalls(const CopyAimCalls& acCalls) noexcept
+{
+    if (!acCalls.AimHeading || !acCalls.AimPitch)
+        return false;
+    const bool cFlameCallsAim = PatchCheck::IsCallTo(acCalls.pFlameHeading, acCalls.AimHeading) && PatchCheck::IsCallTo(acCalls.pFlamePitch, acCalls.AimPitch);
+    const bool cBeamCallsAim = PatchCheck::IsCallTo(acCalls.pBeamHeading, acCalls.AimHeading) && PatchCheck::IsCallTo(acCalls.pBeamPitch, acCalls.AimPitch);
+    return cFlameCallsAim && cBeamCallsAim;
+}
+
+/**
+ * Log the four calls' bytes when one of them is not the game's call to the actor's aim.
+ *
+ * @param acCalls The calls FindCopyAimCalls found.
+ */
+static void SayUnexpectedCopyAimCalls(const CopyAimCalls& acCalls) noexcept
+{
+    spdlog::error("Projectile: the flame's or the beam's aim calls are not the expected code ({}, {}, {}, {}); another player's held spell follows its copy's body",
+                  PatchCheck::Bytes(acCalls.pFlameHeading, PatchCheck::kCallLength), PatchCheck::Bytes(acCalls.pFlamePitch, PatchCheck::kCallLength),
+                  PatchCheck::Bytes(acCalls.pBeamHeading, PatchCheck::kCallLength), PatchCheck::Bytes(acCalls.pBeamPitch, PatchCheck::kCallLength));
+}
+
+#ifdef SKYRIMVR
+/**
+ * The two calls that turn this player's own held spell to its hand, in the flame's and the beam's updates, and the hand aim they call.
+ */
+struct HandAimCalls
+{
+    uint8_t* pFlameHandAim = nullptr;
+    uint8_t* pBeamHandAim = nullptr;
+    uintptr_t HandAim = 0;
+};
+
+/**
+ * Find the two calls that turn this player's own held spell to its hand.
+ *
+ * @return Where each call is, and the hand aim they must call.
+ */
+static HandAimCalls FindHandAimCalls() noexcept
 {
     const auto cExe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    const auto cCallsTo = [cExe](const uintptr_t aCall, const uintptr_t aTarget)
-    {
-        const auto* pCall = reinterpret_cast<const uint8_t*>(cExe + aCall);
-        return *pCall == 0xE8 && reinterpret_cast<uintptr_t>(pCall + 5 + *reinterpret_cast<const int32_t*>(pCall + 1)) == cExe + aTarget;
-    };
-    if (!cCallsTo(kFlameHeadingCall, kAimHeading) || !cCallsTo(kFlamePitchCall, kAimPitch) || !cCallsTo(kBeamHeadingCall, kAimHeading) || !cCallsTo(kBeamPitchCall, kAimPitch) ||
-        !cCallsTo(kFlameHandAimCall, kHandAim) || !cCallsTo(kBeamHandAimCall, kHandAim))
-    {
-        spdlog::error("Projectile: the flame's or the beam's aim calls are not the expected code; another player's held spell follows its copy's body");
-        return;
-    }
-    TiltedPhoques::SwapCall(reinterpret_cast<uint8_t*>(cExe + kFlameHeadingCall), RealFlameHeading, &HookFlameHeading);
-    TiltedPhoques::SwapCall(reinterpret_cast<uint8_t*>(cExe + kFlamePitchCall), RealFlamePitch, &HookFlamePitch);
-    TiltedPhoques::SwapCall(reinterpret_cast<uint8_t*>(cExe + kBeamHeadingCall), RealBeamHeading, &HookBeamHeading);
-    TiltedPhoques::SwapCall(reinterpret_cast<uint8_t*>(cExe + kBeamPitchCall), RealBeamPitch, &HookBeamPitch);
-    TiltedPhoques::SwapCall(reinterpret_cast<uint8_t*>(cExe + kFlameHandAimCall), RealFlameHandAim, &HookFlameHandAim);
-    TiltedPhoques::SwapCall(reinterpret_cast<uint8_t*>(cExe + kBeamHandAimCall), RealBeamHandAim, &HookBeamHandAim);
+    return {reinterpret_cast<uint8_t*>(cExe + kFlameHandAimCall), reinterpret_cast<uint8_t*>(cExe + kBeamHandAimCall), cExe + kHandAim};
+}
+
+/**
+ * Check that the two calls are the game's calls to the hand aim, where this player's own aim is read for its pose.
+ *
+ * @param acCalls The calls FindHandAimCalls found.
+ * @return True when both call the hand aim; when not, their bytes are logged.
+ */
+static bool AreHandAimCalls(const HandAimCalls& acCalls) noexcept
+{
+    if (PatchCheck::IsCallTo(acCalls.pFlameHandAim, acCalls.HandAim) && PatchCheck::IsCallTo(acCalls.pBeamHandAim, acCalls.HandAim))
+        return true;
+    spdlog::error("Projectile: the flame's or the beam's hand aim calls are not the expected code ({}, {}); another player's held spell follows its copy's body",
+                  PatchCheck::Bytes(acCalls.pFlameHandAim, PatchCheck::kCallLength), PatchCheck::Bytes(acCalls.pBeamHandAim, PatchCheck::kCallLength));
+    return false;
+}
+
+/**
+ * Read this player's own held-spell aim where each update turns the spell to its hand, so it travels with its pose.
+ *
+ * @param acCalls The calls FindHandAimCalls found, checked.
+ */
+static void SwapHandAimCalls(const HandAimCalls& acCalls) noexcept
+{
+    TiltedPhoques::SwapCall(acCalls.pFlameHandAim, RealFlameHandAim, &HookFlameHandAim);
+    TiltedPhoques::SwapCall(acCalls.pBeamHandAim, RealBeamHandAim, &HookBeamHandAim);
 }
 #endif
+
+/**
+ * Give another player's copy its owner's held-spell aim, on VR and on flat, by swapping the game's calls to the actor's aim in the flame's and the beam's updates.
+ * On VR the calls that turn this player's own spell to its hand are swapped too, so its aim travels with its pose.
+ * Nothing is swapped unless every call is the expected one.
+ */
+static void HookHeldSpellAim() noexcept
+{
+    const CopyAimCalls cCalls = FindCopyAimCalls();
+    if (!AreCopyAimCalls(cCalls))
+    {
+        SayUnexpectedCopyAimCalls(cCalls);
+        return;
+    }
+#ifdef SKYRIMVR
+    const HandAimCalls cHandCalls = FindHandAimCalls();
+    if (!AreHandAimCalls(cHandCalls))
+        return;
+#endif
+    TiltedPhoques::SwapCall(cCalls.pFlameHeading, RealFlameHeading, &HookFlameHeading);
+    TiltedPhoques::SwapCall(cCalls.pFlamePitch, RealFlamePitch, &HookFlamePitch);
+    TiltedPhoques::SwapCall(cCalls.pBeamHeading, RealBeamHeading, &HookBeamHeading);
+    TiltedPhoques::SwapCall(cCalls.pBeamPitch, RealBeamPitch, &HookBeamPitch);
+#ifdef SKYRIMVR
+    SwapHandAimCalls(cHandCalls);
+#endif
+}
 
 BSPointerHandle<Projectile>* TP_MAKE_THISCALL(HookLaunch, BSPointerHandle<Projectile>, Projectile::LaunchData& arData)
 {
@@ -304,9 +481,7 @@ static TiltedPhoques::Initializer s_projectileHooks(
 
         TP_HOOK(&RealLaunch, HookLaunch);
 
-#ifdef SKYRIMVR
         HookHeldSpellAim();
-#endif
 
         // A null projectile handle read from the stack here crashes the game; the stub re-reads it and returns false.
         // SE 33672 / VR 0x554980 reads it at +0x397 ([rsp+0x58], 0x158 frame); AE 34452 at +0x374 ([rsp+0x50], 0x138 frame).

@@ -1,0 +1,53 @@
+# A VR player's held spell on a flat screen goes where its owner aims it, not where the copy's body faces.
+#
+#   python Tools\VR\live-check.py --flat live-flat-spell-aim
+#
+# Run against the flat rig game (Tools/Flat/flat-rig.ps1 up), with the VR rig down: the bot aims at the first player on the server.
+# The bot stands for the VR player: its pose carries its held spell's aim (VRPose::HasSpellAim).
+# The flat game aims a copy's flame and beam by the copy's body, which a VR player's hand does not follow.
+# The bot stands with its back to the player and aims at it. Without the aim (the control) the copy's spell keeps its body's way and no aim is taken.
+# A build without the flat aim calls takes no aim at all: its second and third parts fail.
+# This checks the receiving half only. The bot's aim is computed, so it says nothing of what a real hand sends.
+log live flat spell aim
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+infront 150
+wait 3
+
+log -- the control: back to the player, no aim sent, so the copy's flame goes its body's way
+log DO logmark
+cast 12FCD away noaim
+wait 4
+log SHOT flame-no-aim
+cast 12FCD stop
+wait 2
+log REQUIRE logged Remote spell cast: caster \w+, spell 12FCD
+log CHECK absent SpellAimDiag: copy \w+
+
+log -- the same with the aim sent: the flame turns to the player
+# The flame's burn ticks on for a few seconds; the next cast waits it out.
+wait 6
+log DO logmark
+cast 12FCD away
+wait 4
+log SHOT flame-aim
+cast 12FCD stop
+wait 2
+log REQUIRE logged Remote spell cast: caster \w+, spell 12FCD
+log CHECK logged SpellAimDiag: copy \w+'s held spell goes heading -?[\d.]+, pitch 0\.0; this player is -?[01]\.\d degrees off it
+
+log -- Sparks is a beam, which the game aims in its own update: it turns to the player too
+wait 6
+log DO logmark
+cast 2DD2A away
+wait 4
+log SHOT sparks-aim
+cast 2DD2A stop
+wait 2
+log REQUIRE logged Remote spell cast: caster \w+, spell 2DD2A
+log CHECK logged SpellAimDiag: copy \w+'s held spell goes heading -?[\d.]+, pitch 0\.0; this player is -?[01]\.\d degrees off it
+log CHECK game alive
+log done
+stop

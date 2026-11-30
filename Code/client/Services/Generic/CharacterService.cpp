@@ -1284,16 +1284,16 @@ void CharacterService::ClaimForKillingBlow(const uint32_t aFormId) noexcept
     constexpr auto cKillWithin = std::chrono::seconds(3);
 
     auto view = m_world.view<FormIdComponent, RemoteComponent>();
-    const auto it = Utils::FindByFormId(view, aFormId);
-    if (!it)
+    const auto cActorEntity = Utils::FindByFormId(view, aFormId);
+    if (!cActorEntity)
         return;
 
-    const uint32_t cServerId = view.get<RemoteComponent>(*it).Id;
+    const uint32_t cServerId = view.get<RemoteComponent>(*cActorEntity).Id;
     const auto cNow = std::chrono::steady_clock::now();
     if (const auto pending = m_killingBlows.find(cServerId); pending != m_killingBlows.end() && cNow < pending->second)
         return;
 
-    if (!RequestOwnership(aFormId, cServerId, *it, true))
+    if (!RequestOwnership(aFormId, cServerId, *cActorEntity, true))
         return;
     m_killingBlows[cServerId] = cNow + cKillWithin;
     spdlog::info("KillingBlow: {:X} (server id {:X}) is protected, so its owner's game cannot let this player kill it; asked for it, to kill it here", aFormId, cServerId);
@@ -1322,15 +1322,15 @@ void CharacterService::ReviveActor(const uint32_t aFormId) noexcept
 
     // Revived here directly: this game's own actor, whose word reaches every game, or a body dead only here.
     auto view = m_world.view<FormIdComponent, RemoteComponent>();
-    const auto it = Utils::FindByFormId(view, aFormId);
-    if (!it || !view.get<RemoteComponent>(*it).DeadAtOwner)
+    const auto cActorEntity = Utils::FindByFormId(view, aFormId);
+    if (!cActorEntity || !view.get<RemoteComponent>(*cActorEntity).DeadAtOwner)
     {
         pActor->Respawn();
         return;
     }
 
-    const uint32_t cServerId = view.get<RemoteComponent>(*it).Id;
-    if (!RequestOwnership(aFormId, cServerId, *it))
+    const uint32_t cServerId = view.get<RemoteComponent>(*cActorEntity).Id;
+    if (!RequestOwnership(aFormId, cServerId, *cActorEntity))
         return;
     m_revivals[cServerId] = std::chrono::steady_clock::now() + cReviveWithin;
     spdlog::info("Revive: {:X} (server id {:X}) is another game's, and only its owner's word reaches every game; asked for it, to revive it here", aFormId, cServerId);
@@ -1426,9 +1426,9 @@ void CharacterService::LeaderSwitchedOn(const uint32_t aFormId) noexcept
 void CharacterService::AnnounceAgain(const uint32_t aFormId) noexcept
 {
     auto view = m_world.view<FormIdComponent>();
-    const auto it = Utils::FindByFormId(view, aFormId);
-    if (it && std::find(s_notAnnounced.begin(), s_notAnnounced.end(), *it) == s_notAnnounced.end())
-        s_notAnnounced.push_back(*it);
+    const auto cActorEntity = Utils::FindByFormId(view, aFormId);
+    if (cActorEntity && std::find(s_notAnnounced.begin(), s_notAnnounced.end(), *cActorEntity) == s_notAnnounced.end())
+        s_notAnnounced.push_back(*cActorEntity);
 }
 
 void CharacterService::DeleteTempActor(const uint32_t aFormId) noexcept
@@ -1561,19 +1561,19 @@ void CharacterService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept
     InterpolationSystem::Forget(acEvent.FormId);
 
     auto view = m_world.view<FormIdComponent>();
-    const auto entityIt = Utils::FindByFormId(view, acEvent.FormId);
+    const auto cActorEntity = Utils::FindByFormId(view, acEvent.FormId);
 
-    if (!entityIt)
+    if (!cActorEntity)
     {
         // Not an error: the game removes many actors this client never tracked, dozens at once on a cell change.
         spdlog::debug("Actor removed that was not tracked here: {:X}", acEvent.FormId);
         return;
     }
 
-    const auto cId = *entityIt;
+    const auto cId = *cActorEntity;
 
     auto& formIdComponent = view.get<FormIdComponent>(cId);
-    CancelServerAssignment(*entityIt, formIdComponent.Id, acEvent.pActor);
+    CancelServerAssignment(*cActorEntity, formIdComponent.Id, acEvent.pActor);
 
     m_world.remove<EarlyAnimationBufferComponent>(cId);
 
@@ -2097,11 +2097,11 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
     }
 
     auto remoteView = m_world.view<RemoteComponent>();
-    const auto remoteItor = Utils::FindById<RemoteComponent>(remoteView, acMessage.ServerId);
+    const auto cExistingEntity = Utils::FindById<RemoteComponent>(remoteView, acMessage.ServerId);
 
-    if (remoteItor)
+    if (cExistingEntity)
     {
-        const entt::entity cExisting = *remoteItor;
+        const entt::entity cExisting = *cExistingEntity;
         const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(cExisting);
         const bool hasActor = m_world.all_of<WaitingFor3D>(cExisting) || (pFormIdComponent && TESForm::GetById(pFormIdComponent->Id));
 
@@ -2233,12 +2233,12 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
             const bool cSameKind = pOwn && pSentBase && pOwn->baseForm == pSentBase;
 
             const auto view = m_world.view<FormIdComponent>();
-            const auto itor = Utils::FindByFormId(view, cOwnId);
+            const auto cOwnEntity = Utils::FindByFormId(view, cOwnId);
 
             if (pOwn && !pOwn->IsDeleted() && cSameKind)
             {
                 pActor = pOwn;
-                entity = itor ? *itor : m_world.create();
+                entity = cOwnEntity ? *cOwnEntity : m_world.create();
                 spdlog::info("HandedAway: server character {:X} is this game's own actor {:X} come back; it is that actor again and no copy is made", acMessage.ServerId, cOwnId);
             }
             else
@@ -2246,8 +2246,8 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
                 spdlog::info("HandedAway: server character {:X} came back, but the actor it was here ({:X}) is {}; a copy is made", acMessage.ServerId, cOwnId,
                              !pOwn ? "not loaded" : pOwn->IsDeleted() ? "deleted" : "another creature now");
                 // The actor now carrying that id was held back from the server because of the record, so it is processed now.
-                if (pOwn && itor)
-                    ProcessNewEntity(*itor);
+                if (pOwn && cOwnEntity)
+                    ProcessNewEntity(*cOwnEntity);
             }
         }
     }
@@ -2290,9 +2290,9 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
         const uint32_t cActorId = World::Get().GetModSystem().GetGameId(acMessage.FormId);
 
         auto waitingView = m_world.view<FormIdComponent, WaitingForAssignmentComponent>();
-        const auto waitingItor = Utils::FindByFormId(waitingView, cActorId);
+        const auto cWaitingEntity = Utils::FindByFormId(waitingView, cActorId);
 
-        if (waitingItor)
+        if (cWaitingEntity)
         {
             spdlog::info("Character with form id {:X} already has a spawn request in progress.", cActorId);
             return;
@@ -2360,10 +2360,10 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
             StopHiding(pActor);
 
             const auto view = m_world.view<FormIdComponent>();
-            const auto itor = Utils::FindByFormId(view, cActorId);
+            const auto cActorEntity = Utils::FindByFormId(view, cActorId);
 
-            if (itor)
-                entity = *itor;
+            if (cActorEntity)
+                entity = *cActorEntity;
             else
                 entity = m_world.create();
         }
@@ -2449,12 +2449,12 @@ void CharacterService::OnReferencesMoveRequest(const ServerReferencesMoveRequest
 
     for (const auto& [serverId, update] : acMessage.Updates)
     {
-        const auto itor = Utils::FindById<RemoteComponent>(view, serverId);
+        const auto cActorEntity = Utils::FindById<RemoteComponent>(view, serverId);
 
-        if (!itor)
+        if (!cActorEntity)
             continue;
 
-        auto& interpolationComponent = view.get<InterpolationComponent>(*itor);
+        auto& interpolationComponent = view.get<InterpolationComponent>(*cActorEntity);
         const auto& movement = update.UpdatedMovement;
 
         InterpolationComponent::TimePoint point;
@@ -2465,7 +2465,7 @@ void CharacterService::OnReferencesMoveRequest(const ServerReferencesMoveRequest
         point.Direction = movement.Direction;
         point.VRPoseData = update.UpdatedVRPose;
 #ifdef SKYRIMVR
-        VRBodySync::NoteReceivedPose(view.get<RemoteComponent>(*itor).CachedRefId, acMessage.Tick, update.UpdatedVRPose);
+        VRBodySync::NoteReceivedPose(view.get<RemoteComponent>(*cActorEntity).CachedRefId, acMessage.Tick, update.UpdatedVRPose);
 #endif
 
         InterpolationSystem::AddPoint(interpolationComponent, point, m_transport.GetMessageReceiveTime());
@@ -2478,12 +2478,12 @@ void CharacterService::OnNotifyActionEvents(const NotifyActionEvents& acMessage)
 
     for (const auto& [serverId, actions] : acMessage.Actions)
     {
-        const auto itor = Utils::FindById<RemoteComponent>(view, serverId);
+        const auto cActorEntity = Utils::FindById<RemoteComponent>(view, serverId);
 
-        if (!itor)
+        if (!cActorEntity)
             continue;
 
-        auto& animationComponent = view.get<RemoteAnimationComponent>(*itor);
+        auto& animationComponent = view.get<RemoteAnimationComponent>(*cActorEntity);
 
         // Each action plays once the actor's playback reaches its tick, in step with its movement.
         for (const auto& action : actions)
@@ -2492,7 +2492,7 @@ void CharacterService::OnNotifyActionEvents(const NotifyActionEvents& acMessage)
         }
 
         // Bounds the replay queue: an actor plays one action a frame, so an unbounded queue falls minutes behind.
-        if (const auto* pFormId = m_world.try_get<FormIdComponent>(*itor))
+        if (const auto* pFormId = m_world.try_get<FormIdComponent>(*cActorEntity))
             AnimationSystem::TrimBacklog(animationComponent, pFormId->Id);
         else
             AnimationSystem::TrimBacklog(animationComponent, 0);
@@ -2502,11 +2502,11 @@ void CharacterService::OnNotifyActionEvents(const NotifyActionEvents& acMessage)
 void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noexcept
 {
     auto view = m_world.view<LocalAnimationComponent, FormIdComponent>();
-    const auto itor = Utils::FindByFormId(view, acActionEvent.ActorId);
+    const auto cActorEntity = Utils::FindByFormId(view, acActionEvent.ActorId);
 
-    if (itor)
+    if (cActorEntity)
     {
-        auto& localComponent = view.get<LocalAnimationComponent>(*itor);
+        auto& localComponent = view.get<LocalAnimationComponent>(*cActorEntity);
 
         localComponent.Append(acActionEvent);
     }
@@ -2515,11 +2515,11 @@ void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noe
         // A `LocalAnimationComponent` is not attached yet, but the actor already exists and is running animations
 
         auto view = m_world.view<FormIdComponent, EarlyAnimationBufferComponent>();
-        const auto itor = Utils::FindByFormId(view, acActionEvent.ActorId);
+        const auto cEarlyBufferEntity = Utils::FindByFormId(view, acActionEvent.ActorId);
 
-        if (itor)
+        if (cEarlyBufferEntity)
         {
-            view.get<EarlyAnimationBufferComponent>(*itor).Actions.push_back(acActionEvent);
+            view.get<EarlyAnimationBufferComponent>(*cEarlyBufferEntity).Actions.push_back(acActionEvent);
         }
     }
 }
@@ -2531,16 +2531,16 @@ void CharacterService::OnFactionsChanges(const NotifyFactionsChanges& acEvent) c
 
     for (const auto& [id, factions] : acEvent.Changes)
     {
-        const auto itor = Utils::FindById<RemoteComponent>(view, id);
+        const auto cActorEntity = Utils::FindById<RemoteComponent>(view, id);
 
-        if (!itor)
+        if (!cActorEntity)
             continue;
 
-        auto* const pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(*itor).Id));
+        auto* const pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(*cActorEntity).Id));
         if (!pActor)
             continue;
 
-        if (auto* pCache = m_world.try_get<CacheComponent>(*itor))
+        if (auto* pCache = m_world.try_get<CacheComponent>(*cActorEntity))
             pCache->FactionsContent = factions;
 
         pActor->SetFactions(factions);
@@ -2885,8 +2885,8 @@ void CharacterService::RunReleasedGhosts() const noexcept
     const auto view = m_world.view<FormIdComponent>();
     for (const uint32_t cFormId : released)
     {
-        if (const auto itor = Utils::FindByFormId(view, cFormId))
-            ProcessNewEntity(*itor);
+        if (const auto cGhostEntity = Utils::FindByFormId(view, cFormId))
+            ProcessNewEntity(*cGhostEntity);
     }
 }
 
@@ -2916,8 +2916,8 @@ void CharacterService::OnRemoveCharacter(const NotifyRemoveCharacter& acMessage)
 
         // If it stands here unannounced, it is announced now.
         const auto formView = m_world.view<FormIdComponent>();
-        if (const auto itor = Utils::FindByFormId(formView, cOwnId))
-            ProcessNewEntity(*itor);
+        if (const auto cOwnEntity = Utils::FindByFormId(formView, cOwnId))
+            ProcessNewEntity(*cOwnEntity);
     }
 
     // A character the leader switched off leaves the server while its owner still runs it.
@@ -2925,12 +2925,12 @@ void CharacterService::OnRemoveCharacter(const NotifyRemoveCharacter& acMessage)
     if (acMessage.Gone)
     {
         const auto localView = m_world.view<LocalComponent>();
-        const auto localIt = Utils::FindById<LocalComponent>(localView, acMessage.ServerId);
-        if (localIt)
+        const auto cLocalEntity = Utils::FindById<LocalComponent>(localView, acMessage.ServerId);
+        if (cLocalEntity)
         {
-            const auto* pFormId = m_world.try_get<FormIdComponent>(*localIt);
+            const auto* pFormId = m_world.try_get<FormIdComponent>(*cLocalEntity);
             const uint32_t cFormId = pFormId ? pFormId->Id : 0;
-            m_world.remove<LocalAnimationComponent, LocalComponent>(*localIt);
+            m_world.remove<LocalAnimationComponent, LocalComponent>(*cLocalEntity);
             // A copy of ours that this game ran is nothing to announce again: it goes, and a reference it stood in for comes back.
             if (cFormId && CopyRegistry::IsOwnCopy(cFormId))
             {
@@ -2943,18 +2943,18 @@ void CharacterService::OnRemoveCharacter(const NotifyRemoveCharacter& acMessage)
 
     auto view = m_world.view<RemoteComponent>();
 
-    const auto itor = Utils::FindById<RemoteComponent>(view, acMessage.ServerId);
+    const auto cRemoteEntity = Utils::FindById<RemoteComponent>(view, acMessage.ServerId);
 
-    if (itor)
+    if (cRemoteEntity)
     {
-        const entt::entity cEntity = *itor;
+        const entt::entity cEntity = *cRemoteEntity;
 
         // A copy whose 3D has not loaded yet has no FormIdComponent; the spawn put its id on the RemoteComponent.
         // Left behind, it would be taken for an actor of this game's own, and stay without its gear.
-        const auto& cRemote = view.get<RemoteComponent>(*itor);
+        const auto& cRemote = view.get<RemoteComponent>(*cRemoteEntity);
         const bool cDeadAtOwner = cRemote.DeadAtOwner;
         uint32_t formId = 0;
-        if (const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(*itor))
+        if (const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(*cRemoteEntity))
             formId = pFormIdComponent->Id;
         else if (Actor* pCopy = Cast<Actor>(TESForm::GetById(cRemote.CachedRefId)); pCopy && pCopy->IsTemporary() &&
                  (!cRemote.CachedBaseId || (pCopy->baseForm && pCopy->baseForm->formID == cRemote.CachedBaseId)))
@@ -2963,7 +2963,7 @@ void CharacterService::OnRemoveCharacter(const NotifyRemoveCharacter& acMessage)
             spdlog::info("Removed before loading: server character {:X} is gone before its copy {:X} loaded; the copy goes too", acMessage.ServerId, formId);
         }
         // Its copy is gone already, and with it what would have told which reference it hid.
-        else if (const auto* pWaiting = m_world.try_get<WaitingFor3D>(*itor); pWaiting && pWaiting->SpawnRequest.FormId != GameId{})
+        else if (const auto* pWaiting = m_world.try_get<WaitingFor3D>(*cRemoteEntity); pWaiting && pWaiting->SpawnRequest.FormId != GameId{})
         {
             const uint32_t cRefId = m_world.GetModSystem().GetGameId(pWaiting->SpawnRequest.FormId);
             if (CopyRegistry::ForgetGhost(cRefId))
@@ -3030,19 +3030,19 @@ void CharacterService::OnRemoveCharacter(const NotifyRemoveCharacter& acMessage)
 void CharacterService::OnNotifyRespawn(const NotifyRespawn& acMessage) const noexcept
 {
     auto view = m_world.view<FormIdComponent, RemoteComponent>();
-    const auto entityIt = Utils::FindById<RemoteComponent>(view, acMessage.ActorId);
+    const auto cActorEntity = Utils::FindById<RemoteComponent>(view, acMessage.ActorId);
 
-    if (!entityIt)
+    if (!cActorEntity)
     {
         spdlog::error("Actor to respawn not found in: {:X}", acMessage.ActorId);
         return;
     }
 
-    const auto cId = *entityIt;
+    const auto cId = *cActorEntity;
 
     auto& formIdComponent = view.get<FormIdComponent>(cId);
 
-    CancelServerAssignment(*entityIt, formIdComponent.Id, Cast<Actor>(TESForm::GetById(formIdComponent.Id)));
+    CancelServerAssignment(*cActorEntity, formIdComponent.Id, Cast<Actor>(TESForm::GetById(formIdComponent.Id)));
 
     m_world.remove<EarlyAnimationBufferComponent>(cId);
 
@@ -3062,16 +3062,16 @@ void CharacterService::OnBeastFormChange(const BeastFormChangeEvent& acEvent) co
 {
     auto view = m_world.view<FormIdComponent>();
 
-    const auto it = Utils::FindByFormId(view, 0x14);
+    const auto cPlayerEntity = Utils::FindByFormId(view, 0x14);
 
     // The player's entity may not exist yet, or may already be torn down.
-    if (!it)
+    if (!cPlayerEntity)
     {
         spdlog::warn("{}: the player has no entity right now; beast form change not sent", __FUNCTION__);
         return;
     }
 
-    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*it);
+    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*cPlayerEntity);
     if (!serverIdRes.has_value())
     {
         spdlog::error("{}: failed to find server id", __FUNCTION__);
@@ -3107,28 +3107,28 @@ void CharacterService::OnMountEvent(const MountEvent& acEvent) const noexcept
 {
     auto view = m_world.view<FormIdComponent>();
 
-    const auto riderIt = Utils::FindByFormId(view, acEvent.RiderID);
+    const auto cRiderLookup = Utils::FindByFormId(view, acEvent.RiderID);
 
-    if (!riderIt)
+    if (!cRiderLookup)
     {
         spdlog::warn("Rider not found, form id: {:X}", acEvent.RiderID);
         return;
     }
 
-    const entt::entity cRiderEntity = *riderIt;
+    const entt::entity cRiderEntity = *cRiderLookup;
     const auto* pRiderLocalComponent = m_world.try_get<LocalComponent>(cRiderEntity);
     if (!pRiderLocalComponent)
         return;
 
-    const auto mountIt = Utils::FindByFormId(view, acEvent.MountID);
+    const auto cMountLookup = Utils::FindByFormId(view, acEvent.MountID);
 
-    if (!mountIt)
+    if (!cMountLookup)
     {
         spdlog::warn("Mount not found, form id: {:X}", acEvent.MountID);
         return;
     }
 
-    const entt::entity cMountEntity = *mountIt;
+    const entt::entity cMountEntity = *cMountLookup;
 
     uint32_t mountServerId = 0;
     uint32_t mountOwnershipEpoch = 0;
@@ -3158,28 +3158,28 @@ void CharacterService::OnNotifyMount(const NotifyMount& acMessage) const noexcep
 {
     auto remoteView = m_world.view<RemoteComponent, FormIdComponent>();
 
-    const auto riderIt = Utils::FindById<RemoteComponent>(remoteView, acMessage.RiderId);
+    const auto cRiderEntity = Utils::FindById<RemoteComponent>(remoteView, acMessage.RiderId);
 
-    if (!riderIt)
+    if (!cRiderEntity)
     {
         spdlog::warn("Rider with remote id {:X} not found.", acMessage.RiderId);
         return;
     }
 
-    auto& riderFormIdComponent = remoteView.get<FormIdComponent>(*riderIt);
+    auto& riderFormIdComponent = remoteView.get<FormIdComponent>(*cRiderEntity);
     TESForm* pRiderForm = TESForm::GetById(riderFormIdComponent.Id);
     Actor* pRider = Cast<Actor>(pRiderForm);
     if (!pRider)
         return;
 
-    const auto mountIt = Utils::FindById<RemoteComponent>(remoteView, acMessage.MountId);
-    if (!mountIt)
+    const auto cMountEntity = Utils::FindById<RemoteComponent>(remoteView, acMessage.MountId);
+    if (!cMountEntity)
     {
         spdlog::warn("Cannot apply mount update because mount {:X} is unavailable", acMessage.MountId);
         return;
     }
 
-    const auto& mountFormIdComponent = remoteView.get<FormIdComponent>(*mountIt);
+    const auto& mountFormIdComponent = remoteView.get<FormIdComponent>(*cMountEntity);
     Actor* pMount = Cast<Actor>(TESForm::GetById(mountFormIdComponent.Id));
     if (!pMount)
         return;
@@ -3197,12 +3197,12 @@ void CharacterService::OnInitPackageEvent(const InitPackageEvent& acEvent) const
 
     auto view = m_world.view<FormIdComponent>();
 
-    const auto actorIt = Utils::FindByFormId(view, acEvent.ActorId);
+    const auto cActorLookup = Utils::FindByFormId(view, acEvent.ActorId);
 
-    if (!actorIt)
+    if (!cActorLookup)
         return;
 
-    const entt::entity cActorEntity = *actorIt;
+    const entt::entity cActorEntity = *cActorLookup;
 
     std::optional<uint32_t> actorServerIdRes = Utils::GetServerId(cActorEntity);
     if (!actorServerIdRes.has_value())
@@ -3222,15 +3222,15 @@ void CharacterService::OnInitPackageEvent(const InitPackageEvent& acEvent) const
 void CharacterService::OnNotifyNewPackage(const NotifyNewPackage& acMessage) const noexcept
 {
     auto remoteView = m_world.view<RemoteComponent, FormIdComponent>();
-    const auto remoteIt = Utils::FindById<RemoteComponent>(remoteView, acMessage.ActorId);
+    const auto cActorEntity = Utils::FindById<RemoteComponent>(remoteView, acMessage.ActorId);
 
-    if (!remoteIt)
+    if (!cActorEntity)
     {
         spdlog::warn("Actor for package with remote id {:X} not found.", acMessage.ActorId);
         return;
     }
 
-    auto formIdComponent = remoteView.get<FormIdComponent>(*remoteIt);
+    auto formIdComponent = remoteView.get<FormIdComponent>(*cActorEntity);
 
     const TESForm* pForm = TESForm::GetById(formIdComponent.Id);
     Actor* pActor = Cast<Actor>(pForm);
@@ -5353,8 +5353,8 @@ void CharacterService::SendClashes() noexcept
     while (VRBodySync::TakeClash(clash))
     {
         auto view = m_world.view<FormIdComponent, RemoteComponent>();
-        const auto it = Utils::FindByFormId(view, clash.FormId);
-        if (!it)
+        const auto cOtherEntity = Utils::FindByFormId(view, clash.FormId);
+        if (!cOtherEntity)
             continue;
         // A weapon on a hand holding no weapon or shield is a hit on the hand, not a parry: nothing is felt, heard or sent.
         // Such touches are logged at most every 5 s.
@@ -5390,7 +5390,7 @@ void CharacterService::SendClashes() noexcept
             continue;
         }
         ClashRequest request{};
-        request.OtherId = view.get<RemoteComponent>(*it).Id;
+        request.OtherId = view.get<RemoteComponent>(*cOtherEntity).Id;
         request.OtherSide = clash.Side;
         request.OwnSide = clash.OwnSide;
         request.Point = clash.Point;
@@ -5408,8 +5408,8 @@ void CharacterService::OnNotifyClash(const NotifyClash& acMessage) const noexcep
 {
     // Every player near it is told; the one whose weapon it was feels it.
     auto view = m_world.view<FormIdComponent, LocalComponent>();
-    const auto it = Utils::FindByFormId(view, 0x14);
-    const bool cOurs = it && view.get<LocalComponent>(*it).Id == acMessage.OtherId;
+    const auto cPlayerEntity = Utils::FindByFormId(view, 0x14);
+    const bool cOurs = cPlayerEntity && view.get<LocalComponent>(*cPlayerEntity).Id == acMessage.OtherId;
     const glm::vec3 point(acMessage.Point);
     const int64_t cAgo = static_cast<int64_t>(m_transport.GetClock().GetCurrentTick()) - static_cast<int64_t>(acMessage.Tick);
     spdlog::info("Clash from server {}: their {} met {} {} weapon at ({:.0f}), {:.0f} units a second, {} ms ago", acMessage.FromId,
@@ -5428,11 +5428,11 @@ void CharacterService::OnNotifyClash(const NotifyClash& acMessage) const noexcep
 void CharacterService::OnNotifyArrowNocked(const NotifyArrowNocked& acMessage) const noexcept
 {
     auto view = m_world.view<RemoteComponent, FormIdComponent>();
-    const auto it = Utils::FindById<RemoteComponent>(view, acMessage.ServerId);
-    if (!it)
+    const auto cArcherEntity = Utils::FindById<RemoteComponent>(view, acMessage.ServerId);
+    if (!cArcherEntity)
         return;
 
-    Actor* pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(*it).Id));
+    Actor* pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(*cArcherEntity).Id));
     if (!pActor || !pActor->GetNiNode() || pActor->IsDead())
         return;
 

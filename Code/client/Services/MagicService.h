@@ -11,6 +11,7 @@
 
 struct World;
 struct TransportService;
+struct Actor;
 
 struct UpdateEvent;
 struct SpellCastEvent;
@@ -83,6 +84,23 @@ struct MagicService
     void OnNotifyRemoveSpell(const NotifyRemoveSpell& acMessage) noexcept;
 
   private:
+    /**
+     * Find the copy that cast a spell in another game, by its server id, as an actor loaded in this game.
+     * A copy may be gone from this game (unloaded, being replaced) while its id is still known.
+     *
+     * @param aCasterId The caster's server id, as the message names it.
+     * @return The copy, or null when no copy has that id or it is not a loaded actor here (each logged).
+     */
+    Actor* FindRemoteCaster(uint32_t aCasterId) const noexcept;
+
+    /**
+     * Check if a casting source from another game is one this game knows: left hand, right hand, other (powers and shouts) or instant.
+     *
+     * @param aCastingSource The source as the message carries it.
+     * @return True for a source this game can cast from.
+     */
+    static bool IsKnownCastingSource(int32_t aCastingSource) noexcept;
+
     /**
      * Retry the magic effects held back because their target or caster was not known yet, such as a beast just summoned.
      * At most every 100 ms: this game's effects are sent once their target and caster have server ids, and other players' effects are applied once their target and caster exist here.

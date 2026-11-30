@@ -279,10 +279,10 @@ entt::entity ObjectService::CreateObjectEntity(const uint32_t acFormId, const ui
 {
     const auto view = m_world.view<FormIdComponent, ObjectComponent>();
 
-    const auto it = Utils::FindById<ObjectComponent>(view, acServerId);
+    const auto cObjectEntity = Utils::FindById<ObjectComponent>(view, acServerId);
 
-    if (it)
-        return *it;
+    if (cObjectEntity)
+        return *cObjectEntity;
 
     entt::entity entity = m_world.create();
     spdlog::debug("Created object entity, server id: {:X}, form id {:X}", acServerId, acFormId);
@@ -343,16 +343,16 @@ void ObjectService::OnActivate(const ActivateEvent& acEvent) noexcept
     }
 
     auto view = m_world.view<FormIdComponent>();
-    const auto pEntity = Utils::FindById<FormIdComponent>(view, acEvent.pActivator->formID);
+    const auto cActivatorEntity = Utils::FindById<FormIdComponent>(view, acEvent.pActivator->formID);
 
-    if (!pEntity)
+    if (!cActivatorEntity)
     {
         // spdlog::error("Activator entity not found for form id {:X}", acEvent.pActivator->formID);
         return;
     }
 
     // Only this game's own actors: a remote copy's activation replays its owner's, and sending it back repeats it there.
-    if (!m_world.all_of<LocalComponent>(*pEntity))
+    if (!m_world.all_of<LocalComponent>(*cActivatorEntity))
     {
         // Kept for when this game gains the NPC: a copy that sat down here can sit by its graph alone (Takeover::NoteGainedInFurniture).
         if (acEvent.pObject->baseForm && acEvent.pObject->baseForm->formType == FormType::Furniture)
@@ -378,7 +378,7 @@ void ObjectService::OnActivate(const ActivateEvent& acEvent) noexcept
         return;
     }
 
-    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*pEntity);
+    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*cActivatorEntity);
     if (!serverIdRes.has_value())
         return;
 
@@ -510,11 +510,11 @@ void ObjectService::OnScriptDoorEvent(const ScriptDoorEvent& acEvent) noexcept
 
     // Sent as the player's use of the door: the other games set the door from that, and the server keeps its state.
     const auto view = m_world.view<FormIdComponent, LocalComponent>();
-    const auto cPlayer = Utils::FindById<FormIdComponent>(view, 0x14);
-    if (!cPlayer)
+    const auto cPlayerEntity = Utils::FindById<FormIdComponent>(view, 0x14);
+    if (!cPlayerEntity)
         return;
 
-    request.ActivatorId = view.get<LocalComponent>(*cPlayer).Id;
+    request.ActivatorId = view.get<LocalComponent>(*cPlayerEntity).Id;
     request.PreActivationOpenState = acEvent.Open ? DoorState::kClosed : DoorState::kOpen;
     m_transport.Send(request);
 
@@ -653,9 +653,9 @@ BSTEventResult ObjectService::OnEvent(const TESActivateEvent* acEvent, const Eve
 #if ENVIRONMENT_DEBUG
     auto view = m_world.view<ObjectComponent>();
 
-    const auto itor = Utils::FindById<ObjectComponent>(view, acEvent->object->formID);
+    const auto cObjectEntity = Utils::FindById<ObjectComponent>(view, acEvent->object->formID);
 
-    if (!itor)
+    if (!cObjectEntity)
     {
         AddObjectComponent(acEvent->object);
     }

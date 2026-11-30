@@ -455,7 +455,7 @@ static TiltedPhoques::Initializer s_init(
         const auto cCallsCullRoots = [&](const uintptr_t aReturn)
         {
             const auto* pCall = reinterpret_cast<const uint8_t*>(exe + aReturn - 5);
-            return *pCall == 0xE8 && reinterpret_cast<uintptr_t>(pCall + 5 + *reinterpret_cast<const int32_t*>(pCall + 1)) == exe + kCullRoots;
+            return PatchCheck::IsCallTo(pCall, exe + kCullRoots);
         };
         if (PatchCheck::Is(pCullRoots, {0x4C, 0x8B, 0xDC, 0x53, 0x55, 0x56, 0x57, 0x41, 0x55}) && cCallsCullRoots(kWorldCullReturn) && cCallsCullRoots(kExtraCullReturn))
         {

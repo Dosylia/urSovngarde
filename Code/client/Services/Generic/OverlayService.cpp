@@ -388,15 +388,15 @@ void OverlayService::SetPlayerHealthPercentage(uint32_t aFormId) const noexcept
     float percentage = CalculateHealthPercentage(pActor);
 
     auto view = m_world.view<FormIdComponent, PlayerComponent>();
-    const auto entityIt = Utils::FindById<FormIdComponent>(view, aFormId);
+    const auto cPlayerEntity = Utils::FindById<FormIdComponent>(view, aFormId);
 
-    if (!entityIt)
+    if (!cPlayerEntity)
     {
         spdlog::error("{}: cannot find player entity for form id {:X}", __FUNCTION__, aFormId);
         return;
     }
 
-    const auto& playerComponent = view.get<PlayerComponent>(*entityIt);
+    const auto& playerComponent = view.get<PlayerComponent>(*cPlayerEntity);
 
     auto pArguments = CefListValue::Create();
     pArguments->SetInt(0, playerComponent.Id);

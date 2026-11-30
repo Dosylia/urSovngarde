@@ -76,16 +76,16 @@ void InventoryService::OnInventoryChangeEvent(const InventoryChangeEvent& acEven
 
     auto view = m_world.view<FormIdComponent>();
 
-    const auto iter = Utils::FindById<FormIdComponent>(view, acEvent.FormId);
+    const auto cHolderEntity = Utils::FindById<FormIdComponent>(view, acEvent.FormId);
 
-    if (!iter)
+    if (!cHolderEntity)
         return;
 
     uint32_t serverId = 0;
     if (acEvent.OwnershipEpoch != 0)
     {
-        const auto* pLocalComponent = m_world.try_get<LocalComponent>(*iter);
-        const auto* pRemoteComponent = m_world.try_get<RemoteComponent>(*iter);
+        const auto* pLocalComponent = m_world.try_get<LocalComponent>(*cHolderEntity);
+        const auto* pRemoteComponent = m_world.try_get<RemoteComponent>(*cHolderEntity);
         const bool ownershipMatches = (pLocalComponent && pLocalComponent->Id == acEvent.ServerId && pLocalComponent->OwnershipEpoch == acEvent.OwnershipEpoch)
             || (pRemoteComponent && pRemoteComponent->Id == acEvent.ServerId && pRemoteComponent->OwnershipEpoch == acEvent.OwnershipEpoch);
 
@@ -102,7 +102,7 @@ void InventoryService::OnInventoryChangeEvent(const InventoryChangeEvent& acEven
         if (Cast<Actor>(TESForm::GetById(acEvent.FormId)))
             return;
 
-        const std::optional<uint32_t> serverIdRes = Utils::GetServerId(*iter);
+        const std::optional<uint32_t> serverIdRes = Utils::GetServerId(*cHolderEntity);
         if (!serverIdRes)
         {
             spdlog::warn(
@@ -132,12 +132,12 @@ void InventoryService::OnEquipmentChangeEvent(const EquipmentChangeEvent& acEven
 
     auto view = m_world.view<FormIdComponent>();
 
-    const auto iter = Utils::FindById<FormIdComponent>(view, acEvent.ActorId);
+    const auto cActorEntity = Utils::FindById<FormIdComponent>(view, acEvent.ActorId);
 
-    if (!iter)
+    if (!cActorEntity)
         return;
 
-    const auto* pLocalComponent = m_world.try_get<LocalComponent>(*iter);
+    const auto* pLocalComponent = m_world.try_get<LocalComponent>(*cActorEntity);
     if (acEvent.OwnershipEpoch == 0 || !pLocalComponent || pLocalComponent->Id != acEvent.ServerId || pLocalComponent->OwnershipEpoch != acEvent.OwnershipEpoch)
     {
         spdlog::debug("Discarded an equipment change for actor {:X} because ownership changed after it was queued (epoch {})", acEvent.ServerId, acEvent.OwnershipEpoch);
@@ -228,9 +228,9 @@ void InventoryService::OnNotifyInventoryChanges(const NotifyInventoryChanges& ac
         // A character here under another epoch is a missed update, not an unknown character: report it.
         if (!pActor)
         {
-            const auto byIdIt = Utils::FindById<RemoteComponent>(remoteView, acMessage.ServerId);
-            if (byIdIt)
-                ReportEpochMiss("an equipment change", acMessage.ServerId, acMessage.OwnershipEpoch, remoteView.get<RemoteComponent>(*byIdIt).OwnershipEpoch);
+            const auto cActorEntity = Utils::FindById<RemoteComponent>(remoteView, acMessage.ServerId);
+            if (cActorEntity)
+                ReportEpochMiss("an equipment change", acMessage.ServerId, acMessage.OwnershipEpoch, remoteView.get<RemoteComponent>(*cActorEntity).OwnershipEpoch);
         }
 
         if (!pActor)
@@ -511,12 +511,12 @@ void InventoryService::RunEquipmentSnapshotUpdates() noexcept
         return;
 
     auto view = m_world.view<FormIdComponent, LocalComponent>();
-    const auto it = Utils::FindById<FormIdComponent>(view, 0x14);
-    if (!it)
+    const auto cPlayerEntity = Utils::FindById<FormIdComponent>(view, 0x14);
+    if (!cPlayerEntity)
         return;
 
-    const uint32_t serverId = view.get<LocalComponent>(*it).Id;
-    const uint32_t ownershipEpoch = view.get<LocalComponent>(*it).OwnershipEpoch;
+    const uint32_t serverId = view.get<LocalComponent>(*cPlayerEntity).Id;
+    const uint32_t ownershipEpoch = view.get<LocalComponent>(*cPlayerEntity).OwnershipEpoch;
 
     Inventory equipment;
     {

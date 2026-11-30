@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Games/Skyrim/VR/VRBodySync.h>
+#include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
 #include <Games/Skyrim/VR/VRHaptics.h>
@@ -24,6 +25,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <Helpers/PatchCheck.h>
 #include <Helpers/PerfScope.h>
 #include <Helpers/ReadableMemory.h>
 #include <Helpers/FiniteVector.h>
@@ -1747,20 +1749,12 @@ constexpr uint32_t kBodyTransformOffset = 0x170;        // hkpEntity::motion (0x
 constexpr uint32_t kRigidBodyTRotationOffset = 0x40;    // bhkRigidBodyT::rotation (hkQuaternion)
 constexpr uint32_t kRigidBodyTTranslationOffset = 0x50; // bhkRigidBodyT::translation (hkVector4, Havok units)
 
-using THkpWorldAddEntity = void*(void* apWorld, void* apEntity, int aActivation);
-// Havok's removeEntity returns an hkBool, which MSVC returns through a hidden pointer after `this` (HIGGS calls it so).
-using THkpWorldRemoveEntity = bool*(void* apWorld, bool* apResult, void* apEntity);
-using THkpEntitySetPositionAndRotation = void(void* apEntity, const float* apPosition, const float* apRotation);
-using TWorldLock = void(void* apLock);
-using THkpEntityActivate = void(void* apEntity);
 constexpr uint32_t kAngularVelocityOffset = 0x240; // hkpEntity::motion (0x150) .angularVelocity; linearVelocity just before it
 // The original ahkpWorld::stepDeltaTime that bhkWorld::Update calls, saved by the hook below; null until the hook is in.
 using TStepDeltaTime = int(void* apHkpWorld, float aSeconds);
 TStepDeltaTime* s_stepDeltaTime = nullptr;
 constexpr uint32_t kBodyQuaternionOffset = 0x1E0;  // hkpEntity::motion.motionState.sweptTransform.rotation1, what the keyframe turns from
 constexpr uint32_t kMaxAngularVelocityOffset = 0x21B; // hkpEntity::motion.motionState.maxAngularVelocity (hkUFloat8)
-
-using THkRealToUFloat8 = bool(uint8_t& aOut, const float& acValue);
 
 struct WeaponBody
 {
@@ -1796,8 +1790,6 @@ TiltedPhoques::Vector<PendingWeaponBody> s_pendingWeaponBodies;
 // Layout: Havok 2010's hkpContactListener (slots 0-2, as PLANCK overrides them and CommonLibVR-NG lists them) and its events.
 constexpr uint32_t kEventBodiesOffset = 0x08;       // hkpCollisionEvent::bodies[2]
 constexpr uint32_t kEventContactPointOffset = 0x28; // hkpContactPointEvent::contactPoint (hkContactPoint, position first)
-
-using THkpEntityContactListener = void(void* apEntity, void* apListener);
 
 struct WeaponContact
 {
@@ -1987,42 +1979,90 @@ const char* RttiNameOf(void* apObject) noexcept
     return ppRtti && ReadableMemory::IsReadable(ppRtti, sizeof(void*)) && ppRtti[0] && ReadableMemory::IsReadable(ppRtti[0], 1) ? ppRtti[0] : nullptr;
 }
 
-// The bhkWorld that owns a Havok world, checked by its RTTI name because the caller takes its lock.
+// A bhkWorld's RTTI name starts so; bhkWorldM's too.
+constexpr char kBhkWorldRttiName[] = "bhkWorld";
+
+/**
+ * Find a bhkWorld's own lock, which guards its Havok world.
+ *
+ * @param apBhkWorld The bhkWorld.
+ * @return Its lock, which lies inside it.
+ */
+BSReadWriteLock* WorldLockOf(void* apBhkWorld) noexcept
+{
+    return reinterpret_cast<BSReadWriteLock*>(static_cast<uint8_t*>(apBhkWorld) + kWorldLockOffset);
+}
+
+/**
+ * Check if a world lock is taken by a thread other than this one, so taking it here would wait.
+ * A lock this thread holds for writing does not count: the game lets its writer take it again.
+ *
+ * @param acWorldLock The lock, read as it is now.
+ * @return True when another thread holds it, for reading or writing.
+ */
+bool IsHeldByAnotherThread(const volatile BSReadWriteLock& acWorldLock) noexcept
+{
+    return acWorldLock.uiWriterThread != GetCurrentThreadId() && acWorldLock.uiLock != 0;
+}
+
+/**
+ * Find the bhkWorld that owns a Havok world, checked by its RTTI name because the caller takes its lock.
+ *
+ * @param apHkpWorld The Havok world, or null.
+ * @return The bhkWorld, or null when the link to it or its lock cannot be read, or it is not a bhkWorld.
+ */
 void* BhkWorldOf(void* apHkpWorld) noexcept
 {
     if (!apHkpWorld || !ReadableMemory::IsReadable(static_cast<uint8_t*>(apHkpWorld) + kBhkWorldOfHkpWorldOffset, sizeof(void*)))
         return nullptr;
     void* pWorld = At<void*>(apHkpWorld, kBhkWorldOfHkpWorldOffset);
     const char* pName = RttiNameOf(pWorld);
-    if (!pName || std::strncmp(pName, "bhkWorld", 8) != 0 || !ReadableMemory::IsReadable(static_cast<uint8_t*>(pWorld) + kWorldLockOffset, 8))
+    const bool cIsBhkWorld = pName && std::strncmp(pName, kBhkWorldRttiName, std::size(kBhkWorldRttiName) - 1) == 0;
+    if (!cIsBhkWorld || !ReadableMemory::IsReadable(WorldLockOf(pWorld), sizeof(BSReadWriteLock)))
         return nullptr;
     return pWorld;
 }
 
+/**
+ * A bhkWorld's world lock held for writing for as long as this lives, so the game's Havok threads keep out of the world meanwhile.
+ */
 class WorldWriteLock
 {
 public:
+    /**
+     * Take a bhkWorld's world lock for writing, waiting for it if another thread holds it.
+     *
+     * @param apBhkWorld The bhkWorld (BhkWorldOf), or null, which takes nothing.
+     */
     explicit WorldWriteLock(void* apBhkWorld) noexcept
     {
-        POINTER_SKYRIMSE(TWorldLock, s_lockForWrite, 66977, 66977);
-        if (apBhkWorld && s_lockForWrite.Get())
-        {
-            m_pLock = static_cast<uint8_t*>(apBhkWorld) + kWorldLockOffset;
-            s_lockForWrite.Get()(m_pLock);
-        }
+        if (!apBhkWorld)
+            return;
+        m_pWorldLock = WorldLockOf(apBhkWorld);
+        m_pWorldLock->LockForWrite();
     }
+
+    /**
+     * Give the world lock back, when one was taken.
+     */
     ~WorldWriteLock() noexcept
     {
-        POINTER_SKYRIMSE(TWorldLock, s_unlockForWrite, 66983, 66983);
-        if (m_pLock && s_unlockForWrite.Get())
-            s_unlockForWrite.Get()(m_pLock);
+        if (m_pWorldLock)
+            m_pWorldLock->UnlockForWrite();
     }
+
     WorldWriteLock(const WorldWriteLock&) = delete;
     WorldWriteLock& operator=(const WorldWriteLock&) = delete;
-    [[nodiscard]] bool Held() const noexcept { return m_pLock != nullptr; }
+
+    /**
+     * Check if the world lock was taken.
+     *
+     * @return False when the constructor was given no bhkWorld.
+     */
+    [[nodiscard]] bool Held() const noexcept { return m_pWorldLock != nullptr; }
 
 private:
-    void* m_pLock = nullptr;
+    BSReadWriteLock* m_pWorldLock = nullptr; // the bhkWorld's lock this holds, or null
 };
 
 // Where the body must be for the weapon to sit where it is drawn, in Havok units.
@@ -2093,21 +2133,21 @@ bool ReleaseWeaponBody(const uint64_t aKey, WeaponBody& aBody, const char* acpWh
     if (!aBody.pHavok)
         return true;
     ForgetWeaponTarget(aBody.pHavok);
-    POINTER_SKYRIMSE(THkpWorldRemoveEntity, s_removeEntity, 9000003, 9000003);
-    POINTER_SKYRIMSE(THkpEntityContactListener, s_removeContactListener, 60095, 60095);
+    HavokCalls::TRemoveEntity* pRemoveEntity = HavokCalls::RemoveEntity();
+    HavokCalls::TContactListener* pRemoveContactListener = HavokCalls::RemoveContactListener();
     void* pHkpWorld = At<void*>(aBody.pHavok, kHkWorldOffset);
-    if (pHkpWorld && s_removeEntity.Get())
+    if (pHkpWorld && pRemoveEntity)
     {
         WorldWriteLock lock(BhkWorldOf(pHkpWorld));
         // Read again under the lock: the game may have taken it out (a cell unloading) in the meantime.
         if (lock.Held() && At<void*>(aBody.pHavok, kHkWorldOffset) == pHkpWorld)
         {
-            if (aBody.Listening && s_removeContactListener.Get())
-                s_removeContactListener.Get()(aBody.pHavok, &s_contactListener);
+            if (aBody.Listening && pRemoveContactListener)
+                pRemoveContactListener(aBody.pHavok, &s_contactListener);
             aBody.Listening = false;
             aBody.pHavok[kMaxAngularVelocityOffset] = aBody.GameMaxAngularVelocity;
             bool removed = false;
-            s_removeEntity.Get()(pHkpWorld, &removed, aBody.pHavok);
+            pRemoveEntity(pHkpWorld, &removed, aBody.pHavok);
         }
     }
     if (At<void*>(aBody.pHavok, kHkWorldOffset))
@@ -2119,8 +2159,8 @@ bool ReleaseWeaponBody(const uint64_t aKey, WeaponBody& aBody, const char* acpWh
         return false;
     }
     // Out of every world already: nothing simulates it, so the listener comes off without a lock.
-    if (aBody.Listening && s_removeContactListener.Get())
-        s_removeContactListener.Get()(aBody.pHavok, &s_contactListener);
+    if (aBody.Listening && pRemoveContactListener)
+        pRemoveContactListener(aBody.pHavok, &s_contactListener);
     aBody.Listening = false;
     aBody.pHavok[kMaxAngularVelocityOffset] = aBody.GameMaxAngularVelocity;
     if (ShouldLogWeaponBody(aKey, false))
@@ -2148,24 +2188,20 @@ bool HangsUnder(void* apNode, void* apAncestor) noexcept
 // Adds the copy's drawn weapons to the Havok world and sets where the step drives them. Called right after the copy is posed.
 void UpdateWeaponBodies(const uint32_t aFormId, Actor* apActor, const Rig& acRig) noexcept
 {
-    POINTER_SKYRIMSE(float, s_havokScale, 231896, 231896);
-    POINTER_SKYRIMSE(THkpWorldAddEntity, s_addEntity, 9000001, 9000001);
-    POINTER_SKYRIMSE(THkpEntitySetPositionAndRotation, s_setPositionAndRotation, 9000002, 9000002);
-    POINTER_SKYRIMSE(THkpEntityContactListener, s_addContactListener, 60094, 60094);
-    if (!s_stepDeltaTime || !s_havokScale.Get() || !s_addEntity.Get() || !s_setPositionAndRotation.Get())
+    const float havokScale = HavokCalls::WorldScale();
+    const bool cHasAddEntity = HavokCalls::AddEntity() != nullptr;
+    const bool cHasSetPositionAndRotation = HavokCalls::SetPositionAndRotation() != nullptr;
+    if (!s_stepDeltaTime || !(havokScale > 0.f) || !cHasAddEntity || !cHasSetPositionAndRotation)
     {
         static bool s_said = false;
         if (!s_said)
         {
             s_said = true;
             spdlog::error("VRWeaponBody: a Havok address did not resolve (step hook {}, scale {}, addEntity {}, setPositionAndRotation {}); weapons stay out of the world",
-                          s_stepDeltaTime != nullptr, s_havokScale.Get() != nullptr, s_addEntity.Get() != nullptr, s_setPositionAndRotation.Get() != nullptr);
+                          s_stepDeltaTime != nullptr, havokScale > 0.f, cHasAddEntity, cHasSetPositionAndRotation);
         }
         return;
     }
-    const float havokScale = *s_havokScale.Get();
-    if (!(havokScale > 0.f))
-        return;
 
     // The copy's ragdoll says which world it is in; nothing is added without one.
     void* pCopyWorld = nullptr;
@@ -2305,12 +2341,12 @@ void AddPendingBodies() noexcept
     if (s_pendingWeaponBodies.empty())
         return;
 
-    POINTER_SKYRIMSE(float, s_havokScale, 231896, 231896);
-    POINTER_SKYRIMSE(THkpWorldAddEntity, s_addEntity, 9000001, 9000001);
-    POINTER_SKYRIMSE(THkpEntitySetPositionAndRotation, s_setPositionAndRotation, 9000002, 9000002);
-    POINTER_SKYRIMSE(THkpEntityContactListener, s_addContactListener, 60094, 60094);
-    POINTER_SKYRIMSE(THkRealToUFloat8, s_toUFloat8, 9000010, 9000010);
-    const float havokScale = *s_havokScale.Get();
+    // UpdateWeaponBodies queues a body only once the scale, addEntity and setPositionAndRotation resolved.
+    HavokCalls::TAddEntity* pAddEntity = HavokCalls::AddEntity();
+    HavokCalls::TSetPositionAndRotation* pSetPositionAndRotation = HavokCalls::SetPositionAndRotation();
+    HavokCalls::TContactListener* pAddContactListener = HavokCalls::AddContactListener();
+    HavokCalls::TRealToUFloat8* pToUFloat8 = HavokCalls::RealToUFloat8();
+    const float havokScale = HavokCalls::WorldScale();
 
     for (PendingWeaponBody& pending : s_pendingWeaponBodies)
     {
@@ -2328,19 +2364,19 @@ void AddPendingBodies() noexcept
                 static_cast<NiRefObject*>(body.pNode)->DecRef();
                 continue;
             }
-            s_setPositionAndRotation.Get()(pHavok, pending.Position, pending.Rotation);
+            pSetPositionAndRotation(pHavok, pending.Position, pending.Rotation);
             // The game caps its weapon body at 31.6 rad/s, slower than a swung sword, so the keyframe never catches up.
             // HIGGS gives its own weapon bodies 500 rad/s; so does this while the body is ours.
             body.GameMaxAngularVelocity = pHavok[kMaxAngularVelocityOffset];
-            if (s_toUFloat8.Get())
+            if (pToUFloat8)
             {
                 constexpr float cMaxAngularVelocity = 500.f;
-                s_toUFloat8.Get()(pHavok[kMaxAngularVelocityOffset], cMaxAngularVelocity);
+                pToUFloat8(pHavok[kMaxAngularVelocityOffset], cMaxAngularVelocity);
             }
-            s_addEntity.Get()(pending.pWorld, pHavok, 1); // HK_ENTITY_ACTIVATION_DO_ACTIVATE
-            if (s_addContactListener.Get())
+            pAddEntity(pending.pWorld, pHavok, 1); // HK_ENTITY_ACTIVATION_DO_ACTIVATE
+            if (pAddContactListener)
             {
-                s_addContactListener.Get()(pHavok, &s_contactListener);
+                pAddContactListener(pHavok, &s_contactListener);
                 body.Listening = true;
             }
             added = true;
@@ -2381,10 +2417,10 @@ void DriveWeaponBodiesBeforeStep(void* apHkpWorld, const float aSeconds) noexcep
         if (s_targets.empty())
             return;
     }
-    POINTER_SKYRIMSE(THkpEntitySetPositionAndRotation, s_setPositionAndRotation, 9000002, 9000002);
-    POINTER_SKYRIMSE(THkpEntityActivate, s_activate, 60096, 60096);
-    POINTER_SKYRIMSE(float, s_havokScale, 231896, 231896);
-    if (!s_setPositionAndRotation.Get() || !s_activate.Get() || !s_havokScale.Get() || !(*s_havokScale.Get() > 0.f))
+    HavokCalls::TSetPositionAndRotation* pSetPositionAndRotation = HavokCalls::SetPositionAndRotation();
+    HavokCalls::TActivate* pActivate = HavokCalls::Activate();
+    const float havokScale = HavokCalls::WorldScale();
+    if (!pSetPositionAndRotation || !pActivate || !(havokScale > 0.f))
         return;
 
     // The world being stepped is alive; its bhkWorld is trusted only if one of our bodies was added to it (checked then).
@@ -2394,8 +2430,7 @@ void DriveWeaponBodiesBeforeStep(void* apHkpWorld, const float aSeconds) noexcep
         if (!pBhkWorld || std::none_of(s_targets.begin(), s_targets.end(), [pBhkWorld](const WeaponTarget& acTarget) { return acTarget.pBhkWorld == pBhkWorld; }))
             return;
     }
-    const auto* pLock = reinterpret_cast<const volatile uint32_t*>(static_cast<uint8_t*>(pBhkWorld) + kWorldLockOffset); // BSReadWriteLock: writer thread, lock word
-    if (pLock[0] != GetCurrentThreadId() && pLock[1] != 0)
+    if (IsHeldByAnotherThread(*WorldLockOf(pBhkWorld)))
         return;
     WorldWriteLock lock(pBhkWorld);
     if (!lock.Held())
@@ -2410,13 +2445,12 @@ void DriveWeaponBodiesBeforeStep(void* apHkpWorld, const float aSeconds) noexcep
                 targets[count++] = target;
     }
 
-    const float havokScale = *s_havokScale.Get();
     for (size_t i = 0; i < count; ++i)
     {
         WeaponTarget& target = targets[i];
         uint8_t* pHavok = target.pHavok;
         // Awake, as HIGGS keeps its own weapon bodies: a sleeping body ignores the velocity a keyframe gives it.
-        s_activate.Get()(pHavok);
+        pActivate(pHavok);
         const glm::mat3 targetRotation = glm::mat3_cast(glm::quat{target.Rotation[3], target.Rotation[0], target.Rotation[1], target.Rotation[2]});
         const glm::vec3 targetPosition{target.Position[0], target.Position[1], target.Position[2]};
         const float* pColumns = reinterpret_cast<const float*>(pHavok + kBodyTransformOffset);
@@ -2427,7 +2461,7 @@ void DriveWeaponBodiesBeforeStep(void* apHkpWorld, const float aSeconds) noexcep
         // Further than a sword's length from the target is a jump (a teleport, a load), not a swing: placed, not swept.
         if (!target.HasStep || glm::length(bodyPosition - targetPosition) / havokScale > 100.f)
         {
-            s_setPositionAndRotation.Get()(pHavok, target.Position, target.Rotation);
+            pSetPositionAndRotation(pHavok, target.Position, target.Rotation);
             float* pLinear = reinterpret_cast<float*>(pHavok + kAngularVelocityOffset - 0x10);
             float* pAngular = reinterpret_cast<float*>(pHavok + kAngularVelocityOffset);
             std::fill_n(pLinear, 4, 0.f);
@@ -2445,7 +2479,7 @@ void DriveWeaponBodiesBeforeStep(void* apHkpWorld, const float aSeconds) noexcep
             const float movedDegrees = glm::degrees(glm::angle(moved.w < 0.f ? -moved : moved));
             const float movedUnits = glm::length(bodyPosition - startPosition) / havokScale;
             if (movedUnits > 1.f || movedDegrees > 3.f)
-                s_setPositionAndRotation.Get()(pHavok, target.StepPosition, target.StepRotation);
+                pSetPositionAndRotation(pHavok, target.StepPosition, target.StepRotation);
 
             // The velocities that take it from there to the target over this step, computed from rotation matrices.
             // Passing the quaternion to applyHardKeyFrame instead leaves the body about 145 degrees off around one axis.
@@ -2491,7 +2525,7 @@ TiltedPhoques::Initializer s_stepHook(
     {
         VersionDbPtr<uint8_t> callSite(9000009);
         uint8_t* pCall = callSite.Get();
-        if (!pCall || *pCall != 0xE8)
+        if (!PatchCheck::IsRelativeCall(pCall))
         {
             spdlog::error("VRWeaponBody: the call to Havok's step is not where it was expected; weapons stay out of the world");
             return;
@@ -2722,8 +2756,7 @@ bool PutDrawnPoseIntoTrack(void* apDriver, void* apGeneratorOutput, std::vector<
     const QsPose worldFromModel = ReadQs(pWorldFromModel);
 
     // The track's units (game or Havok), found by comparing where it has the copy with where the game does.
-    POINTER_SKYRIMSE(float, s_havokScale, 231896, 231896);
-    const float havokScale = s_havokScale.Get() ? *s_havokScale.Get() : 0.f;
+    const float havokScale = HavokCalls::WorldScale();
     float scale = 0.f;
     if (glm::length(worldFromModel.Translation - drawn.ActorAt) < 64.f)
         scale = 1.f;
@@ -2820,7 +2853,7 @@ void HookPostPhysicsOnce() noexcept
     s_done = true;
     VersionDbPtr<uint8_t> callSite(9000012);
     uint8_t* pCall = callSite.Get();
-    if (!pCall || *pCall != 0xE8)
+    if (!PatchCheck::IsRelativeCall(pCall))
     {
         spdlog::error("VRRagdoll: the call to postPhysics is not where it was expected; the drawn pose is not fed to ragdolls");
         s_drawnPoseCount = 0;
@@ -2838,7 +2871,7 @@ TiltedPhoques::Initializer s_driveToPoseHook(
     {
         VersionDbPtr<uint8_t> callSite(9000011);
         uint8_t* pCall = callSite.Get();
-        if (!pCall || *pCall != 0xE8)
+        if (!PatchCheck::IsRelativeCall(pCall))
         {
             spdlog::error("VRRagdoll: the call to driveToPose is not where it was expected; ragdolls follow their animation");
             return;
@@ -2861,8 +2894,7 @@ void ProcessWeaponContacts() noexcept
     if (count == 0)
         return;
 
-    POINTER_SKYRIMSE(float, s_havokScale, 231896, 231896);
-    const float havokScale = s_havokScale.Get() ? *s_havokScale.Get() : 0.f;
+    const float havokScale = HavokCalls::WorldScale();
     static std::unordered_map<const void*, std::chrono::steady_clock::time_point> s_lastSaid; // by the other body
     static uint64_t s_total = 0;
     const auto cNow = std::chrono::steady_clock::now();
@@ -4587,12 +4619,11 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
         return false;
     placed.NextAt = cNow + std::chrono::milliseconds(500);
 
-    POINTER_SKYRIMSE(float, s_havokScale, 231896, 231896);
-    POINTER_SKYRIMSE(THkpEntitySetPositionAndRotation, s_setPositionAndRotation, 9000002, 9000002);
-    POINTER_SKYRIMSE(THkpEntityActivate, s_activate, 60096, 60096);
-    const float cScale = s_havokScale.Get() ? *s_havokScale.Get() : 0.f;
+    HavokCalls::TSetPositionAndRotation* pSetPositionAndRotation = HavokCalls::SetPositionAndRotation();
+    HavokCalls::TActivate* pActivate = HavokCalls::Activate();
+    const float cScale = HavokCalls::WorldScale();
     void* pRoot = apActor->GetNiNode();
-    if (!(cScale > 0.f) || !pRoot || !s_setPositionAndRotation.Get())
+    if (!(cScale > 0.f) || !pRoot || !pSetPositionAndRotation)
         return false;
 
     // The ragdoll's bodies: a live tree, so only null checks, no IsReadable (it costs milliseconds per call here).
@@ -4710,11 +4741,11 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
         alignas(16) const float position[4] = {pAt[0] + cHavokOffset.x, pAt[1] + cHavokOffset.y, pAt[2] + cHavokOffset.z, 0.f};
         alignas(16) float rotation[4];
         std::memcpy(rotation, pBody + kBodyQuaternionOffset, sizeof(rotation));
-        s_setPositionAndRotation.Get()(pBody, position, rotation);
+        pSetPositionAndRotation(pBody, position, rotation);
         std::memset(pBody + kAngularVelocityOffset - 0x10, 0, 16); // linear velocity
         std::memset(pBody + kAngularVelocityOffset, 0, 16);
-        if (s_activate.Get())
-            s_activate.Get()(pBody);
+        if (pActivate)
+            pActivate(pBody);
         ++moved;
     }
     placed.ApartBeforeMove = cApart;
@@ -4983,10 +5014,9 @@ void NoteHeading(PlayerCharacter* apPlayer) noexcept
 
 bool IsWeaponTouchAt(const glm::vec3& acPoint) noexcept
 {
-    POINTER_SKYRIMSE(float, s_havokScale, 231896, 231896);
-    if (!s_havokScale.Get() || !(*s_havokScale.Get() > 0.f))
+    const float cScale = HavokCalls::WorldScale();
+    if (!(cScale > 0.f))
         return false;
-    const float cScale = *s_havokScale.Get();
     const glm::vec3 cHavokPoint = acPoint * cScale;
     // PLANCK reads the same contact point, so the two match up to rounding; 3 units of slack.
     const float cTolerance = 3.f * cScale;
@@ -5003,7 +5033,7 @@ bool PlayClashSparks(const glm::vec3& acPoint) noexcept
     // The game's own sparks for a one-handed blade on metal (Skyrim.esm WPNBlade1HandVsMetaImpact, 0x4BB52), shown for a second.
     using TSpawnParticle = void*(TESObjectCELL* apCell, float aLifetime, const char* apModel, const NiPoint3& acRotation, const NiPoint3& acPosition, float aScale,
                                  uint32_t aFlags, void* apTarget);
-    POINTER_SKYRIMSE(TSpawnParticle, s_spawnParticle, 29218, 29218); // BSTempEffectParticle::Spawn (CommonLibVR-NG)
+    POINTER_SKYRIMSE(TSpawnParticle, s_spawnParticle, 30071, 29218); // BSTempEffectParticle::Spawn (CommonLibVR-NG)
     PlayerCharacter* pPlayer = PlayerCharacter::Get();
     TESObjectCELL* pCell = pPlayer ? pPlayer->GetParentCellEx() : nullptr;
     if (!s_spawnParticle.Get() || !pCell)

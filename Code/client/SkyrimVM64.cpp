@@ -11,6 +11,8 @@
 #include <Interface/Menus/SkillsMenu.h>
 #include <Interface/Menus/MapMenu.h>
 #include <Interface/UI.h>
+#include <Games/Skyrim/MainLoop.h>
+#include <Helpers/ModuleImage.h>
 #include <Helpers/PatchCheck.h>
 
 extern std::unique_ptr<TiltedOnlineApp> g_appInstance;
@@ -18,17 +20,12 @@ extern std::unique_ptr<TiltedOnlineApp> g_appInstance;
 struct Main;
 
 TP_THIS_FUNCTION(TVMUpdate, int, GameVM, float);
-TP_THIS_FUNCTION(TMainLoop, short, Main);
+TP_THIS_FUNCTION(TMainUpdate, short, Main);
 TP_THIS_FUNCTION(TVMDestructor, uintptr_t, void);
 
 static TVMUpdate* VMUpdate = nullptr;
-static TMainLoop* MainLoop = nullptr;
+static TMainUpdate* RealMainUpdate = nullptr;
 static TVMDestructor* VMDestructor = nullptr;
-
-#ifdef SKYRIMVR
-// The main loop's call to Main::Update, the only one in the game.
-constexpr uintptr_t kMainUpdateCall = 0x5B6E8F;
-#endif
 
 int TP_MAKE_THISCALL(HookVMUpdate, GameVM, float a2)
 {
@@ -38,7 +35,7 @@ int TP_MAKE_THISCALL(HookVMUpdate, GameVM, float a2)
     return TiltedPhoques::ThisCall(VMUpdate, apThis, a2);
 }
 
-short TP_MAKE_THISCALL(HookMainLoop, Main)
+short TP_MAKE_THISCALL(HookMainUpdate, Main)
 {
 #ifdef SKYRIMVR
     UnpausedMenusOnMainLoop();
@@ -58,7 +55,7 @@ short TP_MAKE_THISCALL(HookMainLoop, Main)
     SleepWaitVoteLine::Update();
     CharacterService::DisableQueuedCopies();
 
-    return TiltedPhoques::ThisCall(MainLoop, apThis);
+    return TiltedPhoques::ThisCall(RealMainUpdate, apThis);
 }
 
 uintptr_t TP_MAKE_THISCALL(HookVMDestructor, void)
@@ -68,6 +65,29 @@ uintptr_t TP_MAKE_THISCALL(HookVMDestructor, void)
     return TiltedPhoques::ThisCall(VMDestructor, apThis);
 }
 
+/**
+ * Put our work between frames in front of Main::Update by swapping the main loop's call to it, leaving the function itself as it is.
+ * CBPC detours Main::Update on both games, following a jump at its start and copying the bytes it finds there without relocating them.
+ * With the function detoured by us, CBPC's copy held our hook's first call, which then landed in the heap and crashed the game at the main menu.
+ * A call another plugin swapped first is swapped again on top: our hook then calls that plugin's code, which calls Main::Update.
+ *
+ * @return True when the call was swapped; false when it is not the expected call, which is then left alone.
+ */
+static bool SwapMainUpdateCall() noexcept
+{
+    uint8_t* pCall = MainLoop::FindMainUpdateCall();
+    const ModuleImage::Range cGame = ModuleImage::RangeOf(GetModuleHandleW(nullptr));
+    if (!PatchCheck::IsCallToOrSwapped(pCall, MainLoop::FindMainUpdate(), cGame.Begin, cGame.End))
+    {
+        spdlog::error("Main loop: {} is not the call to Main::Update ({}), leaving it alone; the work between frames does not run "
+                      "(the Sleep/Wait OK works as in the game and time is not shared, queued copies are not switched off there)",
+                      fmt::ptr(pCall), PatchCheck::Bytes(pCall, PatchCheck::kCallLength));
+        return false;
+    }
+    TiltedPhoques::SwapCall(pCall, RealMainUpdate, &HookMainUpdate);
+    return true;
+}
+
 static TiltedPhoques::Initializer s_mainHooks(
     []()
     {
@@ -75,26 +95,11 @@ static TiltedPhoques::Initializer s_mainHooks(
         VMUpdate = cVMUpdate.Get();
         TP_HOOK(&VMUpdate, HookVMUpdate);
 
-#ifdef SKYRIMVR
-        // VR needs Main::Update for the shared sleep's agreed OK and its line in the menu; without it the OK button works as in the game and time is not shared.
-        // Its call is swapped and the function left as it is: CBPC detours Main::Update, following a jump at its start and copying the bytes it finds there without relocating them.
-        // With the function detoured, CBPC's copy held our hook's first call, which then landed in the heap and crashed the game at the main menu.
-        auto* pMainUpdateCall = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + kMainUpdateCall);
-        if (PatchCheck::IsCall(pMainUpdateCall))
-        {
-            TiltedPhoques::SwapCall(pMainUpdateCall, MainLoop, &HookMainLoop);
-            SleepWaitOk::EnableHold();
-        }
-        else
-            spdlog::error("Main loop: {} is not the call to Main::Update ({}), leaving it alone; the Sleep/Wait OK works as in the game and time is not shared",
-                          fmt::ptr(pMainUpdateCall), PatchCheck::Bytes(pMainUpdateCall, 5));
-#else
-        POINTER_SKYRIMSE(TMainLoop, cMainLoop, 36564, 36564);
-        MainLoop = cMainLoop.Get();
-        TP_HOOK(&MainLoop, HookMainLoop);
-        if (MainLoop)
+        // The shared sleep's agreed OK and its line in the menu need our work before Main::Update.
+        if (SwapMainUpdateCall())
             SleepWaitOk::EnableHold();
 
+#ifndef SKYRIMVR
         // An empty placeholder, and the address does not exist on VR.
         POINTER_SKYRIMSE(TVMDestructor, cVMDestructor, 40412, 40412);
         VMDestructor = cVMDestructor.Get();

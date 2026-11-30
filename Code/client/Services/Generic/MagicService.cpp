@@ -181,12 +181,12 @@ void MagicService::OnSpellCastEvent(const SpellCastEvent& acEvent) const noexcep
     uint32_t formId = acEvent.pCaster->pCasterActor->formID;
 
     auto view = m_world.view<FormIdComponent, LocalComponent>();
-    const auto casterEntityIt = Utils::FindById<FormIdComponent>(view, formId);
+    const auto cCasterEntity = Utils::FindById<FormIdComponent>(view, formId);
 
-    if (!casterEntityIt)
+    if (!cCasterEntity)
         return;
 
-    auto& localComponent = view.get<LocalComponent>(*casterEntityIt);
+    auto& localComponent = view.get<LocalComponent>(*cCasterEntity);
 
     SpellCastRequest request{};
 
@@ -203,11 +203,11 @@ void MagicService::OnSpellCastEvent(const SpellCastEvent& acEvent) const noexcep
     if (acEvent.DesiredTargetID != 0)
     {
         auto targetView = m_world.view<FormIdComponent>();
-        const auto targetEntityIt = Utils::FindById<FormIdComponent>(targetView, acEvent.DesiredTargetID);
+        const auto cTargetEntity = Utils::FindById<FormIdComponent>(targetView, acEvent.DesiredTargetID);
 
-        if (targetEntityIt)
+        if (cTargetEntity)
         {
-            auto desiredTargetIdRes = Utils::GetServerId(*targetEntityIt);
+            auto desiredTargetIdRes = Utils::GetServerId(*cTargetEntity);
             if (desiredTargetIdRes.has_value())
                 request.DesiredTarget = desiredTargetIdRes.value();
             else
@@ -224,25 +224,17 @@ void MagicService::OnNotifySpellCast(const NotifySpellCast& acMessage) const noe
 {
     using CS = MagicSystem::CastingSource;
 
-    auto remoteView = m_world.view<RemoteComponent, FormIdComponent>();
-    const auto remoteIt = Utils::FindById<RemoteComponent>(remoteView, acMessage.CasterId);
-
-    if (!remoteIt)
-    {
-        spdlog::warn("Caster with remote id {:X} not found.", acMessage.CasterId);
+    Actor* pActor = FindRemoteCaster(acMessage.CasterId);
+    if (!pActor)
         return;
-    }
-
-    auto formIdComponent = remoteView.get<FormIdComponent>(*remoteIt);
-    TESForm* pForm = TESForm::GetById(formIdComponent.Id);
-    Actor* pActor = Cast<Actor>(pForm);
 
     pActor->GenerateMagicCasters();
 
     // Only left hand casters need dual casting (?)
-    pActor->casters[CS::LEFT_HAND]->SetDualCasting(acMessage.IsDualCasting);
+    if (ActorMagicCaster* pLeftCaster = pActor->casters[CS::LEFT_HAND])
+        pLeftCaster->SetDualCasting(acMessage.IsDualCasting);
 
-    if (acMessage.CastingSource >= 4)
+    if (!IsKnownCastingSource(acMessage.CastingSource))
     {
         spdlog::warn("{}: could not find casting source {}", __FUNCTION__, acMessage.CastingSource);
         return;
@@ -265,12 +257,10 @@ void MagicService::OnNotifySpellCast(const NotifySpellCast& acMessage) const noe
         // What is staged in that hand is then the best guess left, and it is better than casting nothing.
         MagicItem* pStaged = pActor->magicItems[acMessage.CastingSource];
 
-#ifdef SKYRIMVR
         // magicItems[OTHER] on a remote actor holds whatever was last staged there, not necessarily the power or shout just used.
-        // So a voice cast is never resolved from it (TiltedEvolutionVR 20a62f9).
+        // So a voice cast is never resolved from it (TiltedEvolutionVR 20a62f9), on flat too, where a VR player's shouts arrive.
         if (acMessage.CastingSource == CS::OTHER)
             pStaged = nullptr;
-#endif
 
         if (pStaged)
             spdlog::warn("Remote spell {:X}:{:X} did not resolve here; falling back to what is staged in slot {}", acMessage.SpellFormId.ModId, acMessage.SpellFormId.BaseId, acMessage.CastingSource);
@@ -357,15 +347,15 @@ void MagicService::OnInterruptCastEvent(const InterruptCastEvent& acEvent) const
     uint32_t formId = acEvent.CasterFormID;
 
     auto view = m_world.view<FormIdComponent, LocalComponent>();
-    const auto casterEntityIt = Utils::FindById<FormIdComponent>(view, formId);
+    const auto cCasterEntity = Utils::FindById<FormIdComponent>(view, formId);
 
-    if (!casterEntityIt)
+    if (!cCasterEntity)
     {
         spdlog::warn("{}: could not find caster, form id {:X}", __FUNCTION__, formId);
         return;
     }
 
-    auto& localComponent = view.get<LocalComponent>(*casterEntityIt);
+    auto& localComponent = view.get<LocalComponent>(*cCasterEntity);
 
     InterruptCastRequest request;
     request.CasterId = localComponent.Id;
@@ -378,25 +368,15 @@ void MagicService::OnInterruptCastEvent(const InterruptCastEvent& acEvent) const
 
 void MagicService::OnNotifyInterruptCast(const NotifyInterruptCast& acMessage) const noexcept
 {
-    if (acMessage.CastingSource >= 4)
+    if (!IsKnownCastingSource(acMessage.CastingSource))
     {
         spdlog::warn("{}: could not find casting source {}", __FUNCTION__, acMessage.CastingSource);
         return;
     }
 
-    auto remoteView = m_world.view<RemoteComponent, FormIdComponent>();
-    const auto remoteIt = Utils::FindById<RemoteComponent>(remoteView, acMessage.CasterId);
-
-    if (!remoteIt)
-    {
-        spdlog::warn("Caster with remote id {:X} not found.", acMessage.CasterId);
+    Actor* pActor = FindRemoteCaster(acMessage.CasterId);
+    if (!pActor)
         return;
-    }
-
-    auto formIdComponent = remoteView.get<FormIdComponent>(*remoteIt);
-
-    const TESForm* pForm = TESForm::GetById(formIdComponent.Id);
-    Actor* pActor = Cast<Actor>(pForm);
 
     pActor->GenerateMagicCasters();
 
@@ -410,6 +390,41 @@ void MagicService::OnNotifyInterruptCast(const NotifyInterruptCast& acMessage) c
     pCaster->InterruptCast();
 
     spdlog::debug("Interrupt cast received: copy {:X}, source {}, interrupted", pActor->formID, acMessage.CastingSource);
+}
+
+/**
+ * Find the copy that cast a spell in another game, by its server id, as an actor loaded in this game.
+ * A copy may be gone from this game (unloaded, being replaced) while its id is still known.
+ *
+ * @param aCasterId The caster's server id, as the message names it.
+ * @return The copy, or null when no copy has that id or it is not a loaded actor here (each logged).
+ */
+Actor* MagicService::FindRemoteCaster(const uint32_t aCasterId) const noexcept
+{
+    auto remoteView = m_world.view<RemoteComponent, FormIdComponent>();
+    const std::optional<entt::entity> cCasterEntity = Utils::FindById<RemoteComponent>(remoteView, aCasterId);
+    if (!cCasterEntity)
+    {
+        spdlog::warn("Caster with remote id {:X} not found.", aCasterId);
+        return nullptr;
+    }
+
+    const uint32_t cFormId = remoteView.get<FormIdComponent>(*cCasterEntity).Id;
+    Actor* pActor = Cast<Actor>(TESForm::GetById(cFormId));
+    if (!pActor)
+        spdlog::debug("Caster {:X} (remote id {:X}) is not a loaded actor here", cFormId, aCasterId);
+    return pActor;
+}
+
+/**
+ * Check if a casting source from another game is one this game knows: left hand, right hand, other (powers and shouts) or instant.
+ *
+ * @param aCastingSource The source as the message carries it.
+ * @return True for a source this game can cast from.
+ */
+bool MagicService::IsKnownCastingSource(const int32_t aCastingSource) noexcept
+{
+    return aCastingSource >= 0 && aCastingSource < MagicSystem::CASTING_SOURCE_COUNT;
 }
 
 void MagicService::OnAddTargetEvent(const AddTargetEvent& acEvent) noexcept
@@ -450,16 +465,16 @@ void MagicService::OnAddTargetEvent(const AddTargetEvent& acEvent) noexcept
     // Because it takes time to create Actors, the Caster or Target may not
     // exist on the server yet, or server may not have told us yet. Have to queue to compensate.
     auto view = m_world.view<FormIdComponent>();
-    const auto it = Utils::FindById<FormIdComponent>(view, acEvent.TargetID);
+    const auto cTargetEntity = Utils::FindById<FormIdComponent>(view, acEvent.TargetID);
 
-    if (!it)
+    if (!cTargetEntity)
     {
         MagicQueue::Spdlog("{}: server entity for target formID not found, formID: {:X}, queueing", __FUNCTION__, acEvent.TargetID);
         m_queuedEffects.push(MagicAddTargetEventQueue(acEvent));
         return;
     }
 
-    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*it);
+    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*cTargetEntity);
     if (!serverIdRes.has_value())
     {
         MagicQueue::Spdlog("{}: server ID for target formID not found, formID: {:X}, queueing", __FUNCTION__, acEvent.TargetID);
@@ -471,16 +486,16 @@ void MagicService::OnAddTargetEvent(const AddTargetEvent& acEvent) noexcept
 
     if (acEvent.CasterID)
     {
-        const auto casterIt = Utils::FindById<FormIdComponent>(view, acEvent.CasterID);
+        const auto cCasterEntity = Utils::FindById<FormIdComponent>(view, acEvent.CasterID);
 
-        if (!casterIt)
+        if (!cCasterEntity)
         {
             MagicQueue::Spdlog("{}: server entity for caster formID not found, formID: {:X}, queueing", __FUNCTION__, acEvent.CasterID);
             m_queuedEffects.push(MagicAddTargetEventQueue(acEvent));  
             return;
         }
 
-        serverIdRes = Utils::GetServerId(*casterIt);
+        serverIdRes = Utils::GetServerId(*cCasterEntity);
         if (!serverIdRes.has_value())
         {
             MagicQueue::Spdlog("{}: server ID for caster formID not found, formID: {:X}, queueing", __FUNCTION__, acEvent.CasterID);
@@ -597,15 +612,15 @@ void MagicService::OnRemoveSpellEvent(const RemoveSpellEvent& acEvent) noexcept
     }
 
     auto view = m_world.view<FormIdComponent>();
-    const auto it = Utils::FindById<FormIdComponent>(view, acEvent.TargetId);
+    const auto cTargetEntity = Utils::FindById<FormIdComponent>(view, acEvent.TargetId);
 
-    if (!it)
+    if (!cTargetEntity)
     {
         spdlog::warn("Form id not found for magic remove target, form id: {:X}", acEvent.TargetId);
         return;
     }
 
-    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*it);
+    std::optional<uint32_t> serverIdRes = Utils::GetServerId(*cTargetEntity);
     if (!serverIdRes.has_value())
     {
         spdlog::warn("Server id not found for magic remove target, form id: {:X}", acEvent.TargetId);
@@ -679,16 +694,16 @@ void MagicService::ApplyQueuedEffects() noexcept
             // Process queued target events. If caster and target now have server IDs, this should work.
             // If they don't, stop processing the list until next iteration.
             auto view = m_world.view<FormIdComponent>();
-            const auto it = Utils::FindById<FormIdComponent>(view, target.TargetID);
+            const auto cTargetEntity = Utils::FindById<FormIdComponent>(view, target.TargetID);
 
-            if (!it)
+            if (!cTargetEntity)
             {
                 spdlog::debug("{}: server entity for AddTargetEvent target formID still not found: caster {}({:X}), spell {:X}, effect {:X}, target {}({:X})",
                               __FUNCTION__, pCasterName, target.CasterID, target.SpellID, target.EffectID, pTargetName, target.TargetID);
                 break;
             }
 
-            entt::entity entity = *it;
+            entt::entity entity = *cTargetEntity;
             std::optional<uint32_t> serverIdRes = Utils::GetServerId(entity);
             if (!serverIdRes.has_value())
             {

@@ -4,6 +4,7 @@
     python Tools/VR/live-check.py --all            the default suite (ALL), in that order: over an hour
     python Tools/VR/live-check.py --sync           the sync and animation set (SYNC; Tools/VR/README-rig-checks.md)
     python Tools/VR/live-check.py --expect-fail live-x   on a build without the fix live-x guards: it must fail
+    python Tools/VR/live-check.py --flat live-x    the checks ask the flat rig game instead (Tools/Flat/flat-rig.ps1 up, DevBench on 8922)
     powershell -File Tools/VR/run-live.ps1         the same, with the game brought up before and down after
 
 Each script ends with one verdict, also appended to the history file (the one LIVE_CHECK_HISTORY names, else build/live-history.jsonl, with the
@@ -13,8 +14,8 @@ proves nothing either way); INCONCLUSIVE (nothing failed, but a check found noth
 NOT RUN. With --expect-fail: RED (a check failed, so the test catches the bug) or NOT RED (it passed without the fix).
 A test counts once it has been RED on a build without its fix and ok with it.
 
-The game must be up and connected (Tools/VR/headless.ps1 up). A script marks a check with a line `log CHECK ...`;
-when the bot prints it, this asks the running game through DevBench (http://127.0.0.1:8921) and prints PASS or FAIL
+The game must be up and connected (Tools/VR/headless.ps1 up; with --flat, Tools/Flat/flat-rig.ps1 up). A script marks a check with a line `log CHECK ...`;
+when the bot prints it, this asks the running game through DevBench (http://127.0.0.1:8921, 8922 with --flat) and prints PASS or FAIL
 with the value it read. The bot alone can only say what the server sent; this says what the game did with it.
 
 Checks:
@@ -135,7 +136,8 @@ turning the player does not turn a VR view, which follows the headset. Nothing j
 Every script also fails on anything the client could not find on this setup while it ran.
 That is a hook not installed (beyond the three VR leaves out by design), an address id that did not resolve, or a Papyrus native the game never registered.
 The game's start-up is checked the same way once, as the first row of the table, together with every SKSE plugin SKSE's log says it could not load.
-Each result in the history carries the modlist and the Mod Organizer profile it ran on (SKYRIM_FUS_ROOT picks the modlist, as for headless.ps1).
+Each result in the history carries the modlist and the Mod Organizer profile it ran on (SKYRIM_FUS_ROOT picks the modlist, as for headless.ps1;
+with --flat, SKYRIM_FLAT_ROOT, as for flat-rig.ps1), and the game: vr or flat.
 
 Checks are asked while the script carries on, so a script puts a wait after each group of them.
 """
@@ -145,16 +147,37 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcfolders import client_dir, fus_root  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, os.path.join(ROOT, 'Tools', 'Flat'))
+from cross_games import flat_game  # noqa: E402
+
 RELEASE = os.path.join(ROOT, 'build', 'windows', 'x64', 'release')
-FUS_ROOT = fus_root()
-CLIENT_DIR = client_dir(FUS_ROOT)
-CLIENT_LOG = os.path.join(CLIENT_DIR, 'logs', 'tp_client.log')
-DEVBENCH = 'http://127.0.0.1:8921/api/tool/'
+# --flat: the checks ask the flat rig game (Tools/Flat/flat-rig.ps1 up), not the VR one; the bot is the same.
+FLAT = '--flat' in sys.argv[1:]
+if FLAT:
+    FLAT_GAME = flat_game()
+    GAME_ROOT, CLIENT_LOG, DEVBENCH = FLAT_GAME['root'], FLAT_GAME['log'], FLAT_GAME['devbench']
+else:
+    GAME_ROOT = fus_root()
+    CLIENT_LOG = os.path.join(client_dir(GAME_ROOT), 'logs', 'tp_client.log')
+    DEVBENCH = 'http://127.0.0.1:8921/api/tool/'
+HEALTH = DEVBENCH[:-len('tool/')] + 'health'
+# Script lines that drive or read what only the VR rig has: the headset's view, the controllers, HIGGS, F6 at the Windows
+# level (it reaches whichever game is in front), and the save headless.ps1 started from.
+VR_RIG_LINES = ('DO f6', 'DO look ', 'DO swing ', 'DO grip both ', 'DO reach ', 'DO hold ', 'DO grab ', 'DO release ', 'DO load last',
+                'CHECK view ', 'REQUIRE view ')
+
+
+def needs_vr_rig(text):
+    """True for a script line only the VR rig can carry out (VR_RIG_LINES)."""
+    line = text.strip() + ' '
+    return any(line.startswith(start if start.endswith(' ') else start + ' ') for start in VR_RIG_LINES)
+
+
 HEALTH_TOLERANCE = 1.5
 PLAYER_TOLERANCE = 2.0
 DROP_TOLERANCE = 4.0    # units; a position travels packed to about one unit
 SHOTS = os.path.join(RELEASE, 'logs', 'shots')
-CAPTURES = os.path.join(FUS_ROOT, 'overwrite', 'SKSE', 'Plugins', 'devbench', 'captures')   # where MO2 puts what DevBench writes under Data
+CAPTURES = os.path.join(GAME_ROOT, 'overwrite', 'SKSE', 'Plugins', 'devbench', 'captures')   # where MO2 puts what DevBench writes under Data
 
 # The default suite (--all, --list, run-live.ps1): the tests that count, each shown RED on a build without its fix and ok
 # with it (in the history file), and the basics they stand on. A test joins once it has both; every other script
@@ -513,7 +536,8 @@ def skse_problems():
     documents = ctypes.create_unicode_buffer(260)
     ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, documents)  # CSIDL_PERSONAL: Documents, wherever it was moved
     try:
-        with io.open(os.path.join(documents.value, 'My Games', 'Skyrim VR', 'SKSE', 'sksevr.log'), encoding='utf-8', errors='replace') as f:
+        game, log = ('Skyrim Special Edition', 'skse64.log') if FLAT else ('Skyrim VR', 'sksevr.log')
+        with io.open(os.path.join(documents.value, 'My Games', game, 'SKSE', log), encoding='utf-8', errors='replace') as f:
             text = f.read()
     except OSError:
         return ['SKSE wrote no log']
@@ -526,7 +550,7 @@ def setup():
     """The modlist (the folder Mod Organizer runs from) and the profile it has selected."""
     profile = '?'
     try:
-        with io.open(os.path.join(FUS_ROOT, 'ModOrganizer.ini'), encoding='utf-8', errors='replace') as f:
+        with io.open(os.path.join(GAME_ROOT, 'ModOrganizer.ini'), encoding='utf-8', errors='replace') as f:
             for l in f:
                 m = re.match(r'selected_profile=(?:@ByteArray\()?(.+?)\)?\s*$', l)
                 if m:
@@ -534,7 +558,7 @@ def setup():
                     break
     except OSError:
         pass
-    return os.path.basename(os.path.normpath(FUS_ROOT)), profile
+    return os.path.basename(os.path.normpath(GAME_ROOT)), profile
 
 
 SETUP = setup()
@@ -546,6 +570,7 @@ def record(entry):
     """One line per script run, so a test's record can be read later: flaky, red without its fix, green with it."""
     entry.setdefault('modlist', SETUP[0])
     entry.setdefault('profile', SETUP[1])
+    entry.setdefault('game', 'flat' if FLAT else 'vr')
     try:
         os.makedirs(os.path.dirname(HISTORY), exist_ok=True)
         with io.open(HISTORY, 'a', encoding='utf-8') as f:
@@ -920,7 +945,7 @@ class Run:
         try:
             if who == 'game':
                 # "game alive": it still answers, and has run frames since the last time it was asked.
-                health = json.loads(urllib.request.urlopen('http://127.0.0.1:8921/api/health', timeout=6).read().decode())
+                health = json.loads(urllib.request.urlopen(HEALTH, timeout=6).read().decode())
                 ok = bool(health.get('ok'))
                 detail = 'frame %s, %s' % (health.get('frame'), health.get('lastLifecycle'))
                 if ok and what == 'inworld':
@@ -1742,8 +1767,8 @@ class Run:
         if self.script in OFFLINE_START:
             cmd += ['--standalone', '--host-timeout', '2', '--x', '0', '--y', '0']
             # The player's file would win, and the run would say nothing about a mod's.
-            if os.path.exists(os.path.join(os.environ['LOCALAPPDATA'], 'SkyrimTogetherVR', 'connect.txt')):
-                self.invalid.append('the player has a connect file: this script needs headless.ps1 up -ListServer')
+            if os.path.exists(os.path.join(os.environ['LOCALAPPDATA'], 'SkyrimTogetherSE' if FLAT else 'SkyrimTogetherVR', 'connect.txt')):
+                self.invalid.append('the player has a connect file: this script needs %s' % (r'none in %LOCALAPPDATA%\SkyrimTogetherSE' if FLAT else 'headless.ps1 up -ListServer'))
         print('== %s' % self.script, flush=True)
         self.log_start = len(session_lines())
         self.log_from = self.log_start
@@ -1775,7 +1800,11 @@ class Run:
             m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO papyrus .*|DO pickup own|DO logmark|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|SHOT .*|--.*|done)$', line.rstrip())
             if m:
                 text = m.group(1)
-                if text.startswith('CHECK '):
+                if FLAT and needs_vr_rig(text):
+                    why = 'it needs the VR rig (headset, controllers, HIGGS or its start save); --flat runs the flat game'
+                    self.invalid.append('%s (%s)' % (text.strip(), why))
+                    print('   INVALID  %s: %s' % (text.strip(), why), flush=True)
+                elif text.startswith('CHECK '):
                     self.check(text[6:].strip())
                 elif text.startswith('REQUIRE '):
                     self.check(text[8:].strip(), require=True)
@@ -2539,7 +2568,7 @@ def run_conditions(lines, env):
 
 
 def main():
-    args = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != '--flat']
     if args == ['--list']:
         print('\n'.join(ALL))
         return 0
@@ -2554,7 +2583,7 @@ def main():
     try:
         state = tool('inspect', {'kind': 'state'})
     except Exception as e:
-        print('The game does not answer on DevBench (%s). Run Tools/VR/headless.ps1 up first.' % type(e).__name__)
+        print('The game does not answer on DevBench (%s). Run %s up first.' % (type(e).__name__, 'Tools/Flat/flat-rig.ps1' if FLAT else 'Tools/VR/headless.ps1'))
         return 2
     if not state.get('playerLoaded'):
         print('The game is up but no save is loaded.')
@@ -2597,7 +2626,7 @@ def main():
         started = time.strftime('%Y-%m-%d %H:%M:%S')
         # A game that went down takes every later script with it; say so once instead of failing each in turn.
         try:
-            urllib.request.urlopen('http://127.0.0.1:8921/api/health', timeout=6).read()
+            urllib.request.urlopen(HEALTH, timeout=6).read()
         except Exception:
             table.append((name, 0, 0, 'NOT RUN: the game is gone'))
             failed += 1
