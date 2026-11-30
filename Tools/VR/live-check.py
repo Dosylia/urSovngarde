@@ -145,6 +145,7 @@ import hashlib, io, json, math, os, queue, re, shutil, subprocess, sys, threadin
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcfolders import client_dir, fus_root  # noqa: E402
+from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, wait_for_save_load_end  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'Tools', 'Flat'))
@@ -213,6 +214,8 @@ NOT_FOUND = 'ERR not found'
 TIMED_OUT = 'ERR timed out (504)'
 # A check that met TIMED_OUT proves nothing: its run is INVALID rather than failed, passed or red.
 UNASKED = 'could not ask the game: DevBench timed out (504)'
+# The start of a result row for a check failed because the game stayed inside a save load: a build failure, never RED evidence.
+STUCK_IN_SAVE_LOAD = 'stuck in a save load: '
 
 
 def papyrus(script, function, form, args=None):
@@ -839,6 +842,9 @@ class Run:
         self.results = []
         # Preconditions that did not hold, and setup the bot could not do: the run then proves nothing either way.
         self.invalid = []
+        # True while the game stays inside the save load that outlasted SAVE_LOAD_LIMIT: further checks then fail without waiting again.
+        # Cleared once the game answers a check or its health no longer names a save load.
+        self.stuck_in_save_load = False
         # The bot's output so far, for "bot logged".
         self.bot_lines = []
         # The NPC copy's pose samples from "DO watch npc": (seconds since the start, pelvis x y z, body height).
@@ -938,7 +944,16 @@ class Run:
             return pose[0] if pose else creature_pelvis(thing[1]) or position(thing[1])
         return position(thing[1])
 
-    def check(self, text, require=False):
+    def check(self, text, require=False, retried=False):
+        """
+        Ask the game one CHECK or REQUIRE line of the script, and record its answer as a pass, a failure, a skip or INVALID.
+
+        @param text The line after CHECK or REQUIRE, such as "player alive".
+        @param require True for a REQUIRE line: a precondition whose failure makes the run INVALID.
+                       A game stuck in a save load fails the line instead, as a CHECK (settle_check_in_save_load).
+        @param retried True when the line is asked again after a save load ended: it is not asked a third time.
+        @return Nothing; the answer goes to the run's results or its invalid list.
+        """
         words = text.split()
         who, what = words[0], words[1]
         ok, detail = False, ''
@@ -1734,7 +1749,12 @@ class Run:
         except Exception as e:
             timed_out = isinstance(e, urllib.error.HTTPError) and e.code == 504
             ok, detail = False, UNASKED if timed_out else 'could not ask the game: %s %s' % (type(e).__name__, e)
+        if detail != UNASKED:
+            # The game answered, so no save load holds it any more.
+            self.stuck_in_save_load = False
         if not ok and detail == UNASKED:
+            if self.settle_check_in_save_load(text, require, retried):
+                return
             # The game is up but DevBench gave up waiting: the check proves nothing either way.
             # A game that no longer answers at all still fails, so a crash is never hidden here.
             self.invalid.append('%s (%s)' % (text, detail))
@@ -1751,6 +1771,44 @@ class Run:
         # A skipped check ran into nothing to judge: it is neither a pass nor a failure (None).
         self.results.append((None if skipped else bool(ok), text, detail))
         print('   %s  %-24s %s' % ('SKIP' if skipped else ('PASS' if ok else 'FAIL'), text, detail), flush=True)
+
+    def settle_check_in_save_load(self, text, require, retried):
+        """
+        Settle a check that met a DevBench timeout while the game is inside a save load: ask it again once the load has
+        ended, or fail it when the load does not end, since a game stuck in a load is the build's fault, not the rig's.
+        A REQUIRE line fails too rather than making the run INVALID, for the same reason.
+        Once one load outlasted SAVE_LOAD_LIMIT, further checks fail at once until the game answers or leaves the load.
+
+        @param text The line after CHECK or REQUIRE, such as "player alive".
+        @param require True for a REQUIRE line, passed on when the line is asked again.
+        @param retried True when the line was already asked again after a load: it then stays INVALID.
+        @return True when the check was asked again or failed here; False when the game is not inside a save load
+                (or the line was already asked again), and the check stays INVALID.
+        """
+        if retried:
+            return False
+        if not is_in_save_load(HEALTH):
+            self.stuck_in_save_load = False
+            return False
+        if not self.stuck_in_save_load and wait_for_save_load_end(HEALTH, SAVE_LOAD_LIMIT):
+            print('   (the save load ended: asking %s again)' % text, flush=True)
+            self.check(text, require, retried=True)
+            return True
+        self.stuck_in_save_load = True
+        self.fail_check_stuck_in_save_load(text)
+        return True
+
+    def fail_check_stuck_in_save_load(self, text):
+        """
+        Record a check as failed because the game stayed inside a save load: it answers its health, and nothing else.
+        Its row starts with STUCK_IN_SAVE_LOAD, so that verdict() never counts it as a red run's evidence.
+
+        @param text The line after CHECK or REQUIRE, such as "player alive".
+        @return Nothing; the failure goes to the run's results.
+        """
+        detail = 'the game stayed inside a save load for over %d s (DevBench timed out (504))' % SAVE_LOAD_LIMIT
+        self.results.append((False, STUCK_IN_SAVE_LOAD + text, detail))
+        print('   %s  %-24s %s' % ('FAIL', text, detail), flush=True)
 
     def run(self):
         exe = os.path.join(RELEASE, 'STBot.exe')
@@ -2488,7 +2546,8 @@ def verdict(run, results, expect_fail):
     INVALID when a precondition did not hold or the bot could not do its part: the run proves nothing either way.
     INCONCLUSIVE when nothing failed but a check found nothing to judge (SKIP).
     With --expect-fail (a build without the fix): RED when a check failed, which shows the test catches the bug;
-    NOT RED when it passed anyway, which shows it does not; INVALID when one of its actions failed."""
+    NOT RED when it passed anyway, which shows it does not; INVALID when one of its actions failed.
+    A game stuck in a save load fails the run as the build's fault, and makes a --expect-fail run INVALID: it says nothing about the bug."""
     bad = [text for ok, text, _ in results if ok is False]
     skipped = [text for ok, text, _ in results if ok is None]
     if not results and not run.invalid:
@@ -2508,6 +2567,9 @@ def verdict(run, results, expect_fail):
         actions = [text for text in bad if text.startswith(ACTION_ROWS)]
         if actions:
             return 'invalid', 'INVALID: the script could not do its part: ' + '; '.join(actions)
+        stuck = [text for text in bad if text.startswith(STUCK_IN_SAVE_LOAD)]
+        if stuck:
+            return 'invalid', 'INVALID: the game stayed inside a save load, which says nothing about the bug: ' + '; '.join(stuck)
         health = [text for text in bad if text.startswith('health: ')]
         checks = [text for text in bad if not text.startswith('health: ')]
         also = (' (also logged: %s)' % '; '.join(health)) if health else ''
