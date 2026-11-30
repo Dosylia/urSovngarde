@@ -502,9 +502,14 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Rig: `live-map-close` red on d40cc8b (the hide on a worker), green on a114d97 (Cancel, message box, a hit, a load), and `live-map-pointer` ok on b493cbb.
       That shows where the hide runs. It does not show the crash gone: it came once in hundreds of closes, never in the rig. Not seen in play.
       A real fast travel from the map cannot run in the rig. To see: "Fast travel from the map".
-- [!] **Fingers not synced on MGO's skeleton** (since build f997b6a the check takes up to three hops). 536 flattened bones, and `no usable flattened
-      bone array` up to 2026-10-23; no MGO session since. FUS has no such skeleton, so no rig run. To see on MGO: no such line, and fingers
-      move on the copy.
+- [!] **Fingers not synced on MGO's skeleton** (a thumbs up or a pointing finger not seen, play 2026-11-22 on MGO). Cause found, change made; not seen in play.
+      Since f997b6a MGO's bone array resolves, but every MGO session of 2026-11-22 logged `local finger bones not found` once and `finger bones not found by shape` for each copy, so fingers went neither way.
+      MGO's skeleton (XPMSE, "XP32 True Ragdoll Physics") puts a helper bone with no offset (CME) above the hand's children and above each finger bone: hand, CME Hand, F0, CME F0, F1, CME F1, F2. The search wanted five chains of three bones right below the hand and found one.
+      Change in build v1.9.83-10-g38e46247-dirty.e6041df (client on C:\Fus_new and C:\MGO): the search (`FingerChains`, unit tests `[fingerchains]` with FUS's and MGO's hands) looks through bones that sit on their parent, and posing a finger goes through those helpers' own transforms, their scale included.
+      New log lines: `VRBodySync: local finger bones found through helper bones; the fingers are sent; chains of three bones below the hands: left 5, right 5; helper bones looked through: 24`, the same for a copy, and the chain counts at the end of both failure lines.
+      Rig on MGO: `live-fingers` RED on 9e6863a (both failure lines), ok on e6041df (`fingers posed (left true, right true)` on the bot's copy). On FUS this rig never poses the bot's copy, so only the sending side shows there (no failure line).
+      Only a session's first script gets the replayed pose's fingers and hand check on this rig, as `live-hands` fails after another script: run `live-fingers` first.
+      To see in play on MGO: another player's thumbs up and pointing finger on their copy, both ways, and between an MGO and a FUS player.
 - [!] **Freeze 2026-10-25 14:51: the autosave entering the Palace of the Kings never finished** (fixed on a98ad845 + the ExtraDataList lock change).
       A race microseconds wide, so no rig test makes it fail. To see: no freeze after a load with the other player's marker near. Not seen
       again in the 349 loading screens of 10-25 to 10-31, which is no proof.

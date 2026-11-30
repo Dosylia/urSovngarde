@@ -1,0 +1,31 @@
+# Another player's fingers are posed on their copy: found and sent by one game, found and posed by the other, on a skeleton with helper bones too.
+#
+#   python Tools\VR\live-check.py live-fingers                    on MGO, whose skeleton (XPMSE) has helper bones; on FUS it checks the plain shape
+#   python Tools\VR\live-check.py --expect-fail live-fingers      on MGO, on a build without the change: must be RED
+#
+# On MGO no finger ever moved on a copy: the search wanted five chains of three bones right below the hand, and XPMSE puts a helper bone (CME) above every bone.
+# Both sides failed: "local finger bones not found" once a session, and "finger bones not found by shape" for every copy.
+# Here the bot records this game's own stream (its VR pose, with its fingers when they are found) and plays it back as its character, as live-hands does.
+# This game then poses the bot's copy, its fingers too only when this game found and sent them and finds them on the copy.
+log live fingers
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+# Within 100 units of the headset, or the copy is not posed (see live-hands).
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+log -- this bot plays it back as its own character
+handtargets -2 -18 38 8 -16 40
+replay me 3
+wait 3
+log CHECK absent VRBodySync: finger bones not found by shape
+log CHECK logged VRBodySync: actor \w+ fingers posed \(left true, right true\)
+log CHECK game alive
+wait 3
+log done
+stop

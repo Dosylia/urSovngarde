@@ -6,6 +6,7 @@
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
 #include <Games/Skyrim/VR/VRHaptics.h>
 #include <Games/Skyrim/VR/VRControllers.h>
+#include <Games/Skyrim/VR/FingerChains.h>
 #include <Games/Skyrim/GameSound.h>
 #include <Copies/CopyRegistry.h>
 #include <Copies/FallStop.h>
@@ -435,63 +436,90 @@ BoneArrayInfo ResolveBoneArray(void* apRoot, const BoneNodes& acNodes, bool aLog
     return info;
 }
 
-// The finger bones of one hand: five chains of three flattened entries, thumb first.
-// Flattened entries have no name, so they are found by shape: an entry under the hand with a child that has a child.
-using FingerEntries = std::array<uint8_t*, VRPose::kFingersPerHand * VRPose::kBonesPerFinger>;
+static_assert(FingerChains::kFingers == VRPose::kFingersPerHand && FingerChains::kBonesPerFinger == VRPose::kBonesPerFinger);
 
-bool FindFingers(const BoneArrayInfo& acInfo, const uint8_t* apHandEntry, FingerEntries& aOut) noexcept
+/** The finger bones of one hand, as entries of a skeleton's flattened bone array (FingerChains). */
+struct HandFingers
 {
-    aOut.fill(nullptr);
-    if (!acInfo.pArray || !apHandEntry || acInfo.ParentField < 0)
-        return false;
-    const auto entryAt = [&acInfo](uint32_t aIndex) { return acInfo.pArray + aIndex * kBoneEntrySize; };
-    const auto parentOf = [&](uint32_t aIndex) { return ReadEntryIndex(entryAt(aIndex), acInfo.ParentField); };
-    const auto firstChildOf = [&](int16_t aParent) -> int16_t
-    {
-        for (uint32_t i = 0; i < acInfo.Count; ++i)
-            if (parentOf(i) == aParent)
-                return static_cast<int16_t>(i);
-        return -1;
-    };
-    const int16_t handIndex = static_cast<int16_t>((apHandEntry - acInfo.pArray) / kBoneEntrySize);
+    // Five fingers of three bones, thumb first.
+    std::array<uint8_t*, VRPose::kFingersPerHand * VRPose::kBonesPerFinger> Bones{};
+    // For each finger, every entry from just below the hand to its last bone, helpers included; null past the end.
+    std::array<std::array<uint8_t*, FingerChains::kMaxPath>, VRPose::kFingersPerHand> Paths{};
+};
 
-    uint32_t found = 0;
+/**
+ * Read a skeleton's flattened bone array as the finger search sees it: each entry's parent, and whether it sits on its parent as a helper.
+ *
+ * @param acInfo The flattened bone array and its parent field; usable.
+ * @return One entry per bone, in the array's order.
+ */
+std::vector<FingerChains::Entry> ReadFingerSearchEntries(const BoneArrayInfo& acInfo) noexcept
+{
+    std::vector<FingerChains::Entry> entries(acInfo.Count);
     for (uint32_t i = 0; i < acInfo.Count; ++i)
     {
-        if (parentOf(i) != handIndex)
-            continue;
-        const int16_t second = firstChildOf(static_cast<int16_t>(i));
-        const int16_t third = second >= 0 ? firstChildOf(second) : -1;
-        if (second < 0 || third < 0)
-            continue;
-        if (found == VRPose::kFingersPerHand)
-        {
-            found = 0; // a sixth chain: not the shape expected, give up rather than guess
-            break;
-        }
-        aOut[found * VRPose::kBonesPerFinger + 0] = entryAt(i);
-        aOut[found * VRPose::kBonesPerFinger + 1] = entryAt(static_cast<uint32_t>(second));
-        aOut[found * VRPose::kBonesPerFinger + 2] = entryAt(static_cast<uint32_t>(third));
-        ++found;
+        const uint8_t* pEntry = acInfo.pArray + i * kBoneEntrySize;
+        const glm::vec3 cOffset = ToGlm(reinterpret_cast<const NiTransform*>(pEntry + kBoneEntryLocal)->translate);
+        entries[i] = FingerChains::Entry{ReadEntryIndex(pEntry, acInfo.ParentField), FingerChains::SitsOnParent(cOffset.x, cOffset.y, cOffset.z)};
     }
-    if (found != VRPose::kFingersPerHand)
-    {
-        aOut.fill(nullptr);
-        return false;
-    }
-    return true;
+    return entries;
 }
 
-// Finger rotations relative to the parent bone, read from the rendered (world) transforms.
-// The first bone of each finger is relative to the hand, the others to the previous entry.
-void ReadFingerRotations(const FingerEntries& acFingers, const glm::mat3& acHandWorld, glm::quat* apOut) noexcept
+/**
+ * Find the finger bones of one hand in a skeleton's flattened bone array, looking through helper bones such as XPMSE's CME nodes.
+ *
+ * @param acInfo The flattened bone array and its parent field.
+ * @param apHandEntry The hand's entry; null finds nothing.
+ * @param aOut Receives the fingers when they are found; emptied otherwise.
+ * @return What the search found below the hand: Found() says whether the fingers are usable, the rest is for the log.
+ */
+FingerChains::Hand FindFingers(const BoneArrayInfo& acInfo, const uint8_t* apHandEntry, HandFingers& aOut) noexcept
+{
+    aOut = HandFingers{};
+    if (!acInfo.pArray || !apHandEntry || acInfo.ParentField < 0)
+        return FingerChains::Hand{};
+    const auto cHandIndex = static_cast<int16_t>((apHandEntry - acInfo.pArray) / kBoneEntrySize);
+    const FingerChains::Hand cHand = FingerChains::FindFingers(ReadFingerSearchEntries(acInfo), cHandIndex);
+    if (!cHand.Found())
+        return cHand;
+    const auto entryAt = [&acInfo](const int16_t aIndex) { return aIndex == FingerChains::kNone ? nullptr : acInfo.pArray + aIndex * kBoneEntrySize; };
+    for (size_t i = 0; i < aOut.Bones.size(); ++i)
+        aOut.Bones[i] = entryAt(cHand.Bones[i]);
+    for (size_t f = 0; f < aOut.Paths.size(); ++f)
+        for (size_t i = 0; i < FingerChains::kMaxPath; ++i)
+            aOut.Paths[f][i] = entryAt(cHand.Paths[f][i]);
+    return cHand;
+}
+
+/**
+ * Describe what the finger search found below both hands, for a log line.
+ *
+ * @param acLeft What it found below the left hand.
+ * @param acRight What it found below the right hand.
+ * @return "chains of three bones below the hands: left N, right M; helper bones looked through: K".
+ */
+std::string DescribeFingerSearch(const FingerChains::Hand& acLeft, const FingerChains::Hand& acRight) noexcept
+{
+    return fmt::format("chains of three bones below the hands: left {}, right {}; helper bones looked through: {}", acLeft.Chains, acRight.Chains,
+                       acLeft.HelpersPassed + acRight.HelpersPassed);
+}
+
+/**
+ * Read each finger bone's rotation relative to the bone before it (the hand for a finger's first), from the rendered (world) transforms.
+ * A helper bone between two finger bones turns nothing, so it drops out, and a skeleton with helpers sends what one without them does.
+ *
+ * @param acFingers The hand's finger bones.
+ * @param acHandWorld The hand's world rotation.
+ * @param apOut Receives the five fingers' three rotations each, thumb first.
+ */
+void ReadFingerRotations(const HandFingers& acFingers, const glm::mat3& acHandWorld, glm::quat* apOut) noexcept
 {
     for (size_t f = 0; f < VRPose::kFingersPerHand; ++f)
     {
         glm::mat3 parent = acHandWorld;
         for (size_t k = 0; k < VRPose::kBonesPerFinger; ++k)
         {
-            const uint8_t* pEntry = acFingers[f * VRPose::kBonesPerFinger + k];
+            const uint8_t* pEntry = acFingers.Bones[f * VRPose::kBonesPerFinger + k];
             const glm::mat3 world = ToGlm(reinterpret_cast<const NiTransform*>(pEntry + kBoneEntryWorld)->rotate);
             apOut[f * VRPose::kBonesPerFinger + k] = glm::normalize(glm::quat_cast(glm::transpose(parent) * world));
             parent = world;
@@ -499,22 +527,42 @@ void ReadFingerRotations(const FingerEntries& acFingers, const glm::mat3& acHand
     }
 }
 
-// Writes finger rotations below an already posed hand.
-// Each entry's world follows its parent, keeping the entry's own local offset and world scale.
-void WriteFingerRotations(const FingerEntries& acFingers, const NiTransform& acHandWorld, const glm::quat* apRotations) noexcept
+/**
+ * Pose the fingers below an already posed hand: each finger bone turns as sent, relative to the bone before it.
+ * Each finger's entries are walked from the hand down, so a helper bone between two finger bones follows its parent with its own local transform, its scale included.
+ * Every entry's world follows its parent's, keeping its own local offset; a finger bone keeps its world scale.
+ *
+ * @param acFingers The hand's finger bones, with the helpers on the way to them.
+ * @param acHandWorld The hand's world transform, as just posed.
+ * @param apRotations The five fingers' three rotations each, thumb first, relative to the bone before.
+ */
+void WriteFingerRotations(const HandFingers& acFingers, const NiTransform& acHandWorld, const glm::quat* apRotations) noexcept
 {
     for (size_t f = 0; f < VRPose::kFingersPerHand; ++f)
     {
         NiTransform parent = acHandWorld;
-        for (size_t k = 0; k < VRPose::kBonesPerFinger; ++k)
+        glm::mat3 boneBefore = ToGlm(acHandWorld.rotate);
+        size_t k = 0;
+        for (uint8_t* pEntry : acFingers.Paths[f])
         {
-            uint8_t* pEntry = acFingers[f * VRPose::kBonesPerFinger + k];
+            if (!pEntry || k == VRPose::kBonesPerFinger)
+                break;
             NiTransform& local = *reinterpret_cast<NiTransform*>(pEntry + kBoneEntryLocal);
             NiTransform& world = *reinterpret_cast<NiTransform*>(pEntry + kBoneEntryWorld);
             const glm::mat3 parentRotation = ToGlm(parent.rotate);
-            const glm::mat3 localRotation = glm::mat3_cast(apRotations[f * VRPose::kBonesPerFinger + k]);
-            local.rotate = FromGlm(localRotation);
-            world.rotate = FromGlm(parentRotation * localRotation);
+            if (pEntry == acFingers.Bones[f * VRPose::kBonesPerFinger + k])
+            {
+                const glm::mat3 cWorldRotation = boneBefore * glm::mat3_cast(apRotations[f * VRPose::kBonesPerFinger + k]);
+                local.rotate = FromGlm(glm::transpose(parentRotation) * cWorldRotation);
+                world.rotate = FromGlm(cWorldRotation);
+                boneBefore = cWorldRotation;
+                ++k;
+            }
+            else
+            {
+                world.rotate = FromGlm(parentRotation * ToGlm(local.rotate));
+                world.scale = parent.scale * local.scale;
+            }
             world.translate = FromGlm(ToGlm(parent.translate) + parentRotation * (ToGlm(local.translate) * parent.scale));
             parent = world;
         }
@@ -671,7 +719,7 @@ struct Rig
     std::array<RigBone, 2> Attach{};
     std::array<std::vector<RigBone>, 2> AttachBelow{};
     // Finger entries below each hand (left, right); found only when the flattened array is usable.
-    std::array<FingerEntries, 2> Fingers{};
+    std::array<HandFingers, 2> Fingers{};
     std::array<bool, 2> FingersFound{};
     // "NPC Root [Root]": its local scale is set to the sender's body size.
     RigBone SkeletonRoot{};
@@ -891,11 +939,20 @@ bool ResolveRig(void* apRoot, Rig& aRig, bool aLog = true) noexcept
             aRig.AttachBelow[side].push_back(MakeRigBone(pNode, entryFor(pNode)));
     }
 
-    aRig.FingersFound[kLeftSide] = FindFingers(arrayInfo, aRig.Bones[VRPose::kLeftHand].pEntry, aRig.Fingers[kLeftSide]);
-    aRig.FingersFound[kRightSide] = FindFingers(arrayInfo, aRig.Bones[VRPose::kRightHand].pEntry, aRig.Fingers[kRightSide]);
-    if (aLog && (!aRig.FingersFound[kLeftSide] || !aRig.FingersFound[kRightSide]))
-        spdlog::warn("VRBodySync: finger bones not found by shape under root {} (left {}, right {}); the hands stay on the animation pose", apRoot,
-                     aRig.FingersFound[kLeftSide], aRig.FingersFound[kRightSide]);
+    const FingerChains::Hand cLeft = FindFingers(arrayInfo, aRig.Bones[VRPose::kLeftHand].pEntry, aRig.Fingers[kLeftSide]);
+    const FingerChains::Hand cRight = FindFingers(arrayInfo, aRig.Bones[VRPose::kRightHand].pEntry, aRig.Fingers[kRightSide]);
+    aRig.FingersFound[kLeftSide] = cLeft.Found();
+    aRig.FingersFound[kRightSide] = cRight.Found();
+    if (aLog && (!cLeft.Found() || !cRight.Found()))
+        spdlog::warn("VRBodySync: finger bones not found by shape under root {} (left {}, right {}); the hands stay on the animation pose; {}", apRoot,
+                     cLeft.Found(), cRight.Found(), DescribeFingerSearch(cLeft, cRight));
+    // Once a session: a skeleton such as XPMSE's, whose fingers are found only through its helper bones.
+    static bool s_helpersNoted = false;
+    if (aLog && !s_helpersNoted && cLeft.Found() && cRight.Found() && cLeft.HelpersPassed + cRight.HelpersPassed > 0)
+    {
+        s_helpersNoted = true;
+        spdlog::info("VRBodySync: a copy's finger bones found through helper bones under root {}; {}", apRoot, DescribeFingerSearch(cLeft, cRight));
+    }
     aRig.Valid = true;
     return true;
 }
@@ -5457,7 +5514,7 @@ bool CaptureLocalPose(PlayerCharacter* apPlayer, VRPose& aOutPose, float& aOutHe
         std::array<void*, VRPose::kBoneCount> VTables{};
         std::array<const char*, VRPose::kBoneCount> Names{};
         bool LegsFound = false;
-        std::array<FingerEntries, 2> Fingers{};
+        std::array<HandFingers, 2> Fingers{};
         std::array<bool, 2> FingersFound{};
         void* pSkeletonRoot = nullptr;
         std::chrono::steady_clock::time_point RefreshAt{};
@@ -5505,13 +5562,22 @@ bool CaptureLocalPose(PlayerCharacter* apPlayer, VRPose& aOutPose, float& aOutHe
         const BoneArrayInfo arrayInfo = ResolveBoneArray(pRoot, nodes, false);
         const uint8_t* pLeftHand = FindBoneEntry(arrayInfo.pArray, arrayInfo.Count, nodes[VRPose::kLeftHand]);
         const uint8_t* pRightHand = FindBoneEntry(arrayInfo.pArray, arrayInfo.Count, nodes[VRPose::kRightHand]);
-        s_local.FingersFound[kLeftSide] = FindFingers(arrayInfo, pLeftHand, s_local.Fingers[kLeftSide]);
-        s_local.FingersFound[kRightSide] = FindFingers(arrayInfo, pRightHand, s_local.Fingers[kRightSide]);
+        const FingerChains::Hand cLeft = FindFingers(arrayInfo, pLeftHand, s_local.Fingers[kLeftSide]);
+        const FingerChains::Hand cRight = FindFingers(arrayInfo, pRightHand, s_local.Fingers[kRightSide]);
+        s_local.FingersFound[kLeftSide] = cLeft.Found();
+        s_local.FingersFound[kRightSide] = cRight.Found();
+        // Once a session either way: whether the fingers are sent, and through helper bones (a skeleton such as XPMSE's) when they were needed.
         static bool s_fingersNoted = false;
-        if (!s_fingersNoted && !(s_local.FingersFound[kLeftSide] && s_local.FingersFound[kRightSide]))
+        if (!s_fingersNoted && !(cLeft.Found() && cRight.Found()))
         {
             s_fingersNoted = true;
-            spdlog::warn("VRBodySync: local finger bones not found (left {}, right {}); the fingers are not sent", s_local.FingersFound[kLeftSide], s_local.FingersFound[kRightSide]);
+            spdlog::warn("VRBodySync: local finger bones not found (left {}, right {}); the fingers are not sent; {}", cLeft.Found(), cRight.Found(),
+                         DescribeFingerSearch(cLeft, cRight));
+        }
+        else if (!s_fingersNoted && cLeft.HelpersPassed + cRight.HelpersPassed > 0)
+        {
+            s_fingersNoted = true;
+            spdlog::info("VRBodySync: local finger bones found through helper bones; the fingers are sent; {}", DescribeFingerSearch(cLeft, cRight));
         }
         for (uint32_t i = 0; i < VRPose::kBoneCount; ++i)
         {
