@@ -15,7 +15,6 @@
 #include <Services/InventoryService.h>
 #include <Services/DiscoveryService.h>
 #include <Copies/RecentDeletes.h>
-#include <Copies/RecentModelChanges.h>
 #include <Copies/SceneLines.h>
 #include <Copies/FrameStartSwitchOff.h>
 #include <Copies/CopyRemovalDiag.h>
@@ -427,6 +426,38 @@ void QueueWaitingCopy(const Actor* apActor, const uint32_t aFormId, const CopyRe
 {
     FrameStartSwitchOff::Queue(apActor);
     s_waitingCopies.push_back(WaitingCopy{aFormId, apActor->GetHandle().handle.iBits, std::chrono::steady_clock::now(), aQueuedBy});
+}
+
+/**
+ * Check whether this game itself switched a copy off: it is off, and our own code did not switch it off (ActorExtension::OffByOurCode).
+ * A script on the copy's base can do that as its 3D loads, such as the Headsman's DefaultDisableSelfOnLoad once the player is past Helgen.
+ *
+ * @param apActor The copy; never null.
+ * @return True when it is off and our code did not switch it off.
+ */
+bool IsSwitchedOffByThisGame(Actor* apActor) noexcept
+{
+    const ActorExtension* pExtension = apActor->GetExtension();
+    return apActor->IsDisabled() && pExtension && !pExtension->OffByOurCode;
+}
+
+/**
+ * Have the server send a removed copy's character again by announcing the cell again, unless this game itself switched the copy off.
+ * A copy gone with its cell (a load door) or switched off by our own code (FallStop, a base rebuilt) comes back that way.
+ * One a script of this game switched off would come back only to be switched off again, round after round.
+ *
+ * @param aFormId The removed copy.
+ * @param aOffByThisGame True when this game itself switched it off (IsSwitchedOffByThisGame, read before it was removed).
+ */
+void ReannounceUnlessOffByThisGame(const uint32_t aFormId, const bool aOffByThisGame) noexcept
+{
+    if (aOffByThisGame)
+    {
+        spdlog::info("Reannounce: copy {:X} was switched off by this game itself, not by its cell unloading or by our code; its character is not asked for again",
+                     aFormId);
+        return;
+    }
+    DiscoveryService::RequestCellReannounce();
 }
 
 // The waiting entry of that actor, by handle as well as id, or null when it is not waiting to be freed.
@@ -3864,6 +3895,9 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
             }
             else if (pActor->IsTemporary() && !IsProcessExiting())
             {
+                // Read first: below, the copy may be deleted.
+                const bool cOffByThisGame = IsSwitchedOffByThisGame(pActor);
+
                 // This runs while the game is disposing of the actor; freeing a copy it still holds is a use-after-free.
                 // Who still has a claim on it is recorded first; the outstanding BSPointerHandle count is what matters.
                 uint32_t claims = 0;
@@ -3910,7 +3944,7 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
 
                     // The server still counts this character as spawned here; announcing the cell again makes it re-send it.
                     if (m_transport.IsConnected())
-                        DiscoveryService::RequestCellReannounce();
+                        ReannounceUnlessOffByThisGame(aFormId, cOffByThisGame);
                     return;
                 }
 
@@ -3934,7 +3968,7 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
                 // The cell unloaded under the copy, but the server still counts this character as spawned here.
                 // Announcing the cell again makes the server re-send everything in it.
                 if (m_transport.IsConnected())
-                    DiscoveryService::RequestCellReannounce();
+                    ReannounceUnlessOffByThisGame(aFormId, cOffByThisGame);
             }
             else
             {
@@ -4388,10 +4422,9 @@ void CharacterService::ProcessLeveledConforms() noexcept
             continue;
         }
 
-        // DisableImpl() is asynchronous: it only queues a request to disable this actor.
+        // Disable() is asynchronous: it only queues a request to disable this actor.
         // Wait for the disabled flag and old 3D removal before changing the base.
-        RecentModelChanges::Note(pActor, RecentModelChanges::Kind::Disable);
-        pActor->DisableImpl();
+        pActor->Disable();
         stage = ReconciliationStage::WaitingForDisable;
         ++it;
     }
@@ -5023,9 +5056,6 @@ void CharacterService::RunRemoteUpdates() noexcept
             if (waitingFor3D.SpawnRequest.IsDead)
                 spdlog::info("Character {:X} ({:X}) came dead; killed now that it has its 3D", waitingFor3D.SpawnRequest.ServerId, pActor->formID);
             waitingFor3D.SpawnRequest.IsDead ? pActor->Kill() : pActor->Respawn();
-            // TEMPORARY: whether the kill itself switches the copy off or takes its 3D (see DisableDiag in TESObjectREFR.cpp).
-            if (waitingFor3D.SpawnRequest.IsDead)
-                spdlog::info("DisableDiag: copy {:X} killed at its 3D step; switched off now {}, 3D now {}", pActor->formID, pActor->IsDisabled(), pActor->GetNiNode() != nullptr);
         }
         // Dead here already, so nothing above plays a death, and the 3D it just got stands.
         else if (pActor->IsDead())

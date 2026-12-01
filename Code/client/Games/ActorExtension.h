@@ -50,6 +50,9 @@ struct ActorExtension
     //! A copy of another player's summon, marked here as commanded by this game's player so it turns on no one.
     //! That mark is ours, not a spell's, so it does not mean a spell is raising the body (Actor::IsBeingRaised).
     bool CommandedAsSummonCopy = false;
+    //! Our own code switched it off (TESObjectREFR::Disable) and has not switched it on since (TESObjectREFR::EnableImpl).
+    //! One that is off without this was switched off by the game itself, such as by a script on its base.
+    bool OffByOurCode = false;
 
     // TODO: atomic? bool instead? maybe simplify to `IsReenabling()` ?
     // Protects discovery while rebuilding a leveled NPC.

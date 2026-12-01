@@ -6,7 +6,7 @@
 # His base carries the game's DefaultDisableSelfOnLoad script: in a game whose MQ101 is at or past stage 250, it switches him off as his 3D loads.
 # In play each copy was switched off about 50 ms after its 3D loaded, and announcing the cell again brought a new one every 1.7 s, without end.
 # The same script with the Aspiring Mage (live-copy-came-dead) is the control: that base has no such script.
-# Whether this player then sees the body is the fix's choice, so the lasting checks are only that the copy is made once and the cell not announced again.
+# The client lets this game's script win: a copy switched off by anything but our own code is not asked for again, so this player does not see him.
 log live copy came dead headsman
 waitfor connected 45
 expect known me
@@ -27,8 +27,6 @@ log CHECK game alive
 wait 2
 log CHECK absent Announcing this cell again
 log CHECK distinct 1 CharacterSpawnRequest, server id: \w+, form id: (\w+), local base AA7D6 \(
-# TEMPORARY, removed with the DisableDiag diagnostic: the hook's line names what switches the copy off, with the stack that asked.
-# It matches only that line, since the kill step writes its own DisableDiag line on every dead spawn.
-log CHECK logged DisableDiag: copy \w+ \(base AA7D6\) asked to switch off
+log CHECK logged Reannounce: copy \w+ was switched off by this game itself
 log done
 stop
