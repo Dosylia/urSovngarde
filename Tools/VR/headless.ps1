@@ -88,11 +88,14 @@ $stateFile = Join-Path $env:TEMP 'st-headless-state.json'
 # Whatever the test game wrote or changed is moved to saves-made-by-rig\<time>; whatever it overwrote comes back from the copy.
 # A run that died before putting it back is put right by the next "up" or "down".
 # The game starts in the profile MO2 has selected, so that is the one whose saves are protected.
-$selectedProfileDir = Join-Path $fusRoot 'profiles\FUS RO DAH (Basic + Appearance + Gameplay)'
-if (Test-Path -LiteralPath $mo2Ini) {
-    $selected = Select-String -LiteralPath $mo2Ini -Pattern '^selected_profile=(@ByteArray\()?(.+?)\)?$' | Select-Object -First 1
-    if ($selected) { $selectedProfileDir = Join-Path $fusRoot "profiles\$($selected.Matches[0].Groups[2].Value)" }
+function Get-SelectedProfileDir {
+    if (Test-Path -LiteralPath $mo2Ini) {
+        $selected = Select-String -LiteralPath $mo2Ini -Pattern '^selected_profile=(@ByteArray\()?(.+?)\)?$' | Select-Object -First 1
+        if ($selected) { return Join-Path $fusRoot "profiles\$($selected.Matches[0].Groups[2].Value)" }
+    }
+    return Join-Path $fusRoot 'profiles\FUS RO DAH (Basic + Appearance + Gameplay)'
 }
+$selectedProfileDir = Get-SelectedProfileDir
 function Set-ProfilePaths([string]$dir) {
     $script:profileDir = $dir
     $script:profileName = Split-Path -Leaf $dir
@@ -323,6 +326,78 @@ function Switch-ToSelectedProfile {
     Set-ProfilePaths $selectedProfileDir
 }
 
+# The rig loads its save and quits the game through DevBench, so the game must start in a profile that has DevBench on.
+# A player may play in one profile and keep another for the rig: each PC names its rig profile per install in its folders on the hub.
+# That profile is selected for the run, and the player's selected_profile line is kept in ModOrganizer.ini.profile-before-rig.
+# It is put back once Mod Organizer has closed, since Mod Organizer writes its settings when it closes.
+$profileMark = "$mo2Ini.profile-before-rig"
+
+function Test-DevBenchOn([string]$dir) {
+    $list = Join-Path $dir 'modlist.txt'
+    (Test-Path -LiteralPath $list) -and [bool](Select-String -LiteralPath $list -Pattern '^\+.*devbench' -Quiet)
+}
+
+function Test-OwnMo2Open { @(Get-Mo2Processes | Where-Object { $_.Own }).Count -gt 0 }
+
+function Get-SelectedProfileLine { [regex]::Match([IO.File]::ReadAllText($mo2Ini), '(?m)^selected_profile=[^\r\n]*').Value }
+
+function Set-SelectedProfileLine([string]$line) {
+    $text = [regex]::Replace([IO.File]::ReadAllText($mo2Ini), '(?m)^selected_profile=[^\r\n]*', $line.Replace('$', '$$'))
+    [IO.File]::WriteAllText($mo2Ini, $text, (New-Object System.Text.UTF8Encoding $false))
+}
+
+# This PC's rig profile for the install in use, from its folders on the hub: the named one that lies in this install's profiles folder.
+function Get-NamedRigProfileDir {
+    $profiles = [IO.Path]::GetFullPath((Join-Path $fusRoot 'profiles')).TrimEnd('\')
+    foreach ($key in 'fusRigProfile', 'fus2RigProfile', 'mgoRigProfile') {
+        $dir = Get-PcFolder $key
+        if ($dir -and [IO.Path]::GetFullPath((Split-Path -Parent $dir)).TrimEnd('\') -eq $profiles) { return $dir }
+    }
+    return $null
+}
+
+# The profile the rig starts the game in: this PC's rig profile for the install, else the selected one when it has DevBench on, else the only profile that has it on.
+function Get-RigProfileDir {
+    $current = Split-Path -Leaf $selectedProfileDir
+    $rig = Get-NamedRigProfileDir
+    if ($rig) {
+        if (-not (Test-Path -LiteralPath (Join-Path $rig 'modlist.txt'))) { throw "This PC's rig profile $rig (its folders on the hub) is not a Mod Organizer profile: it has no modlist.txt." }
+        if (-not (Test-DevBenchOn $rig)) { throw "This PC's rig profile '$(Split-Path -Leaf $rig)' (its folders on the hub) has DevBench off: the rig needs DevBench to load its save." }
+    }
+    elseif (Test-DevBenchOn $selectedProfileDir) { return $selectedProfileDir }
+    else {
+        $withDevBench = @(Get-ChildItem -LiteralPath (Join-Path $fusRoot 'profiles') -Directory | Where-Object { Test-DevBenchOn $_.FullName })
+        if ($withDevBench.Count -eq 0) { throw "Profile '$current' has DevBench off, and no other profile has it on: the rig needs DevBench to load its save." }
+        if ($withDevBench.Count -gt 1) { throw "Profile '$current' has DevBench off, and several profiles have it on ($($withDevBench.Name -join ', ')): set this PC's rig profile on the hub (Jobs, the PC, Folders on this PC)." }
+        $rig = $withDevBench[0].FullName
+    }
+    if ((Split-Path -Leaf $rig) -ne $current -and (Test-OwnMo2Open)) { throw "Mod Organizer is open in profile '$current': close it, so the rig can start the game in '$(Split-Path -Leaf $rig)'." }
+    return $rig
+}
+
+# The rig's profile selected in Mod Organizer for the run, the player's choice kept first.
+function Select-RigProfile([string]$dir) {
+    $rigName = Split-Path -Leaf $dir
+    $playerName = Split-Path -Leaf (Get-SelectedProfileDir)
+    if ($playerName -eq $rigName) { return }
+    if (Test-OwnMo2Open) { throw "Mod Organizer was opened in profile '$playerName' meanwhile: close it, so the rig can start the game in '$rigName'." }
+    [IO.File]::WriteAllText($profileMark, (Get-SelectedProfileLine), (New-Object System.Text.UTF8Encoding $false))
+    Set-SelectedProfileLine "selected_profile=@ByteArray($rigName)"
+    Write-Host "The rig plays in profile '$rigName'; '$playerName' is selected again once Mod Organizer has closed."
+}
+
+# The player's profile selected again once no Mod Organizer of this instance runs; a run that died is put right by the next "up" or "down".
+function Restore-SelectedProfile {
+    if (-not (Test-Path -LiteralPath $profileMark)) { return }
+    if (Test-OwnMo2Open) { Write-Host 'Mod Organizer is still open, so the rig''s profile is still selected; run "down" again once it has closed.' -ForegroundColor Red; return }
+    $line = [IO.File]::ReadAllText($profileMark).Trim()
+    if ($line -notmatch '^selected_profile=.') { Write-Host "The kept profile line in $profileMark is not one; Mod Organizer's profile is left as it is." -ForegroundColor Red; return }
+    Set-SelectedProfileLine $line
+    Remove-Item -LiteralPath $profileMark
+    $script:selectedProfileDir = Get-SelectedProfileDir
+    Write-Host "Mod Organizer's profile '$(Split-Path -Leaf $selectedProfileDir)' selected again."
+}
+
 function Copy-SavesAside {
     if (Test-Path -LiteralPath $savesCopy) { Restore-Saves }
     if (Test-Path -LiteralPath $savesCopy) { throw "The saves from an earlier run could not be put back ($savesCopy); not starting the game." }
@@ -462,6 +537,11 @@ function Stop-Everything {
 
     if ($state -and $state.startedServer) { Get-Process urSovngardeServer, SkyrimTogetherServer -ErrorAction SilentlyContinue | Stop-Process -Force }
     if (-not (Test-Running $gamePattern)) { Close-RigMo2 }
+    # Mod Organizer started from its shortcut closes after the game, and writes its settings as it closes.
+    if ((Test-Path -LiteralPath $profileMark) -and -not (Test-Running $gamePattern)) {
+        try { Wait-Until { -not (Test-OwnMo2Open) } 30 'Mod Organizer to close' } catch { }
+    }
+    Restore-SelectedProfile
 
     Restore-Saves
     if (-not (Test-Running $gamePattern)) { Restore-Connect }
@@ -502,6 +582,10 @@ if ($Action -eq 'down') { Stop-Everything; Show-Status; if ($script:downFailed) 
 if (Test-Running '^(urSovngarde|SkyrimTogetherVR|SkyrimVR)$') { throw 'The game is already running. If that is a real session, leave it alone; otherwise run "down" first.' }
 if (Test-Running '^(vrserver|vrmonitor)$') { throw 'SteamVR is already running. If the headset is in use, leave it alone; otherwise close it first.' }
 
+Restore-SelectedProfile
+if (Test-Path -LiteralPath $profileMark) { throw 'The profile an earlier run selected could not be set back (Mod Organizer is open); not starting the game.' }
+$rigProfileDir = Get-RigProfileDir
+$selectedProfileDir = $rigProfileDir
 Switch-ToSelectedProfile
 
 $rates = @(Get-MonitorRates)
@@ -559,6 +643,7 @@ try {
 
     # The player's own Mod Organizer is used as it is; with only another instance's running (the flat rig's), this one starts beside it.
     Close-RigMo2
+    Select-RigProfile $rigProfileDir
     Clear-StalePluginCheck
     $mo2Running = @(Get-Mo2Processes)
     $ownPrimary = @($mo2Running | Where-Object { $_.Own -and -not $_.Multiple })
