@@ -1,0 +1,34 @@
+# A copy of the Headsman (Skyrim.esm AA7D6) that arrives already dead is made once, not again and again.
+#
+#   python Tools\VR\live-check.py live-copy-came-dead-headsman
+#   python Tools\VR\live-check.py --expect-fail live-copy-came-dead-headsman     on a build without the fix: must be RED
+#
+# His base carries the game's DefaultDisableSelfOnLoad script: in a game whose MQ101 is at or past stage 250, it switches him off as his 3D loads.
+# In play each copy was switched off about 50 ms after its 3D loaded, and announcing the cell again brought a new one every 1.7 s, without end.
+# The same script with the Aspiring Mage (live-copy-came-dead) is the control: that base has no such script.
+# Whether this player then sees the body is the fix's choice, so the lasting checks are only that the copy is made once and the cell not announced again.
+log live copy came dead headsman
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+stay
+
+# His script switches him off only where MQ101 is at or past stage 250; MQ101 completes at stage 900.
+log REQUIRE papyrus Quest IsCompleted 3372B is true
+log -- the Headsman, of this bot's, registered dead with no health left
+npc temp AA7D6 dead
+waitfor owned == 1 20
+wait 12
+log SHOT arrived of npc
+# Read from the log: in the loop, and once a switched-off copy is parked, there is often no copy for "npc" to name.
+log REQUIRE logged came dead; killed now that it has its 3D
+log CHECK game alive
+wait 2
+log CHECK absent Announcing this cell again
+log CHECK distinct 1 CharacterSpawnRequest, server id: \w+, form id: (\w+), local base AA7D6 \(
+# TEMPORARY, removed with the DisableDiag diagnostic: the hook's line names what switches the copy off, with the stack that asked.
+# It matches only that line, since the kill step writes its own DisableDiag line on every dead spawn.
+log CHECK logged DisableDiag: copy \w+ \(base AA7D6\) asked to switch off
+log done
+stop

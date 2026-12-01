@@ -5023,6 +5023,9 @@ void CharacterService::RunRemoteUpdates() noexcept
             if (waitingFor3D.SpawnRequest.IsDead)
                 spdlog::info("Character {:X} ({:X}) came dead; killed now that it has its 3D", waitingFor3D.SpawnRequest.ServerId, pActor->formID);
             waitingFor3D.SpawnRequest.IsDead ? pActor->Kill() : pActor->Respawn();
+            // TEMPORARY: whether the kill itself switches the copy off or takes its 3D (see DisableDiag in TESObjectREFR.cpp).
+            if (waitingFor3D.SpawnRequest.IsDead)
+                spdlog::info("DisableDiag: copy {:X} killed at its 3D step; switched off now {}, 3D now {}", pActor->formID, pActor->IsDisabled(), pActor->GetNiNode() != nullptr);
         }
         // Dead here already, so nothing above plays a death, and the 3D it just got stands.
         else if (pActor->IsDead())

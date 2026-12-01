@@ -436,6 +436,37 @@ void CollectCrashObjects(PEXCEPTION_POINTERS apInfo) noexcept
     }
 }
 
+// TEMPORARY (T-246): reads one value at an address, or reports that the memory is not readable.
+template <class T> bool ReadCrashValue(const ULONG64 acAddress, T& aOut) noexcept // TEMPORARY (T-246)
+{ // TEMPORARY (T-246)
+    if (acAddress < 0x10000 || !RangeIsReadable(acAddress, sizeof(T))) // TEMPORARY (T-246)
+        return false; // TEMPORARY (T-246)
+    std::memcpy(&aOut, reinterpret_cast<const void*>(acAddress), sizeof(T)); // TEMPORARY (T-246)
+    return true; // TEMPORARY (T-246)
+} // TEMPORARY (T-246)
+#ifdef SKYRIMVR // TEMPORARY (T-246)
+// TEMPORARY (T-246): names the reference the island-waking crash at +0x3AD7B1 asked for its 3D (RSI there):
+// TEMPORARY (T-246): its form id, type, flags and class (vtable), its base form, its cell and whether it has loaded data.
+void LogIslandWakeReference(const ULONG64 acRef) noexcept // TEMPORARY (T-246)
+{ // TEMPORARY (T-246)
+    ULONG64 vtable = 0, baseForm = 0, parentCell = 0, loadedState = 0; // TEMPORARY (T-246)
+    uint32_t flags = 0, formId = 0, baseId = 0, cellId = 0; // TEMPORARY (T-246)
+    uint8_t formType = 0, baseType = 0; // TEMPORARY (T-246)
+    if (!ReadCrashValue(acRef, vtable) || !ReadCrashValue(acRef + 0x10, flags) || !ReadCrashValue(acRef + 0x14, formId) || !ReadCrashValue(acRef + 0x1A, formType)) // TEMPORARY (T-246)
+    { // TEMPORARY (T-246)
+        spdlog::error("IslandWake: the reference at {:#x} is not readable", acRef); // TEMPORARY (T-246)
+        return; // TEMPORARY (T-246)
+    } // TEMPORARY (T-246)
+    ReadCrashValue(acRef + 0x40, baseForm); // TEMPORARY (T-246)
+    ReadCrashValue(acRef + 0x60, parentCell); // TEMPORARY (T-246)
+    ReadCrashValue(acRef + 0x68, loadedState); // TEMPORARY (T-246)
+    ReadCrashValue(baseForm + 0x14, baseId); // TEMPORARY (T-246)
+    ReadCrashValue(baseForm + 0x1A, baseType); // TEMPORARY (T-246)
+    ReadCrashValue(parentCell + 0x14, cellId); // TEMPORARY (T-246)
+    spdlog::error("IslandWake: the game asked reference {:X} (form type {:#x}, flags {:#x}, vtable SkyrimVR.exe+{:#x}) for its 3D and got none; base {:X} (form type {:#x}), cell {:X}, loaded data {:#x}", // TEMPORARY (T-246)
+                  formId, formType, flags, vtable - kGameImageBase, baseId, baseType, cellId, loadedState); // TEMPORARY (T-246)
+} // TEMPORARY (T-246)
+#endif // TEMPORARY (T-246)
 BOOL CALLBACK CrashDumpCallback(PVOID, const PMINIDUMP_CALLBACK_INPUT apInput, PMINIDUMP_CALLBACK_OUTPUT apOutput) noexcept
 {
     if (!apInput || !apOutput)
@@ -533,6 +564,8 @@ LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo)
 #ifdef SKYRIMVR
             BoneHold::Report(regs, std::size(regs));
             EyeBoneWatch::Report(regs, std::size(regs));
+            if (cr.Rip == kGameImageBase + 0x3AD7B1) // TEMPORARY (T-246): the island-waking crash; names the reference it asked for its 3D
+                LogIslandWakeReference(cr.Rsi); // TEMPORARY (T-246)
 #endif
         }
 

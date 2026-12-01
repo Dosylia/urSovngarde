@@ -1,0 +1,61 @@
+# A copy its owner has just said dead falls on its own ragdoll for a moment, whatever its owner sends of the body; a body moved later is posed as before.
+#
+#   python Tools\VR\live-check.py live-corpse-fresh-pose
+#   python Tools\VR\live-check.py --expect-fail live-corpse-fresh-pose     on a build without the change: must be RED
+#
+# An owner's game on an older build sends a body's bones while it only falls after its death, and copies posed from them flew off (play 2026-11-22).
+# Here a human of this bot's is killed 300 units off and moved by its owner at once, as such a game sends its fall, then moved again 6 s later, as live-corpse-dragged moves it.
+log live corpse fresh pose
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+stay
+
+log -- a human of this bot's, 300 units off
+npc temp 753CB
+waitfor owned == 1 20
+wait 8
+npcmove 0 300 0
+wait 4
+npcmove 0 0 0
+wait 2
+log DO look at npc 500 hold 15000
+wait 2
+log DO logmark
+
+log -- killed, and moved by its owner at once
+npclife dead 0
+wait 0.5
+npcmove 0 20 0 posed
+wait 0.2
+npcmove 0 20 0 posed
+wait 0.2
+npcmove 0 0 0 posed
+wait 0.2
+log -- two steps with no pose: the copy's buffer holds two points, so the second ends the pose
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 1
+log REQUIRE npc dead
+log CHECK logged VRBodySync: body \w+ not posed this time: its owner said it died a moment ago
+log CHECK absent VRBodySync: body \w+ has no humanoid skeleton; moved its whole tree
+
+log -- moved again 6 s after its death: posed as before
+wait 3
+npcmove 0 60 0 posed
+wait 0.2
+npcmove 0 60 0 posed
+wait 0.2
+npcmove 0 0 0 posed
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 2
+log CHECK logged VRBodySync: body \w+ has no humanoid skeleton; moved its whole tree
+log CHECK game alive
+wait 2
+log done
+stop

@@ -36,6 +36,11 @@
 #include <Havok/hkbVariableValueSet.h>
 #include <Havok/hkbStateMachine.h>
 #include <Forms/TESObjectCELL.h>
+#ifdef SKYRIMVR
+// TEMPORARY: the stack and the place LogCopyDisable writes.
+#include <Games/Skyrim/Watches/GameStack.h>
+#include <Copies/CopyRemovalDiag.h>
+#endif
 #include <AI/AIProcess.h>
 #include <Misc/InventoryEntry.h>
 #include <Misc/MiddleProcess.h>
@@ -1702,8 +1707,35 @@ void TP_MAKE_THISCALL(HookReferenceEnable, TESObjectREFR, bool aResetInventory)
     ReportEnableChange(apThis, cWasDisabled);
 }
 
+// TEMPORARY: frames kept of the stack that switches off a copy (LogCopyDisable).
+constexpr USHORT kDisableDiagFrames = 24;
+
+/**
+ * Log that a copy of another game's actor is being switched off, where it stands, and the stack that asked (TEMPORARY, live-copy-came-dead-headsman).
+ * A dead copy came back switched off within 50 ms of each spawn, in a loop; the stack names what does it.
+ * Our own parking only switches off copies that are still on and have their 3D, so a copy already off is not ours to begin with.
+ *
+ * @param apRef The reference about to be switched off; null or anything but a copy of another game's actor logs nothing.
+ */
+static void LogCopyDisable(TESObjectREFR* apRef) noexcept
+{
+    if (!apRef || apRef->formType != FormType::Character || IsProcessExiting())
+        return;
+    Actor* pActor = static_cast<Actor*>(apRef);
+    const ActorExtension* pExtension = pActor->GetExtension();
+    if (!pExtension || !pExtension->IsRemote())
+        return;
+
+    void* frames[kDisableDiagFrames];
+    const USHORT cDepth = GameStack::Capture(frames, kDisableDiagFrames);
+    spdlog::info("DisableDiag: copy {:X} (base {:X}) asked to switch off at ({:.0f}); {}, already off {}, 3D {}; the stack that asked:\n{}", pActor->formID,
+                 pActor->baseForm ? pActor->baseForm->formID : 0, pActor->position, CopyRemovalDiag::DescribePlace(pActor), pActor->IsDisabled(), pActor->GetNiNode() != nullptr,
+                 GameStack::Describe(frames, cDepth));
+}
+
 void TP_MAKE_THISCALL(HookReferenceDisable, TESObjectREFR)
 {
+    LogCopyDisable(apThis);
     const bool cWasDisabled = apThis->IsDisabled();
     TiltedPhoques::ThisCall(RealReferenceDisable, apThis);
     ReportEnableChange(apThis, cWasDisabled);
