@@ -83,6 +83,18 @@ static bool IsExecutableAddress(void* apAddress)
     return (prot & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
+/**
+ * TEMPORARY (T-241): name a code address as "module+offset", or "<alloc base>+offset" for memory without a module.
+ *
+ * @param apAddress The code address; one that cannot be queried is named "<unqueryable>".
+ * @param apOut Where the name is written, always ended with a zero.
+ * @param aOutSize Size of that buffer, in bytes.
+ */
+void CrashAddress::Describe(void* apAddress, char* apOut, size_t aOutSize) // TEMPORARY (T-241)
+{
+    DescribeCodeAddress(apAddress, apOut, aOutSize); // TEMPORARY (T-241)
+}
+
 // The game image is mapped by our own loader, so Windows does not know it as a module.
 // Same range as UI.cpp's DescribeCaller.
 constexpr uintptr_t kGameImageBase = 0x140000000ull;

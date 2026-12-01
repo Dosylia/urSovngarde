@@ -10,6 +10,7 @@
 #include <Helpers/PatchCheck.h>
 #include <Interface/Menus/SkillsMenu.h>
 #include <Interface/Menus/MapMenu.h>
+#include <Interface/MovieCallWatch.h> // TEMPORARY (T-241)
 
 static bool g_RequestUnpauseAll{false};
 
@@ -337,6 +338,7 @@ static void* UI_AddToActiveQueue_Hook(UI* apSelf, IMenu* apMenu, void* apFoundIt
                 }
 
                 spdlog::info("Menu opened while connected: {} (runs unpaused)", item);
+                MovieCallWatch::LogMenuMovie(item, apMenu->uiMovie); // TEMPORARY (T-241)
                 UnfreezeMenu(apMenu);
             }
         }

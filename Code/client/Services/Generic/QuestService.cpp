@@ -26,6 +26,7 @@
 #include <Interface/UI.h>
 #include <Services/PapyrusService.h>
 #include <Services/Generic/IntroWaitRepair.h>
+#include <Games/ActorExtension.h> // TEMPORARY T-135 diagnostic
 
 static TESQuest* FindQuestByNameId(const String& name)
 {
@@ -552,8 +553,28 @@ BSTEventResult QuestService::OnEvent(const TESSceneActionEvent* apEvent, const E
     return BSTEventResult::kOk;
 }
 
+// TEMPORARY T-135: logs a scene phase here that runs a package of an NPC another game runs, a package that never completes here.
+static void LogRemotePackagesOfPhase(uint32_t aSceneId, uint32_t aPhaseIndex, bool aBegin) noexcept // TEMPORARY T-135
+{ // TEMPORARY T-135
+    BGSScene* pScene = Cast<BGSScene>(TESForm::GetById(aSceneId)); // TEMPORARY T-135
+    if (!pScene || aPhaseIndex >= pScene->phases.length) // TEMPORARY T-135
+        return; // TEMPORARY T-135
+    const bool cHasConditions = pScene->phases[aPhaseIndex] && pScene->phases[aPhaseIndex]->HasCompletionConditions(); // TEMPORARY T-135
+    for (BGSSceneAction* pAction : pScene->actions) // TEMPORARY T-135
+    { // TEMPORARY T-135
+        if (!pAction || pAction->GetType() != BGSSceneAction::Type::kPackage || !pAction->IsInPhase(aPhaseIndex)) // TEMPORARY T-135
+            continue; // TEMPORARY T-135
+        Actor* pActor = Cast<Actor>(pScene->owningQuest ? pScene->owningQuest->GetAliasedRef(pAction->actorId) : nullptr); // TEMPORARY T-135
+        ActorExtension* pExtension = pActor ? pActor->GetExtension() : nullptr; // TEMPORARY T-135
+        if (!pExtension || !pExtension->IsRemote()) // TEMPORARY T-135
+            continue; // TEMPORARY T-135
+        spdlog::info("T-135 diag: scene {:X} phase {} {}, package action {} of {:X} (alias {}) is run by another game; action {}, phase completion conditions: {}", aSceneId, aPhaseIndex, aBegin ? "begin" : "end", pAction->GetIndex(), pActor->formID, pAction->actorId, pAction->IsComplete() ? "complete" : "not complete", cHasConditions ? "yes" : "no"); // TEMPORARY T-135
+    } // TEMPORARY T-135
+} // TEMPORARY T-135
+
 BSTEventResult QuestService::OnEvent(const TESScenePhaseEvent* apEvent, const EventDispatcher<TESScenePhaseEvent>*)
 {
+    LogRemotePackagesOfPhase(apEvent->sceneFormId, apEvent->phaseIndex, apEvent->type == 0); // TEMPORARY T-135
     if (!spdlog::should_log(spdlog::level::debug))
         return BSTEventResult::kOk;
 
