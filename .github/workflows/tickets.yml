@@ -1,12 +1,12 @@
-# Tells the hub's ticket board which tickets a push to main fixed and which a release tag delivered.
-# A commit names a ticket with T-<number> anywhere in its message.
+# Tells the hub's ticket board which tickets a push to dev or main brought and which a release tag delivered.
+# A commit names a ticket with T-<number> anywhere in its message; a merge commit is marked as one ("merge": true).
 # Only commits naming a ticket are sent; the hub answers with ticket ids only, so the log shows nothing private.
 # Needs two repository secrets: TICKETS_HUB_URL (the hub's address) and TICKETS_GITHUB_KEY; without them it does nothing.
 name: Tickets
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     tags: ['v*']
 
 permissions:
@@ -50,14 +50,17 @@ jobs:
               return subprocess.run(['git', *args], check=True, capture_output=True, text=True).stdout
 
           def commits_in(range_spec):
-              # One record per commit: sha, then the whole message, split by NUL bytes.
-              out = git('log', '--format=%H%x00%B%x00', range_spec)
+              # One record per commit: sha, its parents, then the whole message, split by NUL bytes.
+              out = git('log', '--format=%H%x00%P%x00%B%x00', range_spec)
               parts = out.split('\x00')
               found = []
-              for i in range(0, len(parts) - 1, 2):
-                  sha, message = parts[i].strip(), parts[i + 1].strip()
+              for i in range(0, len(parts) - 1, 3):
+                  sha, parents, message = parts[i].strip(), parts[i + 1].split(), parts[i + 2].strip()
                   if sha and re.search(r'\bT-\d+\b', message):
-                      found.append({'sha': sha, 'message': message.splitlines()[0][:300], 'url': f"{os.environ['REPO_URL']}/commit/{sha}"})
+                      commit = {'sha': sha, 'message': message.splitlines()[0][:300], 'url': f"{os.environ['REPO_URL']}/commit/{sha}"}
+                      if len(parents) > 1:
+                          commit['merge'] = True
+                      found.append(commit)
               return found
 
           if os.environ['REF_TYPE'] == 'tag':
@@ -70,8 +73,9 @@ jobs:
               body = {'event': 'tag', 'tag': tag, 'previousTag': previous, 'commits': commits_in(f'{previous}..{tag}' if previous else tag)}
           else:
               before, after = os.environ['BEFORE'], os.environ['AFTER']
-              # A branch pushed for the first time has no commit before it: only the pushed commit is read.
-              range_spec = after if not before or set(before) == {'0'} else f'{before}..{after}'
+              # A branch pushed for the first time has no commit before it: only the commits main lacks are read.
+              # So a dev made from main sends nothing.
+              range_spec = f'origin/main..{after}' if not before or set(before) == {'0'} else f'{before}..{after}'
               body = {'event': 'push', 'ref': os.environ['REF'], 'commits': commits_in(range_spec)}
 
           with open('tickets-body.json', 'w') as f:
