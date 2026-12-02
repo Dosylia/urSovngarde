@@ -1,0 +1,62 @@
+# Copies of ours that this game removes itself, with their 3D still on, as the player leaves through a loading screen: where they stand as they are switched off.
+#
+#   python Tools\VR\live-check.py live-copy-left-with-3d
+#   python Tools\VR\live-check.py --expect-fail live-copy-left-with-3d     on a build without the fix: must be RED
+#
+# A diagnostic run, on a build with the CopyPlace and CopyOff place lines: those lines are what it is for.
+# In the crash this game noticed on a trip that two copies of ours were gone (`CopyGone: ... removed as remote; the actor is still there, with 3D`).
+# It switched them off with their 3D on and still in the AI process lists, and 12 ms later the game's movement code read one of them deleted (SkyrimVR.exe+0x714EB2).
+# Those copies were not dead: removing a living copy with its 3D on was enough.
+# live-copy-grid-edge has the server remove the copies, by which time they have lost their 3D with their cell; here this game finds them gone itself.
+# Here the bot stays beside the player at the start and brings one living bear: this game holds two copies of the bot's, its character and the bear.
+# The player then goes into Stillborn Cave by console travel, as in live-cave-travel, leaving both behind.
+# Mistwatch's load door (3F558) is a cell west of the start, likely past 2,000 units; the run prints how far it is.
+# Red, as the crash or without it: a `CopyWait: ... (queued by discovery) found marked deleted` line, the game having deleted a copy this game switched off.
+# A run counts only when (REQUIRE) both copies were loaded beside the player, and this game removed one with its 3D on, not the server.
+log live copy left with 3d
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 3
+stay
+
+log -- one living bear of this bot's beside the player, next to the bot's own character
+npc temp 23A8A
+waitfor owned == 1 30
+wait 8
+log REQUIRE copy 3d
+log REQUIRE npc 3d
+log DO papyrus ObjectReference GetDistance 3F558 14
+log DO god on
+wait 2
+log DO logmark
+
+log -- the player goes into Stillborn Cave through a loading screen; the bot and its bear stay outside
+# Console travel, which can crash a game that has been up a while (VR_TODO): run this on a fresh headless.ps1 up.
+log DO console coc StillbornCave01
+# Discovery removes a copy 5 s after it leaves the high process, a clock that starts once the load has moved the player; a console load on the rig can take several seconds.
+wait 17
+log CHECK game inworld
+log REQUIRE logged CopyGone: \w+ removed as remote; the actor is still there, with 3D
+# The discovery path: this game queued the copy itself, so its line has no "; the server removed it".
+log REQUIRE logged Temporary Remote Held \w+: \d+ handle\(s\) still on it, disabled and queued \(\d+ of \d+ slots used\)$
+log CHECK logged CopyPlace: \w+ removed with its 3D; cell \w+, attached \w+, in high process \w+, dead or dying \w+, -?\d+ units from the player
+log CHECK logged CopyOff: \w+ switched off at the start of a frame, on the main thread; .*; cell \w+, attached \w+, in high process \w+, dead or dying \w+, -?\d+ units from the player
+log CHECK game alive
+
+log -- each removed copy waits 60 s: the game must not delete one this game queued itself
+# 60 s from the REQUIREs: a full wait even for a copy queued just before them.
+wait 60
+# The failing state without a crash: the game deleted the switched-off copy itself, as it did in the crash 12 ms after the switch-off.
+log CHECK absent CopyWait: \w+ \(queued by discovery\) found marked deleted
+log CHECK game alive
+
+log -- back to the start
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop
