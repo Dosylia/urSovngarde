@@ -9,6 +9,7 @@
 # First done by hand on 2026-10-01; this is those steps, in the order that worked. What it relies on:
 #   - SteamVR's 'null' driver with two virtual controllers (the SkyrimVR Devkit's source, built and copied in by hand).
 #     Valve's stock null driver has no controllers, and skyrimvrtools.dll crashes six seconds after a load without them.
+#     A SteamVR update puts Valve's back: 'up' then copies the Devkit's build back from its spare (Confirm-ControllerDriver).
 #     Controllers SteamVR turned off for being idle count as none, so 'up' also keeps them on for the run.
 #     The driver is only active while a 'driver_null' block is in steamvr.vrsettings, which 'up' adds and 'down' removes.
 #     SteamVR must be closed for either, because it rewrites that file when it exits.
@@ -136,6 +137,40 @@ $driversOffMarker = Join-Path $env:TEMP 'urSovngarde-headless-drivers-off.txt'
 # So for the run the timeout is a day; the marker keeps the player's own setting ('none' when there was none) for 'down' to put back.
 $controllersOffAfterForRun = 86400.0
 $controllersOffMarker = Join-Path $env:TEMP 'urSovngarde-headless-controllers-timeout.txt'
+
+# SteamVR's folder, where OpenVR says it is (it may sit in another Steam library), else under Steam.
+function Get-SteamVrDir {
+    $paths = Join-Path $env:LOCALAPPDATA 'openvr\openvrpaths.vrpath'
+    if (Test-Path -LiteralPath $paths) {
+        $runtime = @((Get-Content -LiteralPath $paths -Raw | ConvertFrom-Json).runtime) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        if ($runtime) { return $runtime }
+    }
+    return Join-Path $steamRoot 'steamapps\common\SteamVR'
+}
+
+# True when a null driver file is the Devkit's build: only it adds the two virtual controllers, and it carries their serial.
+function Test-ControllerDriver([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    return [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($path)).Contains('CTRL2Serial')
+}
+
+# The null driver with controllers in place before SteamVR starts.
+# A SteamVR update puts Valve's stock driver back, which has none, and the game then crashes in skyrimvrtools.dll at its first load.
+# The Devkit's build is kept beside it as driver_null.dll.devkit the first time 'up' sees it, and copied back after an update.
+# Valve's file is kept aside with the date, so nothing is lost.
+function Confirm-ControllerDriver {
+    $driver = Join-Path (Get-SteamVrDir) 'drivers\null\bin\win64\driver_null.dll'
+    $spare = "$driver.devkit"
+    if (Test-ControllerDriver $driver) {
+        if (-not (Test-ControllerDriver $spare)) { Copy-Item -LiteralPath $driver -Destination $spare -Force; Write-Host "Kept a spare of the null driver with controllers: $spare" }
+        return
+    }
+    if (-not (Test-ControllerDriver $spare)) { throw "SteamVR's null driver has no controllers (Valve's own, put back by a SteamVR update?), and there is no spare at $spare. Copy the Devkit's built driver_null.dll in, then run 'up' again." }
+    $aside = "$driver.valve-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
+    if (Test-Path -LiteralPath $driver) { Move-Item -LiteralPath $driver -Destination $aside }
+    Copy-Item -LiteralPath $spare -Destination $driver
+    Write-Host "SteamVR's null driver had no controllers (a SteamVR update?): the Devkit's build is back, Valve's kept as $(Split-Path -Leaf $aside)." -ForegroundColor Yellow
+}
 
 # The settings file is JSON that SteamVR writes itself; it is read and written whole, and only the rig's keys are touched.
 function Set-NullDriver([bool]$on) {
@@ -581,6 +616,7 @@ if ($Action -eq 'down') { Stop-Everything; Show-Status; if ($script:downFailed) 
 # ---- up ----
 if (Test-Running '^(urSovngarde|SkyrimTogetherVR|SkyrimVR)$') { throw 'The game is already running. If that is a real session, leave it alone; otherwise run "down" first.' }
 if (Test-Running '^(vrserver|vrmonitor)$') { throw 'SteamVR is already running. If the headset is in use, leave it alone; otherwise close it first.' }
+Confirm-ControllerDriver
 
 Restore-SelectedProfile
 if (Test-Path -LiteralPath $profileMark) { throw 'The profile an earlier run selected could not be set back (Mod Organizer is open); not starting the game.' }
