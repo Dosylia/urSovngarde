@@ -1788,11 +1788,6 @@ bool TP_MAKE_THISCALL(HookInitiateMountPackage, Actor, Actor* apMount)
     if (apMount && pExtension && pExtension->IsLocal())
         World::Get().GetRunner().Trigger(MountEvent(apThis->formID, apMount->formID));
 
-    // TEMPORARY: a horse killed in play could still be ridden (its prompt said "Steal"); what the game had of it when a ride began.
-    if (apMount && pExtension && pExtension->IsLocal() && (apMount->actorState.LifeState() != LifeStates::kAlive || apMount->GetActorValue(ActorValueInfo::kHealth) <= 0.f))
-        spdlog::info("Mount: {:X} starts to ride {:X}, whose life state here is {} (dead {}), health {:.0f}", apThis->formID, apMount->formID,
-                     apMount->actorState.LifeState(), apMount->IsDead(), apMount->GetActorValue(ActorValueInfo::kHealth));
-
     return TiltedPhoques::ThisCall(RealInitiateMountPackage, apThis, apMount);
 }
 
@@ -1890,11 +1885,19 @@ char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
 TP_THIS_FUNCTION(TAddDeathItems, void, Actor);
 static TAddDeathItems* RealAddDeathItems = nullptr;
 
+/**
+ * Give a dying actor its base's death items, only in the game that runs it and never to a summon.
+ * The game itself skips only raised corpses. A summon vanishes when it dies, so its items (a flame atronach's fire salts) would reach the server and the other players for a body nobody can loot.
+ * Covered by live-summon-death-items.
+ */
 void TP_MAKE_THISCALL(HookAddDeathItems, Actor)
 {
     // Same as HookActorProcess: the engine hands this every dying actor, including ones with no extension.
     const ActorExtension* pExtension = apThis->GetExtension();
     if (pExtension && pExtension->IsRemote())
+        return;
+
+    if (apThis->IsCommandedActor())
         return;
 
     TiltedPhoques::ThisCall(RealAddDeathItems, apThis);

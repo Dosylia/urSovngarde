@@ -1,0 +1,52 @@
+# A summon that dies sends no death items to the server or the other players.
+#
+#   python Tools\VR\live-check.py live-summon-death-items
+#   python Tools\VR\live-check.py --expect-fail live-summon-death-items     on a build without the fix: must be RED
+#
+# When an actor dies the game gives it its base's death items, summons included: a flame atronach gets fire salts.
+# The item add went through the inventory hook, so the server and every player nearby were told of items on a body
+# that vanishes a moment later and that nobody can loot.
+# The player conjures a flame atronach (Conjure Flame Atronach, Skyrim.esm 204C3) and kills it.
+# The spell conjures the actor 204C0, which the script finds by that base: the player is always the closest actor.
+# The bot stands for the other player: it must never hear of fire salts (Skyrim.esm 3AD5E) on any character.
+# The control: the same atronach placed in the world, not conjured, still passes its fire salts on when it dies.
+# A run counts only when (REQUIRE): the actor found is a commanded one, the summon, and it died; the placed one died.
+log live summon death items
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+
+log DO god on
+wait 2
+log -- the player conjures a flame atronach
+log DO papyrus Spell Cast 204C3 14 14
+wait 6
+log DO papyrus Game FindClosestReferenceOfTypeFromRef global 204C0 14 f:2000 as placed
+wait 1
+log REQUIRE papyrus Actor IsCommandedActor placed is true
+
+log -- the summon dies
+log DO papyrus Actor Kill placed 14
+wait 1
+log REQUIRE papyrus Actor IsDead placed is true
+wait 8
+
+log CHECK bot absent Inventory change of server character [0-9A-F]+: item 0:3AD5E
+
+log -- the control: the same atronach, placed and not conjured, dies
+log DO place 204C0
+wait 6
+log REQUIRE papyrus Actor IsCommandedActor placed is false
+log DO papyrus Actor Kill placed 14
+wait 1
+log REQUIRE papyrus Actor IsDead placed is true
+wait 8
+log CHECK bot logged Inventory change of server character [0-9A-F]+: item 0:3AD5E
+log CHECK game alive
+wait 2
+log DO god off
+wait 2
+log done
+stop

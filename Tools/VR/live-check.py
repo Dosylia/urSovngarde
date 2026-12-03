@@ -78,7 +78,7 @@ The bot's script does not stop while the driver is busy with that, so its own `w
 `log DO menu open|close <menu name>` does one half only, so a key (`DO key escape 200`, the game's Cancel) can close it.
 `log DO pickup own` has the player pick up the newest item this game dropped itself.
 `log DO papyrus <Script> <Function> <self>|global [form ...]` calls a native function on a reference, or a global one (ids in hex; a number as n:<value>,
-a float as f:<value>, a bool as b:true or b:false, a string as s:<text>).
+a float as f:<value>, a bool as b:true or b:false, a string as s:<text>); ending it with "as placed" keeps the reference it answers as "placed".
 `log CHECK papyrus <Script> <Function> <self> [argument ...] is <value>` passes when that native function answers that value
 (a bool as true or false, a number within 0.001), such as `Quest IsObjectiveCompleted 29940 n:101 is true`.
 
@@ -2033,6 +2033,10 @@ class Run:
                     # "DO papyrus <Script> <Function> <self> [form ...]": a native function called on a reference,
                     # with forms as its arguments (hex ids).
                     words = text.split()
+                    # "... as placed" at the end: the reference the function answers becomes "placed" for later lines.
+                    keep_as_placed = words[-2:] == ['as', 'placed']
+                    if keep_as_placed:
+                        words = words[:-2]
                     args = [self.papyrus_argument(w) for w in words[5:]]
                     target = self.papyrus_target(words[4])
                     # "global" in place of the reference: a global function, such as Debug.SendAnimationEvent copy s:<event>.
@@ -2041,6 +2045,9 @@ class Run:
                     else:
                         result = papyrus(words[2], words[3], target, args) if target else 'ERR no %s' % words[4]
                     print('   (papyrus %s.%s on %s: %s)' % (words[2], words[3], words[4], result), flush=True)
+                    if keep_as_placed:
+                        self.placed = result.get('formId', '').replace('0x', '') if isinstance(result, dict) else None
+                        print('   (placed is now %s)' % self.placed, flush=True)
                     # The player's own MoveTo holds DevBench's answer for the whole load, so a long load reads as a 504.
                     # The trip is not lost: the script's next checks say whether it happened.
                     travelling = result == TIMED_OUT and words[3] == 'MoveTo' and target == '14'
