@@ -1242,7 +1242,6 @@ void Actor::Respawn() noexcept
     }
 
     RecentModelChanges::Note(this, RecentModelChanges::Kind::Revived);
-    EmptyHandsOfStrayExtraData("its item does not hold, before its revival");
     // Resurrect(resetInventory, attach3D): Anniversary Edition 37321 on flat, SE 36331 for VR (VRAddressOverrides.h).
     TP_THIS_FUNCTION(TResurrect, void, Actor, bool aResetInventory, bool aAttach3D);
     POINTER_SKYRIMSE(TResurrect, s_resurrect, 37321, 36331);

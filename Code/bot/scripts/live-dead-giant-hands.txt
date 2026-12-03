@@ -1,0 +1,68 @@
+# A dead copy whose hand the game set up has its items set, is revived and equips its club: the game lives on.
+#
+#   headless.ps1 up
+#   python Tools\VR\live-check.py live-dead-giant-hands
+#
+# The steps of a play crash: a battle's soldier, dead here and switched on again, had its items set, was revived, and crashed at its next equip.
+# Enchantment Art Extender reads the right hand's extra data on every equip, so a hand left naming freed extra data is read there.
+# Here the giant EA284 dies in this game and is switched off and on, as a battle's soldiers are between waves.
+# The bot registers it dead as this game's own roll (30437), with gold, so its items are set to the bot's while it is dead here.
+# The bot then revives it and it equips its club.
+# A run counts only when (REQUIRE) the giant was dead here as its items were set, and its owner revived it.
+party lead
+log live dead giant hands
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+
+log DO god on
+wait 3
+log -- the player and the bot go near the giant
+log DO papyrus ObjectReference MoveTo 14 EA284 f:2500 f:0 f:200 b:false
+wait 30
+stay
+log REQUIRE papyrus Actor GetEquippedItemType EA284 n:1 is 5
+
+log -- offline: the giant dies here and is switched off and on
+log DO f6
+wait 8
+log DO papyrus Actor Kill EA284 14
+wait 5
+log REQUIRE ref EA284 dead
+log DO papyrus ObjectReference Disable EA284 b:false
+wait 3
+log DO papyrus ObjectReference Enable EA284 b:false
+wait 5
+
+log -- meanwhile the bot registers the giant dead, as this game's roll, with gold and its club worn
+npc EA284 base 30437 pick 30437 dead
+waitfor owned == 1 20
+wait 2
+additem F 25 npc
+equip 461DA both npc
+wait 2
+
+log -- back online: the body becomes the bot's copy, and its items are set to the bot's while dead
+log DO f6
+wait 15
+waitfor known other 60
+wait 5
+log REQUIRE ref EA284 dead
+wait 3
+
+log -- the bot revives the giant, and it equips its club again
+npclife alive 100
+wait 4
+log REQUIRE logged Death sync: remote actor EA284 set alive by its owner
+equip 461DA both npc
+wait 5
+log CHECK game alive
+log CHECK absent HandWatch: EA284
+log CHECK papyrus Actor GetEquippedItemType EA284 n:1 is 5
+wait 2
+log DO god off
+wait 2
+log done
+stop

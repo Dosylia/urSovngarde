@@ -616,8 +616,8 @@ bool HoldsList(const ExtraContainerChanges::Entry* apEntry, const ExtraDataList*
     return false;
 }
 
-// An actor's hands and ammunition point at extra data of their items.
-// A hand that points at extra data that is not its item's, freed or given to another item since, is still read there by the game and other plugins.
+// An actor's hands and ammunition point at extra data lists.
+// A hand still naming a list, or extra data, that one of our removals freed is read there by the game and other plugins at the next equip.
 constexpr const char* kHandNames[] = {"left hand", "right hand", "ammunition"};
 
 // The slots of the hands in an actor's AI process; false for a reference without one.
@@ -631,34 +631,6 @@ bool GetHandSlots(TESObjectREFR* apRef, InventoryEntry** (&aSlots)[3]) noexcept
     aSlots[1] = &pMiddle->rightEquippedObject;
     aSlots[2] = &pMiddle->ammoEquippedObject;
     return true;
-}
-
-// Whether any change entry of the item holds this list.
-bool ItemHoldsList(const ExtraContainerChanges::Data* apChanges, const TESForm* apItem, const ExtraDataList* apList) noexcept
-{
-    for (const ExtraContainerChanges::Entry* pEntry : *apChanges->entries)
-        if (pEntry && pEntry->form == apItem && HoldsList(pEntry, apList))
-            return true;
-    return false;
-}
-
-// Whether a hand's list names extra data that is not its item's.
-// The game gives each hand entry a list of its own (the rig never saw one shared with an item), so walking it is safe.
-// The extra data it names may be freed or reused, so only addresses are compared.
-bool NamesStrayExtraData(const ExtraContainerChanges::Data* apChanges, const InventoryEntry* apHand) noexcept
-{
-    if (!apChanges || !apChanges->entries)
-        return false;
-    size_t seen = 0;
-    for (const ExtraDataList* pList : *apHand->pExtraLists)
-    {
-        // A hand holds a list or two; the bound keeps a broken list from running on.
-        if (++seen > 8)
-            break;
-        if (pList && !ItemHoldsList(apChanges, apHand->pObject, pList))
-            return true;
-    }
-    return false;
 }
 
 // Hands this client emptied, by actor form id, as (item, left hand).
@@ -680,15 +652,53 @@ void EmptyHand(TESObjectREFR* apRef, InventoryEntry** appSlot, const size_t aHan
     *appSlot = nullptr;
 }
 
-// A removal is watched: what the hands point at is noted before it, and a hand the game left as it was is checked after.
+// The lists an item's change entries hold, by address.
+Vector<const ExtraDataList*> ItemLists(const ExtraContainerChanges::Data* apChanges, const TESForm* apItem) noexcept
+{
+    Vector<const ExtraDataList*> lists;
+    if (!apChanges || !apChanges->entries)
+        return lists;
+    for (const ExtraContainerChanges::Entry* pEntry : *apChanges->entries)
+        if (pEntry && pEntry->form == apItem && pEntry->dataList)
+            for (const ExtraDataList* pList : *pEntry->dataList)
+                if (pList)
+                    lists.push_back(pList);
+    return lists;
+}
+
+// The lists a hand names now, by address, from its own list nodes.
+Vector<const ExtraDataList*> HandLists(const InventoryEntry* apHand) noexcept
+{
+    Vector<const ExtraDataList*> lists;
+    if (!apHand || !apHand->pExtraLists)
+        return lists;
+    for (const ExtraDataList* pList : *apHand->pExtraLists)
+    {
+        // A hand holds a list or two; the bound keeps a broken list from running on.
+        if (lists.size() >= 8)
+            break;
+        if (pList)
+            lists.push_back(pList);
+    }
+    return lists;
+}
+
+// One of our removals is watched: a hand it left naming a list it took from the item is emptied after it.
+// A hand names lists of its item, or lists the game made for the hand alone, which the removal never takes.
+// The game sets anew a hand whose item list it removes (measured on the rig), so this only acts when it did not.
+// A hand's list container is its own, never an item entry's (the rig never saw one shared), so its nodes are walked by address.
+// The lists a hand names are never read, as they may be freed.
 class HandWatch
 {
 public:
-    explicit HandWatch(TESObjectREFR* apRef) noexcept
+    // Before the removal of apItem: its lists and the hands, by address.
+    HandWatch(TESObjectREFR* apRef, const TESForm* apItem) noexcept
         : m_pRef(apRef)
+        , m_pItem(apItem)
+        , m_itemLists(ItemLists(apRef->GetContainerChanges(), apItem))
     {
         InventoryEntry** slots[3];
-        if (!GetHandSlots(apRef, slots))
+        if (m_itemLists.empty() || !GetHandSlots(apRef, slots))
             return;
         for (size_t i = 0; i < std::size(slots); ++i)
         {
@@ -697,20 +707,23 @@ public:
         }
     }
 
+    // After the removal: a hand the game left as it was, still naming a list the removal took, is emptied.
     void EmptyRemovedHands() noexcept
     {
+        const Vector<const ExtraDataList*> cTaken = TakenLists();
         InventoryEntry** slots[3];
-        if (!GetHandSlots(m_pRef, slots))
+        if (cTaken.empty() || !GetHandSlots(m_pRef, slots))
             return;
-        const ExtraContainerChanges::Data* pChanges = m_pRef->GetContainerChanges();
         for (size_t i = 0; i < std::size(slots); ++i)
         {
             const Hand& hand = m_hands[i];
             // The game set this hand anew, or it pointed at nothing.
             if (!hand.pLists || *slots[i] != hand.pEntry || hand.pEntry->pExtraLists != hand.pLists)
                 continue;
-            if (NamesStrayExtraData(pChanges, hand.pEntry))
-                EmptyHand(m_pRef, slots[i], i, "its item does not hold, after a removal");
+            const Vector<const ExtraDataList*> cNamed = HandLists(hand.pEntry);
+            const auto cTakenList = [&cTaken](const ExtraDataList* apList) { return std::find(cTaken.begin(), cTaken.end(), apList) != cTaken.end(); };
+            if (std::any_of(cNamed.begin(), cNamed.end(), cTakenList))
+                EmptyHand(m_pRef, slots[i], i, "the removal took, after a removal");
         }
     }
 
@@ -721,28 +734,23 @@ private:
         GameList<ExtraDataList>* pLists = nullptr;
     };
 
+    // The item's lists from before the removal that none of its change entries holds now.
+    Vector<const ExtraDataList*> TakenLists() const noexcept
+    {
+        const Vector<const ExtraDataList*> cNow = ItemLists(m_pRef->GetContainerChanges(), m_pItem);
+        Vector<const ExtraDataList*> taken;
+        for (const ExtraDataList* pList : m_itemLists)
+            if (std::find(cNow.begin(), cNow.end(), pList) == cNow.end())
+                taken.push_back(pList);
+        return taken;
+    }
+
     TESObjectREFR* m_pRef;
+    const TESForm* m_pItem;
+    Vector<const ExtraDataList*> m_itemLists;
     Hand m_hands[3];
 };
 } // namespace
-
-// Other plugins read a living actor's hands on every equip (Enchantment Art Extender reads the right hand's extra data).
-// Items also leave an actor by the game's own hand (looting, the dead-body clean-up), which no watch here sees.
-// So before a revival and before each equip from its owner, a copy's hands are checked against its items once more.
-void TESObjectREFR::EmptyHandsOfStrayExtraData(const char* acpWhen) noexcept
-{
-    InventoryEntry** slots[3];
-    if (!GetHandSlots(this, slots))
-        return;
-
-    const ExtraContainerChanges::Data* pChanges = GetContainerChanges();
-    for (size_t i = 0; i < std::size(slots); ++i)
-    {
-        InventoryEntry* pEntry = *slots[i];
-        if (pEntry && pEntry->pExtraLists && NamesStrayExtraData(pChanges, pEntry))
-            EmptyHand(this, slots[i], i, acpWhen);
-    }
-}
 
 Vector<std::pair<TESForm*, bool>> TESObjectREFR::TakeEmptiedHands(uint32_t aFormId) noexcept
 {
@@ -905,7 +913,7 @@ void TESObjectREFR::RemoveAllItems() noexcept
         }
         --budget;
 
-        HandWatch hands(this);
+        HandWatch hands(this, pItem);
         RemoveItem(pItem, count, ITEM_REMOVE_REASON::kRemove, pList, nullptr);
         hands.EmptyRemovedHands();
 
@@ -1388,7 +1396,7 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
     else if (arEntry.Count < 0)
     {
         spdlog::debug("Removing item {:X}, count {}", pObject->formID, -arEntry.Count);
-        HandWatch hands(this);
+        HandWatch hands(this, pObject);
         RemoveItem(pObject, -arEntry.Count, ITEM_REMOVE_REASON::kRemove, pExtraDataList, nullptr);
         hands.EmptyRemovedHands();
     }

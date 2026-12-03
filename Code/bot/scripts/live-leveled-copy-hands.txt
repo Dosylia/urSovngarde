@@ -1,0 +1,68 @@
+# A levelled copy rebuilt as its owner's pick keeps the hand the game set up, gets its owner's club, and lives on through the equip that reads that hand.
+#
+#   headless.ps1 up
+#   python Tools\VR\live-check.py live-leveled-copy-hands
+#
+# A copy rebuilt for its owner's levelled pick is given the owner's hand items (CharacterService::RestoreConformedWeapons, InventoryService::ApplyHandEquipment).
+# At the rebuild's enable the game gives the copy's hand a new entry with extra data lists of its own, which its item's lists do not hold.
+# Those lists are alive: a hand check that took them for freed data emptied this healthy hand on every levelled rebuild.
+# Enchantment Art Extender reads the right hand's extra data on every equip, so the game living on through an arrow equip shows the hand is sound.
+# Here the bot runs the giant EA284 (levelled base 10157F) as pick 23AAE, with its club 461DA in hand.
+# The bot reports the pick itself as the giant's base (23AAE), as the owner's game did in play.
+# This game rolls the giant itself as 30437, whose club is in its hand when the rebuild starts.
+# The rebuild runs within milliseconds of the giant loading, too soon to ask the game about its hand then.
+# So a run counts only when (REQUIRE) this game's own giant held the club on the first visit, and was rolled as 30437 when the rebuild was queued.
+# The run also needs the giant rebuilt as the bot's pick.
+log live leveled copy hands
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+
+log DO god on
+wait 3
+log -- the player and the bot go near the giant
+log DO papyrus ObjectReference MoveTo 14 EA284 f:2500 f:0 f:200 b:false
+wait 30
+stay
+# The club in the right hand (1): the game answers 5, a two-handed weapon.
+log REQUIRE papyrus Actor GetEquippedItemType EA284 n:1 is 5
+
+log -- the player leaves
+log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
+wait 40
+log DO logmark
+
+log -- the bot runs the giant as pick 23AAE, its club in both hands
+npc EA284 base 23AAE pick 23AAE
+waitfor owned == 1 20
+additem 461DA 1 npc
+wait 1
+equip 461DA both npc
+wait 3
+
+log -- the player comes back: this game rolls the giant, then rebuilds it as the bot's pick
+log DO papyrus ObjectReference MoveTo 14 EA284 f:2500 f:0 f:200 b:false
+wait 45
+log REQUIRE logged Queued leveled NPC reconciliation for actor EA284, .* local pick: 30437, owner's pick: 23AAE
+log REQUIRE logged Completed leveled NPC reconciliation for actor EA284, .* pick: 23AAE
+log CHECK logged Leveled copy EA284 rebuilt: the owner's weapons put back, .*right 461DA
+log CHECK absent HandWatch: EA284
+log CHECK game alive
+# The copy holds the owner's club in its right hand (1).
+log CHECK papyrus Actor GetEquippedItemType EA284 n:1 is 5
+
+log -- once this game runs the giant again, it equips arrows: that equip reads the right hand the game set up
+wait 15
+log DO papyrus ObjectReference AddItem EA284 1397F n:10 b:true
+log DO papyrus Actor EquipItem EA284 1397F b:false b:true
+wait 4
+log REQUIRE logged Sending equipment request, item: 1397F, .*target object: EA284
+log CHECK game alive
+log CHECK papyrus Actor GetEquippedItemType EA284 n:1 is 5
+wait 3
+log DO god off
+wait 2
+log done
+stop

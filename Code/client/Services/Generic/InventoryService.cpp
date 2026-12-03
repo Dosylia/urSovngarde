@@ -311,9 +311,6 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
         return;
     }
 
-    // The equip makes other plugins read the copy's hands.
-    pActor->EmptyHandsOfStrayExtraData("its item does not hold, before an equip from its owner");
-
     uint32_t equipSlotId = modSystem.GetGameId(acMessage.EquipSlotId);
     TESForm* pEquipSlot = TESForm::GetById(equipSlotId);
 
@@ -573,9 +570,6 @@ void NoteHandItem(Actor* apActor, TESForm* apItem, bool aLeft, bool aEquipped) n
 
 void InventoryService::ApplyHandEquipment(Actor* apActor, const Inventory& acEquipment, bool aArrival) noexcept
 {
-    // The equips below make other plugins read the actor's hands.
-    apActor->EmptyHandsOfStrayExtraData("its item does not hold, before its owner's hand items");
-
     constexpr uint8_t cLightFormType = 31;
 
     auto& modSystem = World::Get().GetModSystem();
@@ -609,7 +603,7 @@ void InventoryService::ApplyHandEquipment(Actor* apActor, const Inventory& acEqu
     Vector<HandItem>& heldItems = s_handsApplied[apActor->formID];
     if (aArrival)
         heldItems.clear(); // a fresh copy: SetInventory set the worn flags, the hands are empty
-    // A hand the hand check emptied no longer holds what we put there: it is put there again below while its owner still holds it.
+    // A hand the removal watch emptied no longer holds what we put there: it is put there again below while its owner still holds it.
     for (const auto& [pForm, cLeft] : TESObjectREFR::TakeEmptiedHands(apActor->formID))
         NoteHandItem(apActor, pForm, cLeft, false);
     const Vector<HandItem> flaggedItems = collectHandItems(apActor->GetEquipment());
