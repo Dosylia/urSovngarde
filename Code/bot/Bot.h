@@ -266,6 +266,10 @@ private:
     //! something it cannot drive -- every existing test relies on that. The ownership-churn pair turns it on,
     //! because handing an actor back and forth on purpose is the thing it measures.
     bool m_acceptOwnership{false};
+    //! Whether the next death the server sends is dropped ("missdeath"), as by a copy that never got it.
+    bool m_missNextDeath{false};
+    //! The server id whose death was dropped, until that death comes again.
+    std::optional<uint32_t> m_droppedDeathOf;
     // "npc fights": whom this bot's NPCs fight (a server id, 0 for nobody), told to the server in presence reports as a game does.
     // Unset, the bot sends no presence reports at all.
     std::optional<uint32_t> m_npcFightTarget;

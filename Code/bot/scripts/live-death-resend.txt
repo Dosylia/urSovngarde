@@ -1,0 +1,41 @@
+# An NPC dead in its owner's game but standing in another player's copy falls there when that player hits it.
+#
+#   python Tools\VR\live-check.py live-death-resend
+#   python Tools\VR\live-check.py --expect-fail live-death-resend     on a build without the fix: must be RED
+#
+# In play a hound lay dead in its owner's game and stood in the other player's, who hit it again and again.
+# The owner logged each blow as landing on a body already dead and sent nothing, so the copy waited for a death that never came.
+# Here this game places a Lydia (its own, so it owns her), and the bot, as the other player, kills her.
+# The bot drops that death (missdeath), so its copy stands; then it hits her body, and its copy must fall.
+# A copy falls only on its owner's death word, and the bot's own dead flag also follows health values, so the death word itself is checked.
+# A run counts only when (REQUIRE) she died here, the bot dropped her death, and the second blow found her dead here.
+log live death resend
+waitfor connected 45
+collect death
+expect known me
+waitfor known other 40
+wait 5
+stay
+
+log -- a Lydia this game owns, beside the player, neither essential nor protected
+log DO papyrus ActorBase SetEssential A2C8E b:false
+log DO papyrus ActorBase SetProtected A2C8E b:false
+log DO place A2C8E
+wait 8
+
+log -- the bot kills her as another player, and its copy misses her death
+missdeath
+hit base:A2C8E -2000
+wait 4
+log REQUIRE logged Death sync: local actor \w+ is now dead, telling the server
+log REQUIRE bot logged death of \w+ dropped \(missdeath\)
+
+log -- the bot hits her body: its copy must get her death again, and fall
+hit base:A2C8E -30
+wait 4
+log REQUIRE logged Death sync: player \d+'s blow of 30 on this game's NPC \w+: .*already dead
+log CHECK bot logged death of \w+ came again after the dropped one
+log CHECK game alive
+wait 2
+log done
+stop

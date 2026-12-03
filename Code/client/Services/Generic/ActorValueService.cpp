@@ -145,6 +145,7 @@ void ActorValueService::OnDisconnected(const DisconnectedEvent& acEvent) noexcep
     m_heldHits.clear();
     m_clashes.clear();
     m_healthResends.clear();
+    m_deathResends.clear();
 }
 
 void ActorValueService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept
@@ -455,15 +456,59 @@ void ActorValueService::RunDeathStateUpdates() noexcept
             if (ActorExtension* pExtension = pActor->GetExtension())
                 pExtension->RevivedSinceDeath = !isDead;
             spdlog::info("Death sync: local actor {:X} is now {}, telling the server", pActor->formID, isDead ? "dead" : "alive");
-
-            RequestDeathStateChange requestChange;
-            requestChange.Id = localComponent.Id;
-            requestChange.OwnershipEpoch = localComponent.OwnershipEpoch;
-            requestChange.IsDead = isDead;
-
-            m_transport.Send(requestChange);
+            SendDeathState(localComponent, isDead);
         }
     }
+}
+
+/**
+ * Tell the server that an actor this game runs is dead or alive.
+ *
+ * @param acLocal The actor's local component, which holds its server id and ownership epoch.
+ * @param aIsDead True for a death, false for a life.
+ */
+void ActorValueService::SendDeathState(const LocalComponent& acLocal, const bool aIsDead) noexcept
+{
+    RequestDeathStateChange requestChange;
+    requestChange.Id = acLocal.Id;
+    requestChange.OwnershipEpoch = acLocal.OwnershipEpoch;
+    requestChange.IsDead = aIsDead;
+
+    m_transport.Send(requestChange);
+}
+
+/**
+ * Send again the death of an NPC this game runs, when another player's blow lands on it already dead here.
+ * This is a guard: that player's copy can still stand, and the death it missed reaches it this way, whatever lost it.
+ * A flurry of blows sends it at most once a second per NPC.
+ *
+ * @param apActor The NPC, dead here before the blow.
+ * @param aServerId Its server id.
+ * @param aAttackerPlayerId The player whose blow landed.
+ */
+void ActorValueService::ResendDeathAfterBlow(Actor* apActor, const uint32_t aServerId, const uint32_t aAttackerPlayerId) noexcept
+{
+    const ActorExtension* pExtension = apActor->GetExtension();
+    if (!pExtension || pExtension->IsPlayer() || pExtension->IsRemote())
+        return;
+
+    auto view = m_world.view<LocalComponent>();
+    const auto cEntity = Utils::FindById<LocalComponent>(view, aServerId);
+    if (!cEntity)
+        return;
+
+    constexpr auto cResendGap = std::chrono::seconds(1);
+    const auto cNow = std::chrono::steady_clock::now();
+    auto& nextResend = m_deathResends[apActor->formID];
+    if (cNow < nextResend)
+        return;
+    nextResend = cNow + cResendGap;
+
+    // The local component holds the state this game last sent to the server, or was given by it.
+    const LocalComponent& local = view.get<LocalComponent>(*cEntity);
+    spdlog::info("Death sync: player {}'s blow on NPC {:X} (server id {:X}), dead here in its owner's game (player {}); the server last had it {}; its death sent again (guard)",
+                 aAttackerPlayerId, apActor->formID, aServerId, m_transport.GetLocalPlayerId(), local.IsDead ? "dead" : "alive");
+    SendDeathState(local, true);
 }
 
 void ActorValueService::RunActorValuesUpdates() noexcept
@@ -633,6 +678,7 @@ void ActorValueService::ApplyHealthChange(const NotifyHealthChangeBroadcast& acM
     // Only here: on a copy, the sender can be the game that runs it, reporting a blow of its own NPC.
     const ActorExtension* pHitExtension = pActor->GetExtension();
     const bool cBlowHere = acMessage.DeltaHealth < 0.f && pHitExtension && !pHitExtension->IsRemote();
+    const bool cDeadBeforeBlow = pActor->IsDead();
     if (cBlowHere)
         m_healthResends.insert(pActor->formID);
     t_blowAttacker = cBlowHere && acMessage.AttackerPlayerId ? PlayerCopyFormId(acMessage.AttackerPlayerId) : 0;
@@ -656,6 +702,10 @@ void ActorValueService::ApplyHealthChange(const NotifyHealthChangeBroadcast& acM
                      !pExtension ? "actor" : pExtension->IsRemotePlayer() ? "player copy" : pExtension->IsRemote() ? "NPC copy" : "this game's NPC", pActor->formID, cHealthBefore,
                      health, pActor->IsDead() ? ", already dead" : "", pActor->parentCell ? "" : ", in no cell here", pActor->GetNiNode() ? "" : ", no 3D here");
     }
+
+    // Another player hits a body that is dead here: their copy of it may still stand.
+    if (cBlowHere && cDeadBeforeBlow && acMessage.AttackerPlayerId)
+        ResendDeathAfterBlow(pActor, acMessage.Id, acMessage.AttackerPlayerId);
 
     if (!pActor->IsDead() && health <= 0.f)
     {

@@ -1280,6 +1280,19 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         KnownActor* pActor = FindActor(message.Id);
         if (!pActor)
             return; // a death for somebody we were never given; the game's clients ignore these too
+        if (m_missNextDeath && message.IsDead)
+        {
+            m_missNextDeath = false;
+            m_droppedDeathOf = message.Id;
+            spdlog::info("[script] death of {:X} dropped (missdeath): its copy here stands", message.Id);
+            return;
+        }
+        // A copy falls only on its owner's death word, whatever health values said meanwhile: this is the line a script checks.
+        if (message.IsDead && m_droppedDeathOf == message.Id)
+        {
+            m_droppedDeathOf.reset();
+            spdlog::info("[script] death of {:X} came again after the dropped one: its copy here falls", message.Id);
+        }
         KnownActor& actor = *pActor;
         actor.Dead = message.IsDead;
         actor.LastChange = Clock::now();
@@ -3093,6 +3106,14 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.AtRest = args[3] == "rest";
         SendMsg(request);
         spdlog::info("[script] moved dropped item {} to ({:.0f}){}", id, place, request.AtRest ? ", put down" : ", still held");
+        return true;
+    }
+
+    // "missdeath": the next death the server sends is dropped, so this bot's copy of that actor stands as if the word never came.
+    if (name == "missdeath")
+    {
+        m_missNextDeath = true;
+        spdlog::info("[script] the next death sent here is dropped");
         return true;
     }
 

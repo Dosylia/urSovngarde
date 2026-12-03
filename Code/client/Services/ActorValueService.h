@@ -20,6 +20,7 @@ struct NotifyDeathStateChange;
 struct ClashEvent;
 
 struct Actor;
+struct LocalComponent;
 
 /**
  * @brief Broadcast and apply actor values and death state.
@@ -116,6 +117,23 @@ private:
      * @brief Checks and broadcasts death state changes.
      */
     void RunDeathStateUpdates() noexcept;
+    /**
+     * Tell the server that an actor this game runs is dead or alive.
+     *
+     * @param acLocal The actor's local component, which holds its server id and ownership epoch.
+     * @param aIsDead True for a death, false for a life.
+     */
+    void SendDeathState(const LocalComponent& acLocal, bool aIsDead) noexcept;
+    /**
+     * Send again the death of an NPC this game runs, when another player's blow lands on it already dead here.
+     * This is a guard: that player's copy can still stand, and the death it missed reaches it this way, whatever lost it.
+     * A flurry of blows sends it at most once a second per NPC.
+     *
+     * @param apActor The NPC, dead here before the blow.
+     * @param aServerId Its server id.
+     * @param aAttackerPlayerId The player whose blow landed.
+     */
+    void ResendDeathAfterBlow(Actor* apActor, uint32_t aServerId, uint32_t aAttackerPlayerId) noexcept;
 
     /**
      * @brief Checks and broadcasts actor values.
@@ -141,4 +159,6 @@ private:
     Vector<std::pair<uint32_t, uint64_t>> m_clashes;
     //! Actors this game runs that a blow sent or taken as a change reached since the last broadcast.
     Set<uint32_t> m_healthResends;
+    //! Form ids of NPCs whose death a blow sent again, and when it may be sent again (ResendDeathAfterBlow).
+    Map<uint32_t, std::chrono::steady_clock::time_point> m_deathResends;
 };
