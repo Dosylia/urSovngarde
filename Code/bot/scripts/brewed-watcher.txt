@@ -1,0 +1,40 @@
+# The late arrival. It stays outside while the other bot drops its brews indoors, then walks in and must be given
+# them on entry with their effects, from the server's memory of them, and picks them up.
+
+log brewed watcher
+waitfor connected 45
+collect spawn
+record brewed watcher
+
+waitfor known other 40
+
+log staying outside while the other bot drops its brews indoors
+wait 15
+expect drops == 0
+
+log going in after them
+cell 16BDB
+waitfor drops == 2 20
+expect drops == 2
+
+# The heart of it: a brewed potion and a brewed poison, given with their effects to a player who was not there.
+expect brewedpotions == 1
+expect brewedpoisons == 1
+
+log picking them up
+pickup
+wait 2
+pickup
+wait 3
+expect drops == 0
+expect connected
+
+# Outlive the other side, whose last check is that the pick-ups reached it.
+log holding on so the other side sees the pick-ups
+wait 20
+expect connected
+
+record off
+report bot-brewed-watcher.txt
+log done
+stop

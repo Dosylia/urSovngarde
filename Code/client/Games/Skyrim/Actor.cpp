@@ -1636,10 +1636,8 @@ void TP_MAKE_THISCALL(HookAddInventoryItem, Actor, TESBoundObject* apItem, Extra
 {
     if (!ScopedInventoryOverride::IsOverriden())
     {
-        auto& modSystem = World::Get().GetModSystem();
-
         Inventory::Entry item{};
-        modSystem.GetServerModId(apItem->formID, item.BaseId);
+        TESObjectREFR::GetServerItemId(*apItem, item.BaseId, item.BrewedPotion);
         item.Count = aCount;
 
         if (apExtraData)
@@ -1655,10 +1653,8 @@ void* TP_MAKE_THISCALL(HookPickUpObject, Actor, TESObjectREFR* apObject, int32_t
 {
     if (!ScopedInventoryOverride::IsOverriden())
     {
-        auto& modSystem = World::Get().GetModSystem();
-
         Inventory::Entry item{};
-        modSystem.GetServerModId(apObject->baseForm->formID, item.BaseId);
+        TESObjectREFR::GetServerItemId(*apObject->baseForm, item.BaseId, item.BrewedPotion);
         item.Count = aCount;
 
         if (apObject->GetExtraDataList())
@@ -1681,10 +1677,8 @@ void Actor::PickUpObject(TESObjectREFR* apObject, int32_t aCount, bool aUnk1, fl
 
 void* TP_MAKE_THISCALL(HookDropObject, Actor, void* apResult, TESBoundObject* apObject, ExtraDataList* apExtraData, int32_t aCount, NiPoint3* apLocation, NiPoint3* apRotation)
 {
-    auto& modSystem = World::Get().GetModSystem();
-
     Inventory::Entry item{};
-    modSystem.GetServerModId(apObject->formID, item.BaseId);
+    TESObjectREFR::GetServerItemId(*apObject, item.BaseId, item.BrewedPotion);
     item.Count = -aCount;
 
     if (apExtraData)
@@ -1726,10 +1720,8 @@ void Actor::DropOrPickUpObject(const Inventory::Entry& arEntry, NiPoint3* apLoca
 {
     ExtraDataList* pExtraData = GetExtraDataFromItem(arEntry);
 
-    ModSystem& modSystem = World::Get().GetModSystem();
-
-    uint32_t objectId = modSystem.GetGameId(arEntry.BaseId);
-    TESBoundObject* pObject = Cast<TESBoundObject>(TESForm::GetById(objectId));
+    const BrewedItem cBrew(arEntry.BrewedPotion);
+    TESBoundObject* pObject = Cast<TESBoundObject>(GetGameItem(arEntry.BaseId, cBrew));
     if (!pObject)
     {
         spdlog::warn("Object to drop not found, {:X}:{:X}.", arEntry.BaseId.ModId, arEntry.BaseId.BaseId);

@@ -1,5 +1,7 @@
 #include "MagicItem.h"
 #include <Games/TES.h>
+#include <Systems/ModSystem.h>
+#include <World.h>
 
 bool MagicItem::IsWardSpell() const noexcept
 {
@@ -119,4 +121,63 @@ EffectItem* MagicItem::GetEffect(const uint32_t aEffectId) noexcept
     }
 
     return nullptr;
+}
+
+/**
+ * Read this item's effects as another game can make them again: magnitude, area, duration, cost and the magic effect's id.
+ * An effect without a magic effect is left out.
+ *
+ * @param aEffects Filled with the effects, in this item's order.
+ */
+void MagicItem::GetEffects(Vector<Inventory::EffectItem>& aEffects) const noexcept
+{
+    const ModSystem& modSystem = World::Get().GetModSystem();
+    aEffects.clear();
+    for (const EffectItem* pEffectItem : listOfEffects)
+    {
+        if (!pEffectItem || !pEffectItem->pEffectSetting)
+            continue;
+
+        Inventory::EffectItem effect;
+        effect.Magnitude = pEffectItem->data.fMagnitude;
+        effect.Area = pEffectItem->data.iArea;
+        effect.Duration = pEffectItem->data.iDuration;
+        effect.RawCost = pEffectItem->fRawCost;
+        modSystem.GetServerModId(pEffectItem->pEffectSetting->formID, effect.EffectId);
+        aEffects.push_back(effect);
+    }
+}
+
+/**
+ * Turn effects another game sent into the game's own, for its manager of player-made items.
+ * A magic effect this game does not have is logged and left null in its effect.
+ *
+ * @param acEffects The effects as sent.
+ * @param aEffects Filled with one game effect for each.
+ * @return False when a magic effect was not found here.
+ */
+bool MagicItem::MakeGameEffects(const Vector<Inventory::EffectItem>& acEffects, GameArray<EffectItem>& aEffects) noexcept
+{
+    const ModSystem& modSystem = World::Get().GetModSystem();
+    bool allFound = true;
+    aEffects.Resize(static_cast<uint32_t>(acEffects.size()));
+    for (uint32_t i = 0; i < acEffects.size(); ++i)
+    {
+        const Inventory::EffectItem& cEffect = acEffects[i];
+
+        EffectItem effectItem{};
+        effectItem.data.fMagnitude = cEffect.Magnitude;
+        effectItem.data.iArea = cEffect.Area;
+        effectItem.data.iDuration = cEffect.Duration;
+        effectItem.fRawCost = cEffect.RawCost;
+        effectItem.pEffectSetting = Cast<EffectSetting>(TESForm::GetById(modSystem.GetGameId(cEffect.EffectId)));
+        if (!effectItem.pEffectSetting)
+        {
+            spdlog::error("Effect setting not found: {:X}:{:X}", cEffect.EffectId.ModId, cEffect.EffectId.BaseId);
+            allFound = false;
+        }
+
+        aEffects[i] = effectItem;
+    }
+    return allFound;
 }

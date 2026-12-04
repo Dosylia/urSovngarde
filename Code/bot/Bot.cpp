@@ -121,6 +121,10 @@ constexpr uint32_t kTamriel = 0x3C;
 constexpr uint32_t kSlotRight = 0x13F42;
 constexpr uint32_t kSlotLeft = 0x13F43;
 constexpr uint32_t kSlotBoth = 0x13F45;
+// Magic effects the scripts' brews are made of: every game has them, so every game can make the brew again.
+constexpr uint32_t kRestoreHealth = 0x3EB15;
+constexpr uint32_t kFortifyHealth = 0x3EAF3;
+constexpr uint32_t kDamageHealth = 0x3EB42;
 
 constexpr auto kMovementPeriod = 50ms; // 20 Hz, like the client's full snapshots
 constexpr float kPi = 3.14159265f;
@@ -220,6 +224,58 @@ bool ParseHex(const std::string& acText, uint32_t& aOut) noexcept
     {
         return false;
     }
+}
+
+/**
+ * Describe a brew's effects for the log: the magic effect, magnitude and duration of each.
+ *
+ * @param acEffects The brew's effects.
+ * @return For example "3EB15 25.0 for 0 s, 3EAF3 30.0 for 60 s".
+ */
+std::string DescribeEffects(const Vector<Inventory::EffectItem>& acEffects)
+{
+    std::string text;
+    for (const Inventory::EffectItem& effect : acEffects)
+    {
+        if (!text.empty())
+            text += ", ";
+        text += fmt::format("{:X} {:.1f} for {} s", effect.EffectId.BaseId, effect.Magnitude, effect.Duration);
+    }
+    return text;
+}
+
+/**
+ * Describe what of an item was brewed in a player's game, for the log.
+ *
+ * @param acItem The item.
+ * @return For example ", a brewed potion: 3EB15 25.0 for 0 s"; empty for an item without a brew.
+ */
+std::string DescribeBrews(const Inventory::Entry& acItem)
+{
+    std::string text;
+    if (!acItem.BrewedPotion.IsEmpty())
+        text += fmt::format(", a brewed {}: {}", acItem.BrewedPotion.IsPoison ? "poison" : "potion", DescribeEffects(acItem.BrewedPotion.Effects));
+    if (!acItem.BrewedPoison.IsEmpty())
+        text += fmt::format(", poisoned with a brewed poison, {} uses: {}", acItem.ExtraPoisonCount, DescribeEffects(acItem.BrewedPoison.Effects));
+    return text;
+}
+
+/**
+ * Make one effect of a brew the scripts drop.
+ *
+ * @param aSkyrimModId The server's id of Skyrim.esm.
+ * @param aMagicEffect The magic effect, a Skyrim.esm form.
+ * @param aMagnitude Its magnitude.
+ * @param aDuration Its duration in seconds; 0 for an effect that acts at once.
+ * @return The effect.
+ */
+Inventory::EffectItem MakeScriptEffect(const uint32_t aSkyrimModId, const uint32_t aMagicEffect, const float aMagnitude, const int32_t aDuration) noexcept
+{
+    Inventory::EffectItem effect{};
+    effect.EffectId = GameId(aSkyrimModId, aMagicEffect);
+    effect.Magnitude = aMagnitude;
+    effect.Duration = aDuration;
+    return effect;
 }
 } // namespace
 
@@ -1358,14 +1414,15 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
     if (opcode == NotifyDroppedItem::Opcode)
     {
         const auto& message = static_cast<const NotifyDroppedItem&>(acMessage);
-        const bool cNew = m_drops.emplace(message.Id, message.Item.BaseId).second;
+        const bool cNew = m_drops.emplace(message.Id, message.Item).second;
         const glm::vec3 cPlace(message.Position);
         m_dropFirstPlaces.emplace(message.Id, cPlace);
         if (!cNew && glm::distance(m_dropPlaces[message.Id], cPlace) > 20.f)
             spdlog::info("Dropped item {} was sent again, lying {:.0f} units from where this bot last knew it", message.Id,
                          glm::distance(m_dropPlaces[message.Id], cPlace));
         m_dropPlaces[message.Id] = cPlace;
-        if (cNew && m_pendingDropBase != GameId{} && message.Item.BaseId == m_pendingDropBase)
+        const bool cOwn = cNew && m_pendingDropBase != GameId{} && message.Item.BaseId == m_pendingDropBase;
+        if (cOwn)
         {
             m_ownDrop = message.Id;
             m_pendingDropBase = GameId{};
@@ -1373,8 +1430,9 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         }
         if (cNew)
         {
-            spdlog::info("Dropped item {} is {:X}:{:X} x{} in cell {:X} at ({:.0f})", message.Id, message.Item.BaseId.ModId, message.Item.BaseId.BaseId,
-                         message.Item.Count, message.CellId.BaseId, message.Position);
+            // A brew is described only when another game made it, so a check of that line reads what that game sent.
+            spdlog::info("Dropped item {} is {:X}:{:X} x{} in cell {:X} at ({:.0f}){}", message.Id, message.Item.BaseId.ModId, message.Item.BaseId.BaseId,
+                         message.Item.Count, message.CellId.BaseId, message.Position, cOwn ? std::string() : DescribeBrews(message.Item));
             Record(Collect::Spawn, fmt::format("drop {} {:X}", message.Id, message.Item.BaseId.BaseId));
         }
         return;
@@ -1620,8 +1678,8 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
     {
         const auto& message = static_cast<const NotifyInventoryChanges&>(acMessage);
         ++m_inventoryChanges[message.Item.BaseId.BaseId];
-        spdlog::info("Inventory change of server character {:X}: item {:X}:{:X}, count {}, quest item {}", message.ServerId, message.Item.BaseId.ModId,
-                     message.Item.BaseId.BaseId, message.Item.Count, message.Item.IsQuestItem);
+        spdlog::info("Inventory change of server character {:X}: item {:X}:{:X}, count {}, quest item {}{}", message.ServerId, message.Item.BaseId.ModId,
+                     message.Item.BaseId.BaseId, message.Item.Count, message.Item.IsQuestItem, DescribeBrews(message.Item));
         return;
     }
 
@@ -2739,24 +2797,46 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
 
     // Drop an item where this bot stands. The server remembers it and gives it to everyone in range now, and to anyone
     // who enters this cell later -- which is the part a two-player session could never test on purpose.
+    // "dropitem <base> <n>": a stack of n.
+    // "dropitem brewed": a potion brewed in this bot's game, which travels as its effects: Restore Health 25, Fortify Health 30 for 60 s.
+    // "dropitem <base> poisoned": that weapon, coated with a poison brewed in this bot's game: Damage Health 15, two uses.
     if (name == "dropitem")
     {
         if (args.empty())
         {
-            spdlog::error("[script] dropitem needs a hex base form id, e.g. 'dropitem 12EB7' (an iron dagger)");
+            spdlog::error("[script] dropitem needs a hex base form id or 'brewed', e.g. 'dropitem 12EB7' (an iron dagger)");
             return true;
         }
 
         RequestDroppedItemAdd request{};
-        request.Item.BaseId = GameId(m_skyrimModId, static_cast<uint32_t>(std::strtoul(args[0].c_str(), nullptr, 16)) & 0x00FFFFFF);
         request.Item.Count = -1; // the inventory change that made it, as the client sends it
+        if (args[0] == "brewed")
+        {
+            request.Item.BaseId = GameId(0xFFFFFFFF, 0);
+            request.Item.BrewedPotion.Effects = {MakeScriptEffect(m_skyrimModId, kRestoreHealth, 25.f, 0), MakeScriptEffect(m_skyrimModId, kFortifyHealth, 30.f, 60)};
+        }
+        else
+            request.Item.BaseId = GameId(m_skyrimModId, static_cast<uint32_t>(std::strtoul(args[0].c_str(), nullptr, 16)) & 0x00FFFFFF);
+        for (size_t i = 1; i < args.size(); ++i)
+        {
+            if (args[i] == "poisoned")
+            {
+                request.Item.ExtraPoisonId = GameId(0xFFFFFFFF, 0);
+                request.Item.ExtraPoisonCount = 2;
+                request.Item.BrewedPoison.IsPoison = true;
+                request.Item.BrewedPoison.Effects = {MakeScriptEffect(m_skyrimModId, kDamageHealth, 15.f, 0)};
+            }
+            else if (const int count = std::atoi(args[i].c_str()); count > 0)
+                request.Item.Count = -count;
+        }
         request.CellId = m_cell;
         request.WorldSpaceId = m_worldSpace;
         request.Position = m_position;
         SendMsg(request);
         m_pendingDropBase = request.Item.BaseId;
 
-        spdlog::info("[script] dropped {:X} at ({:.0f}) in cell {:X}", request.Item.BaseId.BaseId, m_position, m_cell.BaseId);
+        spdlog::info("[script] dropped {:X}:{:X}{} at ({:.0f}) in cell {:X}", request.Item.BaseId.ModId, request.Item.BaseId.BaseId,
+                     request.Item.ExtraPoisonId ? ", poisoned" : "", m_position, m_cell.BaseId);
         return true;
     }
 
@@ -4487,6 +4567,29 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
                               moved < 0.f ? std::string("(no item)") : fmt::format("{:.0f} units", moved));
         if (what == "dropmoved" && moved < 0.f)
             return false;
+        const std::string& op = acArgs[1];
+        if (op == "==") return value == wanted;
+        if (op == ">=") return value >= wanted;
+        if (op == "<=") return value <= wanted;
+        if (op == ">") return value > wanted;
+        if (op == "<") return value < wanted;
+        return std::nullopt;
+    }
+
+    if (what == "brewedpotions" || what == "brewedpoisons")
+    {
+        // brewedpotions <op> <n>: known dropped items that are potions brewed in their dropper's game.
+        // brewedpoisons <op> <n>: known dropped items coated with a poison brewed in their dropper's game.
+        if (acArgs.size() < 3)
+            return std::nullopt;
+        float wanted = 0.f;
+        if (!ParseFloat(acArgs[2], wanted))
+            return std::nullopt;
+        const bool cPoisons = what == "brewedpoisons";
+        const auto cBrewed = std::count_if(m_drops.begin(), m_drops.end(),
+                                           [cPoisons](const auto& acDrop) { return !(cPoisons ? acDrop.second.BrewedPoison : acDrop.second.BrewedPotion).IsEmpty(); });
+        const float value = static_cast<float>(cBrewed);
+        aOutWhy = fmt::format("{} of the {} dropped item(s) known carry a {} brewed in their dropper's game", cBrewed, m_drops.size(), cPoisons ? "poison" : "potion");
         const std::string& op = acArgs[1];
         if (op == "==") return value == wanted;
         if (op == ">=") return value >= wanted;

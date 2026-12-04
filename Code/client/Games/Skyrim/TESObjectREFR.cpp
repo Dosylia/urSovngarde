@@ -967,6 +967,44 @@ TESObjectCELL* TESObjectREFR::GetParentCellEx() const noexcept
     return parentCell ? parentCell : GetSaveParentCell();
 }
 
+/**
+ * Name an item for the other players: its form's id, or, for a potion or poison brewed in this game, its effects with the id FFFFFFFF:0.
+ *
+ * @param acItem The item's base form, or the poison on a weapon.
+ * @param aId Set to the id the other players know it by.
+ * @param aBrew Set to the brew when it was brewed in this game; left empty otherwise.
+ * @return False when the item's plugin is not known to the server.
+ */
+bool TESObjectREFR::GetServerItemId(const TESForm& acItem, GameId& aId, Inventory::PotionData& aBrew) noexcept
+{
+    if (!World::Get().GetModSystem().GetServerModId(acItem.formID, aId))
+        return false;
+    if (!acItem.IsTemporary() || acItem.formType != FormType::Alchemy)
+        return true;
+
+    static_cast<const AlchemyItem&>(acItem).GetPotionData(aBrew);
+    // Each game gives the same brew its own temporary id, so the effects alone name it.
+    if (!aBrew.IsEmpty())
+        aId.BaseId = 0;
+    return true;
+}
+
+/**
+ * Find an item another player named: the form with its id, or the brew made here from its effects.
+ *
+ * @param acId The id as sent.
+ * @param acBrew The item's brew made here, from the brew sent with the id.
+ * @return The form, or null when this game does not have the item.
+ */
+TESForm* TESObjectREFR::GetGameItem(const GameId& acId, const BrewedItem& acBrew) noexcept
+{
+    if (AlchemyItem* pBrew = acBrew.Get())
+        return pBrew;
+
+    // A brew that could not be made here keeps the id FFFFFFFF:0, which names no form in this game.
+    return TESForm::GetById(World::Get().GetModSystem().GetGameId(acId));
+}
+
 void TESObjectREFR::GetItemFromExtraData(Inventory::Entry& arEntry, ExtraDataList* apExtraDataList) noexcept
 {
     auto& modSystem = World::Get().GetModSystem();
@@ -989,20 +1027,7 @@ void TESObjectREFR::GetItemFromExtraData(Inventory::Entry& arEntry, ExtraDataLis
 
         if (pExtraEnchantment->pEnchantment->formID & 0xFF000000)
         {
-            for (EffectItem* pEffectItem : pExtraEnchantment->pEnchantment->listOfEffects)
-            {
-                TP_ASSERT(pEffectItem, "pEffectItem is null.");
-                if (!pEffectItem)
-                    continue;
-
-                Inventory::EffectItem effect;
-                effect.Magnitude = pEffectItem->data.fMagnitude;
-                effect.Area = pEffectItem->data.iArea;
-                effect.Duration = pEffectItem->data.iDuration;
-                effect.RawCost = pEffectItem->fRawCost;
-                modSystem.GetServerModId(pEffectItem->pEffectSetting->formID, effect.EffectId);
-                arEntry.EnchantData.Effects.push_back(effect);
-            }
+            pExtraEnchantment->pEnchantment->GetEffects(arEntry.EnchantData.Effects);
 
             uint32_t objectId = modSystem.GetGameId(arEntry.BaseId);
             TESForm* pObject = TESForm::GetById(objectId);
@@ -1024,7 +1049,7 @@ void TESObjectREFR::GetItemFromExtraData(Inventory::Entry& arEntry, ExtraDataLis
         TP_ASSERT(pExtraPoison->pPoison, "Null poison in ExtraPoison");
         if (pExtraPoison && pExtraPoison->pPoison)
         {
-            modSystem.GetServerModId(pExtraPoison->pPoison->formID, arEntry.ExtraPoisonId);
+            GetServerItemId(*pExtraPoison->pPoison, arEntry.ExtraPoisonId, arEntry.BrewedPoison);
             arEntry.ExtraPoisonCount = pExtraPoison->uiCount;
         }
     }
@@ -1089,15 +1114,13 @@ ExtraDataList* TESObjectREFR::GetExtraDataFromItem(const Inventory::Entry& arEnt
 
     if (arEntry.ExtraPoisonId != 0)
     {
-        // TODO: does poison have the same temp problem as enchants?
-        // doesn't seem to be the case, there are only like 3 poisons, and no custom ones
-        TP_ASSERT(arEntry.ExtraPoisonId.ModId != 0xFFFFFFFF, "Poison is sent as temp!");
-
-        uint32_t poisonId = modSystem.GetGameId(arEntry.ExtraPoisonId);
-        if (AlchemyItem* pPoison = Cast<AlchemyItem>(TESForm::GetById(poisonId)))
-        {
+        // The weapon's poison takes its own reference of a brew, so this one can be released when the function ends.
+        const BrewedItem cBrewedPoison(arEntry.BrewedPoison);
+        if (AlchemyItem* pPoison = Cast<AlchemyItem>(GetGameItem(arEntry.ExtraPoisonId, cBrewedPoison)))
             pExtraDataList->SetPoison(pPoison, arEntry.ExtraPoisonCount);
-        }
+        else
+            spdlog::warn("Item {:X}:{:X}: its poison {:X}:{:X} was not found or made here; the item is given without it", arEntry.BaseId.ModId, arEntry.BaseId.BaseId,
+                         arEntry.ExtraPoisonId.ModId, arEntry.ExtraPoisonId.BaseId);
     }
 
     if (arEntry.ExtraHealth > 0.f)
@@ -1152,7 +1175,6 @@ Inventory TESObjectREFR::GetInventory() const noexcept
 
 Inventory TESObjectREFR::GetInventory(std::function<bool(TESForm&)> aFilter) const noexcept
 {
-    auto& modSystem = World::Get().GetModSystem();
     Inventory inventory{};
 
     if (TESContainer* pBaseContainer = GetContainer())
@@ -1170,7 +1192,7 @@ Inventory TESObjectREFR::GetInventory(std::function<bool(TESForm&)> aFilter) con
                 continue;
 
             Inventory::Entry entry;
-            modSystem.GetServerModId(pGameEntry->form->formID, entry.BaseId);
+            GetServerItemId(*pGameEntry->form, entry.BaseId, entry.BrewedPotion);
             entry.Count = pGameEntry->count;
 
             inventory.Entries.push_back(std::move(entry));
@@ -1189,7 +1211,7 @@ Inventory TESObjectREFR::GetInventory(std::function<bool(TESForm&)> aFilter) con
             continue;
 
         Inventory::Entry entry{};
-        modSystem.GetServerModId(pGameEntry->form->formID, entry.BaseId);
+        GetServerItemId(*pGameEntry->form, entry.BaseId, entry.BrewedPotion);
         entry.Count = pGameEntry->count;
 
         for (ExtraDataList* pExtraDataList : *pGameEntry->dataList)
@@ -1199,6 +1221,7 @@ Inventory TESObjectREFR::GetInventory(std::function<bool(TESForm&)> aFilter) con
 
             Inventory::Entry innerEntry;
             innerEntry.BaseId = entry.BaseId;
+            innerEntry.BrewedPotion = entry.BrewedPotion;
             innerEntry.Count = 1;
 
             GetItemFromExtraData(innerEntry, pExtraDataList);
@@ -1343,15 +1366,15 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
 
 void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory, bool aPickedUp) noexcept
 {
-    ModSystem& modSystem = World::Get().GetModSystem();
-
-    uint32_t objectId = modSystem.GetGameId(arEntry.BaseId);
-    TESBoundObject* pObject = Cast<TESBoundObject>(TESForm::GetById(objectId));
+    // A brew already in this game is handed back by the game, so adding and removing it reach the same item.
+    const BrewedItem cBrew(arEntry.BrewedPotion);
+    TESBoundObject* pObject = Cast<TESBoundObject>(GetGameItem(arEntry.BaseId, cBrew));
     if (!pObject)
     {
         spdlog::warn("{}: Object to add not found, {:X}:{:X}.", __FUNCTION__, arEntry.BaseId.ModId, arEntry.BaseId.BaseId);
         return;
     }
+    const uint32_t objectId = pObject->formID;
 
     // An inventory carries its base container's levelled lists, which are no items: added, they would stay as lists in this one.
     if (pObject->formType == FormType::LeveledItem)
@@ -1383,6 +1406,7 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
 
         spdlog::debug("Adding item {:X}, count {}", pObject->formID, arEntry.Count);
         AddObjectToContainer(pObject, pExtraDataList, arEntry.Count, nullptr);
+        cBrew.CountAsHeld(arEntry.Count);
 
         // The game's equip code reads the actor's AI process, and an actor not loaded here has none.
         if (Actor* pWearer = Cast<Actor>(this); pWearer && pWearer->HasLoadedProcess())
@@ -1567,10 +1591,8 @@ void TP_MAKE_THISCALL(HookAddInventoryItem, TESObjectREFR, TESBoundObject* apIte
 {
     if (!ScopedInventoryOverride::IsOverriden())
     {
-        auto& modSystem = World::Get().GetModSystem();
-
         Inventory::Entry item{};
-        modSystem.GetServerModId(apItem->formID, item.BaseId);
+        TESObjectREFR::GetServerItemId(*apItem, item.BaseId, item.BrewedPotion);
         item.Count = aCount;
 
         if (apExtraData)
@@ -1595,10 +1617,8 @@ TP_MAKE_THISCALL(HookRemoveInventoryItem, TESObjectREFR, BSPointerHandle<TESObje
 
     if (!ScopedInventoryOverride::IsOverriden())
     {
-        auto& modSystem = World::Get().GetModSystem();
-
         Inventory::Entry item{};
-        modSystem.GetServerModId(apItem->formID, item.BaseId);
+        TESObjectREFR::GetServerItemId(*apItem, item.BaseId, item.BrewedPotion);
 
         if (apExtraList)
         {

@@ -19,6 +19,7 @@ struct TESBoundObject;
 struct TESActorBase;
 struct TESContainer;
 struct BGSScene;
+class BrewedItem;
 
 enum class ITEM_REMOVE_REASON
 {
@@ -64,6 +65,25 @@ struct TESObjectREFR : TESForm
 
     static void GetItemFromExtraData(Inventory::Entry& arEntry, ExtraDataList* apExtraDataList) noexcept;
     static ExtraDataList* GetExtraDataFromItem(const Inventory::Entry& arEntry) noexcept;
+
+    /**
+     * Name an item for the other players: its form's id, or, for a potion or poison brewed in this game, its effects with the id FFFFFFFF:0.
+     *
+     * @param acItem The item's base form, or the poison on a weapon.
+     * @param aId Set to the id the other players know it by.
+     * @param aBrew Set to the brew when it was brewed in this game; left empty otherwise.
+     * @return False when the item's plugin is not known to the server.
+     */
+    static bool GetServerItemId(const TESForm& acItem, GameId& aId, Inventory::PotionData& aBrew) noexcept;
+
+    /**
+     * Find an item another player named: the form with its id, or the brew made here from its effects.
+     *
+     * @param acId The id as sent.
+     * @param acBrew The item's brew made here, from the brew sent with the id.
+     * @return The form, or null when this game does not have the item.
+     */
+    static TESForm* GetGameItem(const GameId& acId, const BrewedItem& acBrew) noexcept;
 
     virtual void sub_3B();
     virtual void sub_3C();

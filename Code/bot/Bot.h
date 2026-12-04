@@ -327,7 +327,7 @@ private:
     std::map<uint32_t, std::map<uint32_t, std::vector<float>>> m_addTargets;
     //! Items lying in the world as the server has told this bot, by the server's id: what `drops` counts and
     //! `pickup any` takes. The server sends one when an item is dropped in range and again on entering its cell.
-    std::map<uint32_t, GameId> m_drops;
+    std::map<uint32_t, Inventory::Entry> m_drops;
     // This bot's own drop: the first new item of the base it last dropped. Items already lying there (a save with drops
     // of its own) have lower ids or come first, so "the first known item" is not necessarily this bot's.
     GameId m_pendingDropBase{};

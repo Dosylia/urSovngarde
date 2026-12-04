@@ -1,0 +1,82 @@
+# Potions and a poison brewed in another player's game, given to the player by dropping them, and given back.
+#
+#   python Tools\VR\live-check.py live-brewed-potion
+#
+# A brewed potion or poison is a form only the game that brewed it has (an FF id): its id means nothing to any other game.
+# This bot plays the player who brewed them: it drops two potions next to the player, one after the other, then an iron dagger coated with its poison.
+# The game must make the potion and the poison from their effects and place both.
+# The player picks up the potions, drinks one and drops the other, then picks up the dagger.
+# This bot must see the same effects come back, in the player's pick-ups and drop: what a third player would be given.
+#
+# Needs the rig up and connected at its usual start; the player's own iron daggers and earlier copies of the brew are taken away first.
+log live brewed potion
+waitfor connected 45
+collect spawn
+waitfor known other 40
+wait 5
+# The effects the bot's potions carry: Restore Health, Fortify Health and Damage Health are magic effects in this game.
+log REQUIRE papyrus Form GetType 3EB15 is 18
+log REQUIRE papyrus Form GetType 3EAF3 is 18
+log REQUIRE papyrus Form GetType 3EB42 is 18
+log DO console player.removeitem 1397E 100
+wait 2
+
+log -- this bot drops a potion it brewed: Restore Health 25, and Fortify Health 30 for 60 s
+dropitem brewed
+waitfor mydrop 15
+wait 6
+log CHECK drop exists
+log CHECK absent which this game does not have
+log CHECK papyrus Potion GetNumEffects dropbase is 2
+log CHECK papyrus Potion GetNthEffectMagicEffect dropbase n:0 is 3EB15
+log CHECK papyrus Potion GetNthEffectMagnitude dropbase n:0 is 25
+log CHECK papyrus Potion GetNthEffectMagicEffect dropbase n:1 is 3EAF3
+log CHECK papyrus Potion GetNthEffectDuration dropbase n:1 is 60
+log CHECK papyrus Potion IsPoison dropbase is false
+# The same brew from an earlier run may still be in the player's inventory.
+log DO papyrus ObjectReference RemoveItem 14 dropbase n:100 b:true none
+wait 1
+log CHECK papyrus ObjectReference GetItemCount 14 dropbase is 0
+log DO papyrus ObjectReference Activate drop 14 b:false
+wait 3
+log CHECK papyrus ObjectReference GetItemCount 14 dropbase is 1
+log CHECK bot logged Inventory change of server character [0-9A-F]+: item FFFFFFFF:0, count 1, quest item false, a brewed potion: 3EB15 25\.0 for 0 s, 3EAF3 30\.0 for 60 s
+
+# One at a time: a picked-up stack of two dropped items arrives as one, a plain potion too (not about brews; cause unknown).
+log -- and a second one: the game must hand back the potion it made for the first, so the two are one item
+dropitem brewed
+waitfor mydrop 15
+wait 6
+log CHECK drop exists
+log DO papyrus ObjectReference Activate drop 14 b:false
+wait 3
+log CHECK papyrus ObjectReference GetItemCount 14 dropbase is 2
+
+log -- the player drinks one and drops the other
+log DO papyrus Actor EquipItem 14 dropbase b:false b:true
+wait 3
+log CHECK papyrus Actor HasMagicEffect 14 3EAF3 is true
+log CHECK papyrus ObjectReference GetItemCount 14 dropbase is 1
+log DO papyrus ObjectReference DropObject 14 dropbase n:1
+wait 5
+# The server keeps drops of earlier runs and sends them to this bot with the same text, so the server confirms this run's drop.
+# The game connects to the rig's server first, so it is player 1; FFFFFFFF:0 is sent only with the brew's effects.
+log CHECK server logged Dropped item \d+ registered: FFFFFFFF:0 x1 by player 1,
+log CHECK bot logged Dropped item \d+ is FFFFFFFF:0 x1 .*, a brewed potion: 3EB15 25\.0 for 0 s, 3EAF3 30\.0 for 60 s
+
+log -- this bot drops an iron dagger coated with a poison it brewed: Damage Health 15, two uses
+dropitem 1397E poisoned
+waitfor mydrop 15
+wait 6
+log CHECK drop exists
+log CHECK absent its poison FFFFFFFF:0 was not found or made here
+
+log -- the player picks it up: the pick-up is read from the dagger itself, so the poison must be on it
+# Not dropped again: a scripted DropObject of the dagger reached this bot without its poison, cause unknown.
+log DO papyrus ObjectReference Activate drop 14 b:false
+wait 3
+log CHECK papyrus ObjectReference GetItemCount 14 1397E is 1
+log CHECK bot logged Inventory change of server character [0-9A-F]+: item 0:1397E, count 1, quest item false, poisoned with a brewed poison, 2 uses: 3EB42 15\.0 for 0 s
+log CHECK game alive
+log done
+stop

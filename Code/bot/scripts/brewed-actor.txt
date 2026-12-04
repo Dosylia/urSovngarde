@@ -1,0 +1,41 @@
+# Drops two potions it brewed and a dagger coated with a poison it brewed, inside an interior while the other bot is
+# outside, then waits for the other bot to come in and pick them up.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Pair brewed
+#
+# A brewed potion or poison is a form only the game that brewed it has, so it travels as its effects.
+# The server keeps each dropped item and gives it to whoever enters its cell later: the effects must be kept with it.
+# This side makes the drops; the other side checks that the effects arrive.
+
+log brewed actor
+waitfor connected 45
+collect spawn
+record brewed actor
+
+waitfor players >= 1 30
+expect known me
+waitfor known other 40
+
+log going inside, where the other bot is not
+wait 4
+cell 16BDB
+
+log dropping two brewed potions, then an iron dagger coated with a brewed poison
+dropitem brewed 2
+waitfor drops == 1 15
+dropitem 1397E poisoned
+waitfor drops == 2 15
+expect drops == 2
+expect brewedpotions == 1
+expect brewedpoisons == 1
+
+log waiting for the other bot to come in and pick them up
+waitfor dropremovals >= 2 90
+expect dropremovals == 2
+expect drops == 0
+expect connected
+
+record off
+report bot-brewed-actor.txt
+log done
+stop

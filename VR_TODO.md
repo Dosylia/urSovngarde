@@ -206,6 +206,13 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 `logs/process-end.log` if a game vanishes.
 
 ### Reported or changed from 2026-11-02
+- [!] **A potion or poison brewed in one player's game did not exist in the others** (T-270). Changed in build v1.9.83-25-gb660d696-dirty.c414e1e, a protocol change (e6120af7: every player and the server need it); rig and bots only, not seen in play.
+      A brewed potion or poison has a form id only its own game has, so another game could not find it (`which this game does not have`, `Object to add not found`) and a poisoned weapon arrived clean.
+      An item now carries the brew's effects (`Inventory::Entry::BrewedPotion` and `BrewedPoison`, base `FFFFFFFF:0`), and the other game makes the same brew with the game's own manager of player-made items, which hands back one it already has.
+      Rig, `live-brewed-potion` (the bot drops two brewed potions and a dagger with a brewed poison; the player picks them up, drinks one potion and drops the other): red on b660d696, green on c414e1e (23 checks); bot pair `brewed` (a late arrival is given both from the server's memory) passes.
+      To see in play: one player brews a potion and a poison, drops the potion and a poisoned weapon, the other picks them up: the same name and effects, the weapon poisoned. In the picking player's log neither `which this game does not have` nor `its poison ... was not found or made here`.
+      Not covered yet: drinking a brewed potion or a hit with a brewed poison is not shown to the others (the equip and spell messages still name the brewer's id), and potions brewed or ingredients harvested are not sent when they are made (the fork's hook on AE 19688).
+      A drop stored by an older server as `FFFFFFFF:<id>` without effects stays unknown; each game logs `which this game does not have` for it once per session.
 - [!] **A left-handed player's copy held the sword in its right hand** (T-271). Changed in build v1.9.83-20-g9328115a-dirty.dde6082, a protocol change (671ab137: every player and the server need it); rig only, not seen in play.
       Left-handed (`bLeftHandedMode=1` under `[VRInput]` in SkyrimPrefs.ini), the game hangs the right slot's sword off the left hand and the shield off the right one; the pose now says so (`VRPose::LeftHanded`), and the copy puts each where its owner holds it.
       Rig: `live-weapon-grip-left` (the rig profile set left-handed) and `live-weapon-grip` (the right-handed control) ok.
@@ -595,6 +602,9 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 ## Open work
 
 ### Reported or changed from 2026-11-02
+- [ ] **Two drop findings from the rig, cause unknown** (seen 2026-12-04 while testing T-270, not reported in play).
+      A stack another player dropped arrives as one: the bot drops two plain potions of minor healing as one item (`dropitem 3EADD 2`), the game logs `DroppedItem: placed N (3EADD x2)` and sends the pick-up with count 2, yet the player holds 1 (`GetItemCount`). Two brewed potions the same.
+      A scripted `DropObject` of a weapon with a brewed poison reached the bot without its poison, while the pick-up of the same dagger carried it; a player's own drop from the inventory was not checked.
 - [ ] **Shared sleep and wait: time moves when every player confirms** (the owner's go, 2026-11-21; upstream PR #953's design, rewritten into ours). Stages 1 to 6 and the anti-spam wait built and rig-tested (last 4190b25), not seen in play. PROTOCOL CHANGE: client and server go out together.
       Rules: every connected player confirms the Sleep/Wait menu, those loading or in the main menu included; the shortest length wins; the vote runs out after 60 s and names who did not confirm; closing the menu, combat or leaving withdraws, and the others are told. Each game keeps its own player's choice of sleeping or waiting; only the hours are shared. `Gameplay:bEnableSleep` stays the switch, off by default until play shows it holds; the plugin hour move keeps today's rules. Replaces the unpaused menu, so it should end the stutter entry below too.
       A bot counts as a connected player and never confirms, so a player sleeping beside a bot waits for it and the vote runs out: any bot test of sleep needs the bot to confirm first.

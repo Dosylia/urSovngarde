@@ -26,8 +26,10 @@ namespace
 // Next to the server, where it is started from. Deleting it forgets every dropped item and nothing else.
 constexpr const char* kFile = "dropped_items.bin";
 constexpr uint32_t kMagic = 0x504F5244; // "DROP"
-// Version 2 added each item's rotation. A version 1 file is still read, with rotation zero.
-constexpr uint64_t kVersion = 2;
+// Version 2 added each item's rotation, version 3 a brewed potion's or poison's effects.
+// Older files are still read: rotation zero, no brew.
+constexpr uint64_t kVersion = 3;
+constexpr uint64_t kFirstVersionWithBrews = 3;
 
 //! How close an announced item must lie to a known one of the same base and place to count as the same item.
 //! Generous, because the item may have settled or been reloaded since.
@@ -52,12 +54,22 @@ DroppedItemService::DroppedItemService(World& aWorld, entt::dispatcher& aDispatc
     Load();
 }
 
+/**
+ * Find a kept item that an announced one is: the same base and brew, in the same place, within kSameItemRadius.
+ *
+ * @param acEntry The announced item.
+ * @param acCellId The cell it lies in.
+ * @param acWorldSpaceId Its worldspace, or zero indoors.
+ * @param acPosition Where it lies.
+ * @return The kept item, or null when none matches.
+ */
 const DroppedItemService::Item* DroppedItemService::FindSameItem(const Inventory::Entry& acEntry, const GameId& acCellId, const GameId& acWorldSpaceId,
                                                              const Vector3_NetQuantize& acPosition) const noexcept
 {
     for (const auto& [id, item] : m_items)
     {
-        if (item.Entry.BaseId != acEntry.BaseId)
+        // Every brewed potion has the base FFFFFFFF:0, so its effects tell one brew from another.
+        if (item.Entry.BaseId != acEntry.BaseId || !(item.Entry.BrewedPotion == acEntry.BrewedPotion))
             continue;
 
         // Outdoors an item can roll into another cell, so the worldspace must match; indoors the cell must.
@@ -285,6 +297,9 @@ void DroppedItemService::Save() const noexcept
         spdlog::error("Could not replace {}: {}", kFile, error.message());
 }
 
+/**
+ * Read the kept items from dropped_items.bin, a file of any version up to kVersion; a file of an unknown layout is left unread.
+ */
 void DroppedItemService::Load() noexcept
 {
     std::ifstream file(kFile, std::ios::binary);
@@ -314,7 +329,10 @@ void DroppedItemService::Load() noexcept
     {
         Item item{};
         item.Id = static_cast<uint32_t>(TiltedPhoques::Serialization::ReadVarInt(reader));
-        item.Entry.Deserialize(reader);
+        if (version >= kFirstVersionWithBrews)
+            item.Entry.Deserialize(reader);
+        else
+            item.Entry.DeserializeWithoutBrewed(reader);
         item.CellId.Deserialize(reader);
         item.WorldSpaceId.Deserialize(reader);
         item.Position.Deserialize(reader);

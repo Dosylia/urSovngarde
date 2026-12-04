@@ -91,6 +91,10 @@ static constexpr VRAddressOverrideEntry kVRAddressOverrides[] = {
     { 36035u, 0x05a0b00u }, // SE 35145 BGSSaveFormBuffer ctor
     { 36047u, 0x05a0ff0u }, // SE 35157 BGSSaveFormBuffer::WriteId
     { 36048u, 0x05a1070u }, // SE 35158 BGSSaveFormBuffer::WriteFormId
+    { 36167u, 0x05a68f0u }, // SE 35265 BGSCreatedObjectManager::AddPotion
+    { 36168u, 0x05a69a0u }, // SE 35266 BGSCreatedObjectManager::AddPoison
+    { 36170u, 0x05a6b40u }, // SE 35268 BGSCreatedObjectManager::IncrementRef
+    { 36171u, 0x05a6da0u }, // SE 35269 BGSCreatedObjectManager::DecrementRef
     { 36291u, 0x05ad8f0u }, // SE 35402 Calendar::Update
     { 36372u, 0x05e2010u }, // SE 36372 Character animation graph update (VRBodySync)
     { 36427u, 0x05e5dc0u }, // SE 36427 (SE 0x5dd770) Actor::StealAlarm, the crime alarm

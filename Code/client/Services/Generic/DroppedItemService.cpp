@@ -23,6 +23,7 @@
 #include <NetImmerse/NiGlm.h>
 #include <Helpers/ReadableMemory.h>
 
+#include <Forms/AlchemyItem.h>
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWorldSpace.h>
 #include <PlayerCharacter.h>
@@ -375,8 +376,6 @@ void DroppedItemService::OnNotifyDroppedItem(const NotifyDroppedItem& acMessage)
             return;
     }
 
-    const uint32_t cBaseFormId = modSystem.GetGameId(acMessage.Item.BaseId);
-
     // 1. This player's own drop or announcement, coming back with its id (first in, first answered).
     for (auto it = m_pending.begin(); it != m_pending.end(); ++it)
     {
@@ -396,6 +395,11 @@ void DroppedItemService::OnNotifyDroppedItem(const NotifyDroppedItem& acMessage)
         spdlog::info("DroppedItem: {} is our own {:X}", acMessage.Id, cRefFormId);
         return;
     }
+
+    // A potion or poison brewed in another game is made here from its effects; one already here is handed back.
+    const BrewedItem cBrew(acMessage.Item.BrewedPotion);
+    TESBoundObject* pObject = Cast<TESBoundObject>(TESObjectREFR::GetGameItem(acMessage.Item.BaseId, cBrew));
+    const uint32_t cBaseFormId = pObject ? pObject->formID : 0;
 
     // 2. Already lying here: kept by this save from an earlier session, or placed before a reconnect.
     TESObjectREFR* pFound = nullptr;
@@ -428,7 +432,6 @@ void DroppedItemService::OnNotifyDroppedItem(const NotifyDroppedItem& acMessage)
 
     // 3. Missing: give it to the player and drop it straight back out at the item's position.
     // Both run under the inventory override, so neither is sent as a change or as this player's drop.
-    TESBoundObject* pObject = Cast<TESBoundObject>(TESForm::GetById(cBaseFormId));
     if (!pObject)
     {
         spdlog::warn("DroppedItem: {} is {:X}:{:X}, which this game does not have", acMessage.Id, acMessage.Item.BaseId.ModId, acMessage.Item.BaseId.BaseId);
@@ -446,6 +449,7 @@ void DroppedItemService::OnNotifyDroppedItem(const NotifyDroppedItem& acMessage)
         NiPoint3 location(cPosition);
         NiPoint3 rotation(acMessage.Rotation);
         pPlayer->AddObjectToContainer(pObject, pExtra, cCount, nullptr);
+        cBrew.CountAsHeld(cCount);
         ExtraDataList* pStack = StackListOf(pPlayer, pObject, pExtra, entry);
         if (pExtra && pStack != pExtra)
             spdlog::warn("DroppedItem: {} ({:X}): the game did not keep the item's extra data as given; dropped from {}", acMessage.Id, pObject->formID,
@@ -518,7 +522,6 @@ void DroppedItemService::AnnounceOldDrops() noexcept
         return;
     }
 
-    auto& modSystem = m_world.GetModSystem();
     uint32_t found = 0;
     uint32_t sent = 0;
 
@@ -547,7 +550,7 @@ void DroppedItemService::AnnounceOldDrops() noexcept
             m_announced.insert(pRef->formID);
 
             Inventory::Entry item{};
-            if (!modSystem.GetServerModId(pRef->baseForm->formID, item.BaseId))
+            if (!TESObjectREFR::GetServerItemId(*pRef->baseForm, item.BaseId, item.BrewedPotion))
                 continue;
             item.Count = 1;
             if (auto* pCount = static_cast<ExtraCount*>(pRef->extraData.GetByType(ExtraDataType::Count)))

@@ -54,9 +54,21 @@ private:
     void SendInRange(Player* apPlayer, const CellIdComponent& acViewer) const noexcept;
     void SendItem(Player* apPlayer, const Item& acItem) const noexcept;
 
+    /**
+     * Find a kept item that an announced one is: the same base and brew, in the same place, within kSameItemRadius.
+     *
+     * @param acEntry The announced item.
+     * @param acCellId The cell it lies in.
+     * @param acWorldSpaceId Its worldspace, or zero indoors.
+     * @param acPosition Where it lies.
+     * @return The kept item, or null when none matches.
+     */
     const Item* FindSameItem(const Inventory::Entry& acEntry, const GameId& acCellId, const GameId& acWorldSpaceId,
                          const Vector3_NetQuantize& acPosition) const noexcept;
 
+    /**
+     * Read the kept items from dropped_items.bin, a file of any version up to kVersion; a file of an unknown layout is left unread.
+     */
     void Load() noexcept;
     void Save() const noexcept;
 

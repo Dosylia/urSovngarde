@@ -78,9 +78,10 @@ The bot's script does not stop while the driver is busy with that, so its own `w
 `log DO menu open|close <menu name>` does one half only, so a key (`DO key escape 200`, the game's Cancel) can close it.
 `log DO pickup own` has the player pick up the newest item this game dropped itself.
 `log DO papyrus <Script> <Function> <self>|global [form ...]` calls a native function on a reference, or a global one (ids in hex; a number as n:<value>,
-a float as f:<value>, a bool as b:true or b:false, a string as s:<text>); ending it with "as placed" keeps the reference it answers as "placed".
+a float as f:<value>, a bool as b:true or b:false, a string as s:<text>, no object as none); ending it with "as placed" keeps the reference it answers as "placed".
+`drop` stands for the reference the game placed for the newest item another player dropped, `dropbase` for that item's base form, as self or as an argument.
 `log CHECK papyrus <Script> <Function> <self> [argument ...] is <value>` passes when that native function answers that value
-(a bool as true or false, a number within 0.001), such as `Quest IsObjectiveCompleted 29940 n:101 is true`; self `global` calls a global function, such as `Utility GetINIBool global s:bLeftHandedMode:VRInput is true`.
+(a bool as true or false, a number within 0.001, a form as its hex id), such as `Quest IsObjectiveCompleted 29940 n:101 is true`; self `global` calls a global function, such as `Utility GetINIBool global s:bLeftHandedMode:VRInput is true`.
 `log CHECK node player|copy|npc <node> at <node> not <node>` passes when the first node of that actor's 3D is nearer the second than the third, and says where each is drawn.
 A copy's nodes are read after the game rebuilt them from its animation: what VRBodySync places at frame end (its weapons, its reached hands) is not seen there.
 A node is `[1p:|3p:]<name>`: 1p the player's first-person 3D, 3p the third-person one, neither tries both; `lhand` and `rhand` stand for the hand bones.
@@ -242,7 +243,12 @@ def papyrus(script, function, form, args=None):
 
 
 def papyrus_answer_matches(returned, wanted):
-    """Whether what a native function returned is the value a check wants: a bool as true or false, a number within 0.001, anything else as text."""
+    """Whether what a native function returned is the value a check wants: a bool as true or false, a number within 0.001, a form as its hex id, anything else as text."""
+    if isinstance(returned, dict) and 'formId' in returned:
+        try:
+            return int(str(returned['formId']), 16) == int(wanted, 16)
+        except ValueError:
+            return False
     if isinstance(returned, bool):
         return wanted.lower() == ('true' if returned else 'false')
     if isinstance(returned, (int, float)):
@@ -693,16 +699,27 @@ def form_of_server_id(server_id):
     return form
 
 
-def dropped_ref():
-    """The reference the game placed for the newest drop it was sent, or None once it has been removed."""
+def dropped_ref(lines):
+    """The reference the game placed for the newest drop it was sent in these lines, or None once it has been removed.
+    Checks pass the lines since their script began: at a session's start the server sends every drop it keeps, and the game places them all."""
     ref = None
-    for l in session_lines():
+    for l in lines:
         m = re.search(r'DroppedItem: placed \d+ \(.*\) as ([0-9A-F]{8})', l)
         if m:
             ref = m.group(1)
         elif ref and ('removed ' + ref) in l:
             ref = None
     return ref
+
+
+def dropped_base(lines):
+    """The base form of the newest item the game placed for another player's drop in these lines, or None if it placed none."""
+    base = None
+    for l in lines:
+        m = re.search(r'DroppedItem: placed \d+ \(([0-9A-F]+) x\d+\)', l)
+        if m:
+            base = m.group(1)
+    return base
 
 
 def position(form):
@@ -898,7 +915,9 @@ class Run:
         return form, None
 
     def papyrus_argument(self, word):
-        """One argument of a "papyrus" line: a form by its hex id, n:<number>, f:<float>, b:true, b:false, s:<text>, or copy, npc or placed."""
+        """One argument of a "papyrus" line: a form by its hex id, n:<number>, f:<float>, b:true, b:false, s:<text>, none, or copy, npc or placed."""
+        if word == 'none':
+            return None
         if word.startswith('n:'):
             return int(word[2:])
         if word.startswith('f:'):
@@ -912,15 +931,21 @@ class Run:
             return {'form': '0x' + (form or '0')}
         if word == 'placed':
             return {'form': '0x' + (getattr(self, 'placed', None) or '0')}
+        if word in ('drop', 'dropbase'):
+            return {'form': '0x' + (self.papyrus_target(word) or '0')}
         return {'form': '0x' + word}
 
     def papyrus_target(self, word):
-        """The reference a "papyrus" line calls on: a hex id, or copy, npc or placed; None when the script has no such form."""
+        """The reference a "papyrus" line calls on: a hex id, or copy, npc, placed, drop or dropbase; None when the script has no such form."""
         if word in ('copy', 'npc'):
             form, _ = self.subject(word)
             return form
         if word == 'placed':
             return getattr(self, 'placed', None)
+        if word == 'drop':
+            return dropped_ref(session_lines()[self.log_start:])
+        if word == 'dropbase':
+            return dropped_base(session_lines()[self.log_start:])
         return word
 
     def report(self):
@@ -1535,7 +1560,7 @@ class Run:
                         ok = pct < wanted if what == 'below' else pct > wanted
                         detail = '%d of %d moves with unchanged animation variables (%.0f%%), wanted %s %.0f%%' % (frozen, moved, pct, what, wanted)
             elif who == 'drop':
-                ref = dropped_ref()
+                ref = dropped_ref(session_lines()[self.log_start:])
                 if what == 'gone':
                     ok, detail = ref is None, ('no placed item left' if ref is None else 'still there as %s' % ref)
                 elif not ref:
@@ -2530,7 +2555,7 @@ class Run:
                         if words[2] == 'player':
                             target = position('14')
                         elif words[2] == 'drop':
-                            ref = dropped_ref()
+                            ref = dropped_ref(session_lines()[self.log_start:])
                             target = position(ref) if ref else None
                         elif words[2] == 'placed':
                             target = position(self.placed) if getattr(self, 'placed', None) else None

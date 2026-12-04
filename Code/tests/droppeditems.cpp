@@ -13,6 +13,7 @@
 #include <Messages/NotifyDroppedItemRemoved.h>
 #include <Messages/RequestDroppedItemMove.h>
 #include <Messages/NotifyDroppedItemMove.h>
+#include <DecodeGuard.h>
 
 using namespace TiltedPhoques;
 
@@ -30,6 +31,39 @@ Inventory::Entry EnchantedDagger()
     item.ExtraHealth = 1.3f;
     item.ExtraEnchantId = GameId(0, 0x4605A);
     item.ExtraEnchantCharge = 500;
+    return item;
+}
+
+/**
+ * One effect of a brew, a Skyrim.esm magic effect.
+ *
+ * @param aMagicEffect The magic effect's base id.
+ * @param aMagnitude Its magnitude.
+ * @param aDuration Its duration in seconds.
+ * @return The effect.
+ */
+Inventory::EffectItem BrewEffect(const uint32_t aMagicEffect, const float aMagnitude, const int32_t aDuration)
+{
+    Inventory::EffectItem effect{};
+    effect.EffectId = GameId(0, aMagicEffect);
+    effect.Magnitude = aMagnitude;
+    effect.Duration = aDuration;
+    effect.RawCost = 12.5f;
+    return effect;
+}
+
+/**
+ * A potion brewed in another game, as that game sends it: the base FFFFFFFF:0 and its effects.
+ *
+ * @param aMagnitude The magnitude of its first effect, to tell one brew from another.
+ * @return The item.
+ */
+Inventory::Entry BrewedPotion(const float aMagnitude)
+{
+    Inventory::Entry item{};
+    item.BaseId = GameId(0xFFFFFFFF, 0);
+    item.Count = 2;
+    item.BrewedPotion.Effects = {BrewEffect(0x3EB15, aMagnitude, 0), BrewEffect(0x3EAF3, 30.f, 60)};
     return item;
 }
 } // namespace
@@ -156,4 +190,63 @@ TEST_CASE("a move keeps its turn exactly and says whether the item was put down"
         REQUIRE(back2.Rotation == notify.Rotation);
         REQUIRE(back2.AtRest == atRest);
     }
+}
+
+TEST_CASE("a brewed potion and a brewed poison travel as their effects", "[droppeditems]")
+{
+    NotifyDroppedItem potion{};
+    potion.Id = 7;
+    potion.Item = BrewedPotion(25.f);
+
+    NotifyDroppedItem dagger{};
+    dagger.Id = 8;
+    dagger.Item = EnchantedDagger();
+    dagger.Item.ExtraPoisonId = GameId(0xFFFFFFFF, 0);
+    dagger.Item.ExtraPoisonCount = 2;
+    dagger.Item.BrewedPoison.IsPoison = true;
+    dagger.Item.BrewedPoison.Effects = {BrewEffect(0x3EB42, 15.f, 0)};
+
+    for (const NotifyDroppedItem* pSent : {&potion, &dagger})
+    {
+        Buffer buffer(1 << 12);
+        Buffer::Writer writer(&buffer);
+        pSent->SerializeRaw(writer);
+        Buffer::Reader reader(&buffer);
+        NotifyDroppedItem back{};
+        back.DeserializeRaw(reader);
+
+        INFO("item " << pSent->Id);
+        REQUIRE(back.Item == pSent->Item);
+        REQUIRE(back.Item.BrewedPotion.Effects.size() == pSent->Item.BrewedPotion.Effects.size());
+        REQUIRE(back.Item.BrewedPoison.IsPoison == pSent->Item.BrewedPoison.IsPoison);
+        REQUIRE(back.Item.BrewedPoison.Effects.size() == pSent->Item.BrewedPoison.Effects.size());
+    }
+}
+
+TEST_CASE("two games' copies of one brew stack as one item, two brews do not", "[droppeditems]")
+{
+    // Every brew has the base FFFFFFFF:0, so only the effects can keep two brews apart.
+    REQUIRE(BrewedPotion(25.f).CanBeMerged(BrewedPotion(25.f)));
+    REQUIRE_FALSE(BrewedPotion(25.f).CanBeMerged(BrewedPotion(50.f)));
+
+    Inventory::Entry poison = BrewedPotion(25.f);
+    poison.BrewedPotion.IsPoison = true;
+    REQUIRE_FALSE(BrewedPotion(25.f).CanBeMerged(poison));
+}
+
+TEST_CASE("a brew with more effects than any real one fails the message", "[droppeditems]")
+{
+    constexpr uint64_t cDamagedCount = 100000;
+
+    Buffer buffer(64);
+    Buffer::Writer writer(&buffer);
+    Serialization::WriteVarInt(writer, cDamagedCount);
+    Buffer::Reader reader(&buffer);
+
+    DecodeGuard::t_failed = false;
+    Inventory::PotionData back{};
+    back.Deserialize(reader);
+    REQUIRE(DecodeGuard::t_failed);
+    REQUIRE(back.IsEmpty());
+    DecodeGuard::t_failed = false;
 }
