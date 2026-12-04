@@ -1,0 +1,65 @@
+# A left-handed player's copy holds the sword and the shield in the hands the player holds them in.
+#
+#   python Tools\VR\live-check.py live-weapon-grip-left
+#
+# The rig's game must run left-handed: set bLeftHandedMode=1 under [VRInput] in the rig profile's SkyrimPrefs.ini before "headless.ps1 up", and put the old value back after "down".
+# A left-handed player holds the main weapon (the right slot) in the physical left hand and the shield in the physical right hand.
+# The player's own nodes are checked first: each attach node follows the other side's hand, and the body's hands follow the first-person ones.
+# The wand nodes cannot be read here: they hang below PlayerWorldNode, outside the player's first- and third-person 3D.
+# The physical left controller is held higher than the right one, so the hands' heights in those checks tell which controller each follows.
+# The bot then records the player's stream and plays it back as its own character, and the copy must hold the sword in its left hand.
+log live weapon grip left
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+log REQUIRE papyrus Utility GetINIBool global s:bLeftHandedMode:VRInput is true
+wait 2
+
+log DO console player.additem 12EB7 1
+log DO console player.equipitem 12EB7
+log DO console player.additem 12EB6 1
+log DO console player.equipitem 12EB6
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log REQUIRE papyrus Actor IsWeaponDrawn 14 is true
+
+# In view of the headset (see live-hands), or the copy is not posed at all.
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+
+# The physical left controller up at shoulder height, 30 cm left and 15 cm forward; the right one rests low at its side.
+# Held through the checks and the recording.
+log DO swing left -0.30 -0.30 1.35 -0.15 300 hold 40000
+wait 3
+log CHECK node player 1p:WEAPON at 1p:lhand not 1p:rhand
+log CHECK node player 1p:SHIELD at 1p:rhand not 1p:lhand
+log CHECK node player 3p:lhand at 1p:lhand not 1p:rhand
+log CHECK node player 3p:rhand at 1p:rhand not 1p:lhand
+# The sender reads each hand's attach node against the body's hand of that side and sends nothing for a hand more than 40 units from it.
+log CHECK node player 1p:WEAPON at 3p:lhand not 3p:rhand
+log CHECK node player 1p:SHIELD at 3p:rhand not 3p:lhand
+wait 6
+
+handtargets -15 15 70 15 20 80
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+# The copy stays posed after the replay, or the checks below measure its animation's grip.
+holdpose on
+replay me 3
+wait 6
+log REQUIRE copy 3d
+# Where the copy's attach nodes were drawn, as the client logs them: the game rebuilds them from the animation before a node check can read them.
+# Each node within 15 units of the hand that holds it, and 20 to 99 from the other one.
+log CHECK logged VRBodySync: actor \w+ holds its weapons left-handed: WEAPON (\d|1[0-4])\.\d units from the left hand and [2-9]\d\.\d from the right, SHIELD [2-9]\d\.\d units from the left hand and (\d|1[0-4])\.\d from the right
+log SHOT grip of copy
+wait 8
+# The copy was posed from the replayed stream: without its hands there, the checks above say nothing about the grip.
+log REQUIRE hands within 80
+wait 2
+log CHECK game alive
+wait 3
+log done
+stop

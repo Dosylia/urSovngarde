@@ -822,6 +822,11 @@ void Bot::SendMovement() noexcept
     m_lastMovement = Clock::now();
 }
 
+/**
+ * Take a replayed pose as the one `holdpose` sends, keeping the fields that come only now and then.
+ *
+ * @param acPose The pose just replayed.
+ */
 void Bot::KeepReplayedPose(const VRPose& acPose) noexcept
 {
     // Fingers, scale and weapons come only on change or now and then, and the receiver keeps the last of each.
@@ -838,14 +843,7 @@ void Bot::KeepReplayedPose(const VRPose& acPose) noexcept
         kept.RootScale = m_lastReplayedPose.RootScale;
     }
     if (!kept.HasWeapons && m_lastReplayedPose.HasWeapons)
-    {
-        kept.HasWeapons = true;
-        kept.WeaponHeld = m_lastReplayedPose.WeaponHeld;
-        kept.WeaponRotation = m_lastReplayedPose.WeaponRotation;
-        for (int side = 0; side < 2; ++side)
-            for (int i = 0; i < 3; ++i)
-                kept.WeaponOffset[side][i] = m_lastReplayedPose.WeaponOffset[side][i];
-    }
+        kept.CopyWeaponsFrom(m_lastReplayedPose);
     m_lastReplayedPose = kept;
 }
 

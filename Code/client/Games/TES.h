@@ -125,6 +125,13 @@ static_assert(offsetof(ModManager, mods) == 0xD60);
 
 struct Setting
 {
+    /**
+     * Get the value of a bool setting, which the game keeps in the first byte of its data.
+     *
+     * @return The value.
+     */
+    [[nodiscard]] bool AsBool() const noexcept { return (data & 0xFF) != 0; }
+
     void* unk0;
     uint64_t data;
     const char* name;
@@ -133,6 +140,12 @@ struct Setting
 struct INISettingCollection
 {
     static INISettingCollection* Get() noexcept;
+    /**
+     * Get the settings of SkyrimPrefs.ini: the game's INIPrefSettingCollection, which derives from INISettingCollection and keeps its layout.
+     *
+     * @return The collection, or null before the game made it.
+     */
+    static INISettingCollection* GetPrefs() noexcept;
 
     struct Entry
     {
@@ -140,6 +153,12 @@ struct INISettingCollection
         Entry* next;
     };
 
+    /**
+     * Find a setting by its name, such as "bLeftHandedMode:VRInput", ignoring case.
+     *
+     * @param acpName The setting's name and section, joined by a colon.
+     * @return The setting, or null when the collection has none of that name.
+     */
     Setting* GetSetting(const char* acpName) noexcept;
 
     uint8_t unk0[0x118];

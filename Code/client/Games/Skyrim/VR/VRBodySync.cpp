@@ -8,6 +8,7 @@
 #include <Games/Skyrim/VR/VRControllers.h>
 #include <Games/Skyrim/VR/FingerChains.h>
 #include <Games/Skyrim/GameSound.h>
+#include <Games/TES.h>
 #include <Copies/CopyRegistry.h>
 #include <Copies/FallStop.h>
 #include <Copies/FrameStartSwitchOff.h>
@@ -34,6 +35,7 @@
 #include <Camera/CameraView.h>
 #endif
 
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -93,10 +95,23 @@ constexpr std::array<const char*, VRPose::kBoneCount> kBoneNames{
 // Parent bone index for each entry of kBoneNames (-1: searched under "NPC Root [Root]").
 constexpr std::array<int8_t, VRPose::kBoneCount> kBoneParents{-1, 0, 1, 2, 1, 4, 5, 6, 1, 8, 9, 10, -1, 12, 13, 14, 12, 16, 17};
 
-// Where a weapon hangs, left then right (VRPose::HasWeapons).
+// Where a weapon hangs, the left slot's item then the right slot's (VRPose::HasWeapons).
 // Both are searched below the forearm, because the shield node hangs off its twist bone, not the hand.
 constexpr std::array<const char*, 2> kAttachNames{"SHIELD", "WEAPON"};
 constexpr std::array<const char*, 2> kHandNames{"NPC L Hand [LHnd]", "NPC R Hand [RHnd]"};
+
+/**
+ * The equip slot whose item a hand holds, which is also its attach node's index in kAttachNames: 0 the left slot (SHIELD), 1 the right one (WEAPON).
+ * Left-handed, the game hangs the right slot's weapon off the left hand and the left slot's shield off the right one; the hands and the body stay on their sides.
+ *
+ * @param aHandSide The hand, 0 left, 1 right.
+ * @param aLeftHanded True when that player plays left-handed.
+ * @return The slot, 0 or 1.
+ */
+constexpr size_t SlotHeldBy(const size_t aHandSide, const bool aLeftHanded) noexcept
+{
+    return aLeftHanded ? 1 - aHandSide : aHandSide;
+}
 
 // PlayerCharacter's first-person hands, left then right: VR_NODE_DATA::NPCLHnd and NPCRHnd in CommonLibVR-NG.
 // Not measured here, so FirstPersonHand checks each by name before use.
@@ -593,9 +608,10 @@ struct RemotePose
     // ReachHands puts the copy's hands there, and the hand measurement compares against them.
     bool HasHandCheck = false;
     glm::vec3 HandOffsets[2]{};
-    // Where the owner's weapons are held relative to its hands, left then right (see VRPose::HasWeapons).
+    // Where the owner's weapons are held relative to its hands, left hand then right (see VRPose::HasWeapons).
     // Kept from the last update that carried them; PlaceWeapons puts the copy's weapons there.
     bool HasWeapons = false;
+    bool LeftHanded = false; // which slot's item each hand holds (SlotHeldBy)
     std::array<bool, 2> WeaponHeld{};
     std::array<glm::quat, 2> WeaponRotation{};
     std::array<glm::vec3, 2> WeaponOffset{};
@@ -1314,18 +1330,31 @@ float DegreesOf(const glm::mat3& acRotation) noexcept
     return glm::degrees(std::acos(cosine));
 }
 
-// Puts the copy's weapons where its owner holds them (VRPose::HasWeapons), once the hands are already placed.
-// Each attach node and the weapon below it get the grip the owner's first-person hand has relative to its body's hand.
-// A grip more than 30 units from where this skeleton hangs the weapon means VRIK could not reach the controller.
-// Such a weapon is left where the skeleton hangs it.
+/**
+ * Put the copy's weapons where its owner holds them (VRPose::HasWeapons), once the hands are already placed.
+ * Each hand gets the attach node of the slot its owner holds there (SlotHeldBy), and the weapon below it, at the grip the owner's first-person hand has relative to its body's hand.
+ * A left-handed owner's sword so moves from the copy's right forearm to its left hand, and its shield to the right one.
+ * A grip more than 30 units from where this skeleton hangs a weapon in that hand means VRIK could not reach the controller; such a weapon is left where the skeleton hangs it.
+ *
+ * @param acRig The copy's rig, its hands posed.
+ * @param acPose The owner's pose, with the weapons last sent.
+ */
 void PlaceWeapons(const Rig& acRig, const RemotePose& acPose) noexcept
 {
     if (!acPose.HasWeapons)
         return;
 
+    // Where this skeleton hangs a weapon in each hand: the attach node of that side, read before either node is moved.
+    // Left-handed, each hand gets the other side's node, so the right hand would otherwise measure from where the left hand just put its node.
+    std::array<std::optional<glm::vec3>, 2> hangsAt{};
+    for (size_t side = 0; side < 2; ++side)
+        if (acRig.Attach[side].pNode)
+            hangsAt[side] = ToGlm(acRig.Attach[side].World().translate);
+
     for (size_t side = 0; side < 2; ++side)
     {
-        const RigBone& attach = acRig.Attach[side];
+        const size_t cSlot = SlotHeldBy(side, acPose.LeftHanded);
+        const RigBone& attach = acRig.Attach[cSlot];
         const RigBone& hand = acRig.Bones[side == 0 ? VRPose::kLeftHand : VRPose::kRightHand];
         if (!acPose.WeaponHeld[side] || !attach.pNode || (!hand.pNode && !hand.pEntry))
             continue;
@@ -1337,7 +1366,7 @@ void PlaceWeapons(const Rig& acRig, const RemotePose& acPose) noexcept
         const NiTransform current = attach.World();
         const glm::vec3 pivot = ToGlm(current.translate);
         const glm::mat3 delta = wantedRotation * glm::transpose(ToGlm(current.rotate));
-        const float moved = glm::distance(wantedAt, pivot);
+        const float moved = glm::distance(wantedAt, hangsAt[side].value_or(ToGlm(handWorld.translate)));
         if (!std::isfinite(moved) || !std::isfinite(wantedRotation[0][0]))
             continue;
 
@@ -1348,7 +1377,7 @@ void PlaceWeapons(const Rig& acRig, const RemotePose& acPose) noexcept
         placed.rotate = FromGlm(wantedRotation);
         placed.translate = FromGlm(wantedAt);
         attach.WriteWorld(placed);
-        for (const RigBone& below : acRig.AttachBelow[side])
+        for (const RigBone& below : acRig.AttachBelow[cSlot])
         {
             NiTransform world = below.World();
             world.rotate = FromGlm(delta * ToGlm(world.rotate));
@@ -1356,6 +1385,46 @@ void PlaceWeapons(const Rig& acRig, const RemotePose& acPose) noexcept
             below.WriteWorld(world);
         }
     }
+}
+
+/**
+ * Log where PlaceWeapons put a copy's weapon attach nodes, each against both of its hands: once per copy, and again when its owner's handedness changes.
+ * The game rebuilds the nodes from the animation before anything else can read them, so this line is the only record of the grip as drawn.
+ *
+ * @param aFormId The copy.
+ * @param acRig The copy's rig, its weapons placed.
+ * @param acPose The owner's pose, with the weapons last sent.
+ */
+void LogWeaponHandsOnce(const uint32_t aFormId, const Rig& acRig, const RemotePose& acPose) noexcept
+{
+    if (!acPose.HasWeapons || (!acPose.WeaponHeld[0] && !acPose.WeaponHeld[1]))
+        return;
+
+    static std::unordered_map<uint32_t, bool> s_loggedLeftHanded;
+    if (const auto it = s_loggedLeftHanded.find(aFormId); it != s_loggedLeftHanded.end() && it->second == acPose.LeftHanded)
+        return;
+
+    const RigBone& left = acRig.Bones[VRPose::kLeftHand];
+    const RigBone& right = acRig.Bones[VRPose::kRightHand];
+    if ((!left.pNode && !left.pEntry) || (!right.pNode && !right.pEntry))
+        return;
+
+    s_loggedLeftHanded[aFormId] = acPose.LeftHanded;
+    const glm::vec3 leftAt = ToGlm(left.World().translate);
+    const glm::vec3 rightAt = ToGlm(right.World().translate);
+    std::array<std::string, 2> slots;
+    for (size_t slot = 0; slot < 2; ++slot)
+    {
+        const RigBone& attach = acRig.Attach[slot];
+        if (!attach.pNode)
+        {
+            slots[slot] = fmt::format("{} not found", kAttachNames[slot]);
+            continue;
+        }
+        const glm::vec3 at = ToGlm(attach.World().translate);
+        slots[slot] = fmt::format("{} {:.1f} units from the left hand and {:.1f} from the right", kAttachNames[slot], glm::distance(at, leftAt), glm::distance(at, rightAt));
+    }
+    spdlog::info("VRBodySync: actor {:X} holds its weapons {}-handed: {}, {}", aFormId, acPose.LeftHanded ? "left" : "right", slots[1], slots[0]);
 }
 
 // Puts the copy's hands where the owner's are; joint rotations alone leave them about 30 units off.
@@ -3936,6 +4005,7 @@ void OnFrameEnd() noexcept
         switchCount.Posed = true;
         ReachHands(rig, pose);
         PlaceWeapons(rig, pose);
+        LogWeaponHandsOnce(formId, rig, pose);
         // The weapons' physics bodies, blade contact and the drawn pose for the hit rule exist only in VR builds.
 #ifdef SKYRIMVR
         LogPhysicsOnce(formId, rig);
@@ -4186,6 +4256,42 @@ void* FirstPersonHand(PlayerCharacter* apPlayer, const size_t aSide) noexcept
     return GetName(pHand) == s_name[aSide] ? pHand : nullptr;
 }
 
+/**
+ * Read bLeftHandedMode under [VRInput] from the game's SkyrimPrefs.ini settings; warn once when the game has no such setting.
+ *
+ * @return True when left-handed; false when right-handed or the setting cannot be read.
+ */
+bool ReadLeftHandedSetting() noexcept
+{
+    INISettingCollection* pPrefs = INISettingCollection::GetPrefs();
+    const Setting* pSetting = pPrefs ? pPrefs->GetSetting("bLeftHandedMode:VRInput") : nullptr;
+    static std::atomic<bool> s_saidUnread{false};
+    if (!pSetting && !s_saidUnread.exchange(true))
+        spdlog::warn("VRBodySync: bLeftHandedMode:VRInput is not among SkyrimPrefs.ini's settings; this player's weapons are sent as right-handed");
+    return pSetting && pSetting->AsBool();
+}
+
+/**
+ * Whether the local player plays left-handed (ReadLeftHandedSetting).
+ * Read at most once a second, as the player can change it in the game's settings; each change is logged.
+ *
+ * @return True when left-handed; false when right-handed or the setting cannot be read.
+ */
+bool IsLocalLeftHanded() noexcept
+{
+    static std::atomic<bool> s_leftHanded{false};
+    static std::atomic<std::chrono::steady_clock::time_point> s_readAt{};
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cNow < s_readAt.load())
+        return s_leftHanded.load();
+    s_readAt = cNow + std::chrono::seconds(1);
+
+    const bool cLeftHanded = ReadLeftHandedSetting();
+    if (s_leftHanded.exchange(cLeftHanded) != cLeftHanded)
+        spdlog::info("VRBodySync: this player now plays {}-handed", cLeftHanded ? "left" : "right");
+    return cLeftHanded;
+}
+
 bool LocalHandPosition(const uint8_t aSide, glm::vec3& aOut) noexcept
 {
     void* pHand = aSide <= 1 ? FirstPersonHand(PlayerCharacter::Get(), aSide) : nullptr;
@@ -4195,16 +4301,34 @@ bool LocalHandPosition(const uint8_t aSide, glm::vec3& aOut) noexcept
     return true;
 }
 
-// Whether this hand holds something that parries: a weapon, or for the left hand a worn shield.
-// The game keeps a shield as worn armour, not as the hand's object.
+/**
+ * The weapon the local player holds in one hand: the item of the slot that hand holds (SlotHeldBy), when it is a weapon.
+ *
+ * @param apPlayer The local player.
+ * @param aSide The hand, 0 left, 1 right.
+ * @return The weapon, or null when that hand holds a shield, a spell or nothing.
+ */
+const TESForm* LocalWeaponInHand(PlayerCharacter* apPlayer, const size_t aSide) noexcept
+{
+    const TESForm* pHeld = apPlayer->GetEquippedWeapon(static_cast<uint32_t>(SlotHeldBy(aSide, IsLocalLeftHanded())));
+    return pHeld && pHeld->formType == FormType::Weapon ? pHeld : nullptr;
+}
+
+/**
+ * Whether this hand holds something that parries: a weapon, or a worn shield in the hand that holds the left slot (the right hand when left-handed).
+ * The game keeps a shield as worn armour, not as the hand's object.
+ *
+ * @param aSide The hand, 0 left, 1 right.
+ * @return True when it parries.
+ */
 bool HandParries(const uint8_t aSide) noexcept
 {
     PlayerCharacter* pPlayer = PlayerCharacter::Get();
     if (!pPlayer || aSide > 1)
         return false;
-    if (const TESForm* pHeld = pPlayer->GetEquippedWeapon(aSide); pHeld && pHeld->formType == FormType::Weapon)
+    if (LocalWeaponInHand(pPlayer, aSide))
         return true;
-    if (aSide != 0)
+    if (SlotHeldBy(aSide, IsLocalLeftHanded()) != 0)
         return false;
     // Read at most once a second: it walks the whole inventory, and the blade stop asks ten times a second.
     static bool s_shield = false;
@@ -4340,7 +4464,7 @@ void* LocalWeaponNode(PlayerCharacter* apPlayer, LocalStop& aStop, const size_t 
         if (void* pHand = FirstPersonHand(apPlayer, aSide))
         {
             void* pForearm = At<void*>(pHand, kParentOffset);
-            void* pAttach = FindShallowest(pForearm ? pForearm : pHand, kAttachNames[aSide]);
+            void* pAttach = FindShallowest(pForearm ? pForearm : pHand, kAttachNames[SlotHeldBy(aSide, IsLocalLeftHanded())]);
             if (pAttach && AsNode(pAttach))
             {
                 aStop.pAttach = pAttach;
@@ -4404,8 +4528,7 @@ void StopLocalBlades(const std::chrono::steady_clock::time_point aNow) noexcept
     {
         LocalStop& stop = s_localStops[side];
         void* pNode = cDrawn ? LocalWeaponNode(pPlayer, stop, side, aNow) : nullptr;
-        const TESForm* pHeld = pNode ? pPlayer->GetEquippedWeapon(static_cast<uint32_t>(side)) : nullptr;
-        if (!pNode || !pHeld || pHeld->formType != FormType::Weapon)
+        if (!pNode || !LocalWeaponInHand(pPlayer, side))
         {
             ReleaseBladeStop(side, stop, "nothing is drawn in that hand", aNow);
             continue;
@@ -5128,9 +5251,17 @@ bool PlayClashSound(const glm::vec3& acPoint) noexcept
 // The resend also gives them to a player who arrives later.
 constexpr auto kKeptFieldsResend = std::chrono::milliseconds(250);
 
-// Where this player's weapons are held, relative to the third-person hands the pose is read from (VRPose::HasWeapons).
-// In VR the visible weapon hangs off the first-person hand at the angle VR holds it, not at the body's own attach node.
-// The attach nodes are searched twice a second, as ResolveHolding does, and read in between.
+/**
+ * Write where this player's weapons are held into the pose, each hand's relative to its third-person hand the pose is read from (VRPose::HasWeapons).
+ * In VR the visible weapon hangs off the first-person hand at the angle VR holds it, not at the body's own attach node.
+ * Each hand's attach node is the one of the slot it holds (SlotHeldBy), searched twice a second, as ResolveHolding does, and read in between.
+ *
+ * @param apPlayer The local player.
+ * @param apRoot Its third-person 3D root.
+ * @param acNodes Its third-person bones.
+ * @param aOutPose The pose being sent; its weapon fields are set when they changed or are due again.
+ * @param aNow The time now.
+ */
 void CaptureWeapons(PlayerCharacter* apPlayer, void* apRoot, const BoneNodes& acNodes, VRPose& aOutPose, const std::chrono::steady_clock::time_point aNow) noexcept
 {
     struct Side
@@ -5142,19 +5273,23 @@ void CaptureWeapons(PlayerCharacter* apPlayer, void* apRoot, const BoneNodes& ac
     static std::chrono::steady_clock::time_point s_searchAt{};
     static void* s_searchedRoot = nullptr;
 
-    if (aNow >= s_searchAt || s_searchedRoot != apRoot)
+    const bool cLeftHanded = IsLocalLeftHanded();
+    static bool s_searchedLeftHanded = false;
+    if (aNow >= s_searchAt || s_searchedRoot != apRoot || s_searchedLeftHanded != cLeftHanded)
     {
         s_searchAt = aNow + std::chrono::milliseconds(500);
         s_searchedRoot = apRoot;
+        s_searchedLeftHanded = cLeftHanded;
         for (size_t side = 0; side < 2; ++side)
         {
             Side& found = s_sides[side];
             found = Side{};
             // Searched from the forearm, not the hand: the shield node hangs off the forearm's twist bone.
+            // Left-handed, the game hangs each slot's item off the other hand (SlotHeldBy).
             if (void* pHand = FirstPersonHand(apPlayer, side))
             {
                 void* pForearm = At<void*>(pHand, kParentOffset);
-                void* pAttach = FindShallowest(pForearm ? pForearm : pHand, kAttachNames[side]);
+                void* pAttach = FindShallowest(pForearm ? pForearm : pHand, kAttachNames[SlotHeldBy(side, cLeftHanded)]);
                 if (pAttach && AsNode(pAttach))
                 {
                     found.pAttach = pAttach;
@@ -5195,8 +5330,9 @@ void CaptureWeapons(PlayerCharacter* apPlayer, void* apRoot, const BoneNodes& ac
     static std::array<bool, 2> s_lastHeld{};
     static std::array<Quaternion_NetQuantize, 2> s_lastRotation{};
     static std::array<glm::vec3, 2> s_lastOffset{};
+    static bool s_lastLeftHanded = false;
     static std::chrono::steady_clock::time_point s_lastSentAt{};
-    bool changed = held != s_lastHeld;
+    bool changed = held != s_lastHeld || cLeftHanded != s_lastLeftHanded;
     for (size_t side = 0; side < 2 && !changed; ++side)
         changed = held[side] && (rotation[side] != s_lastRotation[side] || glm::distance(offset[side], s_lastOffset[side]) > 0.05f);
 
@@ -5207,8 +5343,10 @@ void CaptureWeapons(PlayerCharacter* apPlayer, void* apRoot, const BoneNodes& ac
     s_lastHeld = held;
     s_lastRotation = rotation;
     s_lastOffset = offset;
+    s_lastLeftHanded = cLeftHanded;
     s_lastSentAt = aNow;
     aOutPose.HasWeapons = true;
+    aOutPose.LeftHanded = cLeftHanded;
     aOutPose.WeaponHeld = held;
     aOutPose.WeaponRotation = rotation;
     for (size_t side = 0; side < 2; ++side)
@@ -6157,6 +6295,7 @@ void SetRemotePose(Actor* apActor, const VRPose& acPose) noexcept
     if (acPose.HasWeapons)
     {
         pose.HasWeapons = true;
+        pose.LeftHanded = acPose.LeftHanded;
         for (size_t side = 0; side < 2; ++side)
         {
             pose.WeaponHeld[side] = acPose.WeaponHeld[side];

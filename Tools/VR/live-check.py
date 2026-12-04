@@ -80,7 +80,11 @@ The bot's script does not stop while the driver is busy with that, so its own `w
 `log DO papyrus <Script> <Function> <self>|global [form ...]` calls a native function on a reference, or a global one (ids in hex; a number as n:<value>,
 a float as f:<value>, a bool as b:true or b:false, a string as s:<text>); ending it with "as placed" keeps the reference it answers as "placed".
 `log CHECK papyrus <Script> <Function> <self> [argument ...] is <value>` passes when that native function answers that value
-(a bool as true or false, a number within 0.001), such as `Quest IsObjectiveCompleted 29940 n:101 is true`.
+(a bool as true or false, a number within 0.001), such as `Quest IsObjectiveCompleted 29940 n:101 is true`; self `global` calls a global function, such as `Utility GetINIBool global s:bLeftHandedMode:VRInput is true`.
+`log CHECK node player|copy|npc <node> at <node> not <node>` passes when the first node of that actor's 3D is nearer the second than the third, and says where each is drawn.
+A copy's nodes are read after the game rebuilt them from its animation: what VRBodySync places at frame end (its weapons, its reached hands) is not seen there.
+A node is `[1p:|3p:]<name>`: 1p the player's first-person 3D, 3p the third-person one, neither tries both; `lhand` and `rhand` stand for the hand bones.
+A node the game finds nowhere makes the check SKIPPED; the controllers' LeftWandNode and RightWandNode are not found from the player's 3D.
 
 `log CHECK copy|npc mounted|unmounted` asks whether the copy rides (IsOnMount). `log CHECK copy|npc weapon drawn|sheathed` asks whether its weapon is out (IsWeaponDrawn). `log CHECK copy|npc equipped|unequipped <hex>` asks the game whether its copy has that item equipped (not for the left hand: the
 game's IsEquipped does not count it); `lefthand|righthand <hex>` asks which weapon is in that hand; `has <hex>` whether it owns one.
@@ -250,12 +254,16 @@ def papyrus_answer_matches(returned, wanted):
 
 
 def papyrus_global(script, function, args=None):
-    """A global (static) Papyrus function, e.g. HiggsVR.GrabObject: no self."""
+    """A global (static) Papyrus function, e.g. HiggsVR.GrabObject: no self.
+    Returns what it answered, TIMED_OUT when DevBench gave up waiting for the game (HTTP 504), or 'ERR <error>' for any other failure."""
     body = {'action': 'call', 'script': script, 'function': function}
     if args is not None:
         body['args'] = args
     try:
         return tool('papyrus', body).get('returned')
+    except urllib.error.HTTPError as e:
+        # A 504 proves nothing about the call, so a check that meets it is INVALID rather than failed, as with papyrus().
+        return TIMED_OUT if e.code == 504 else 'ERR HTTPError'
     except Exception as e:
         return 'ERR ' + type(e).__name__
 
@@ -266,11 +274,33 @@ def node_xy(form, name):
     return at if all(isinstance(v, (int, float)) for v in at) and any(at) else None
 
 
+def node_world(form, name, first_person=False):
+    """Where a node of a reference's 3D is drawn in the world, as [x, y, z], or None when the game finds no such node.
+    With first_person, the node is looked for in the player's first-person 3D instead of the third-person one."""
+    at = [papyrus_global('NetImmerse', 'GetNodeWorldPosition' + axis, [{'form': '0x' + form}, name, first_person]) for axis in 'XYZ']
+    return at if all(isinstance(v, (int, float)) for v in at) and any(at) else None
+
+
+# Short names a "node" check may use for the skeleton's hand bones, whose real names hold spaces a script line cannot.
+NODE_ALIASES = {'lhand': 'NPC L Hand [LHnd]', 'rhand': 'NPC R Hand [RHnd]'}
+
+
+def node_in_view(form, spec):
+    """Where a node named in a "node" check is drawn, and in which 3D it was found: ([x, y, z], '1p' or '3p'), or (None, None).
+    The spec is [1p:|3p:]<name>: 1p the first-person 3D, 3p the third-person one, neither tries the first-person one and then the other."""
+    view, name = (spec[:2], spec[3:]) if spec[:3] in ('1p:', '3p:') else ('', spec)
+    name = NODE_ALIASES.get(name, name)
+    for each in ([view] if view else ['1p', '3p']):
+        at = node_world(form, name, each == '1p')
+        if at:
+            return at, each
+    return None, None
+
+
 def creature_pelvis(form):
     """Where a creature's body is drawn, or None: a bear's pelvis node is "NPC Pelvis", with no [Pelv], and a corpse's
     reference stays behind its ragdoll (live-body-grab read 96 units for a body dragged 450)."""
-    at = [papyrus_global('NetImmerse', 'GetNodeWorldPosition' + axis, [{'form': '0x' + form}, 'NPC Pelvis', False]) for axis in 'XYZ']
-    return at if all(isinstance(v, (int, float)) for v in at) and any(at) else None
+    return node_world(form, 'NPC Pelvis')
 
 
 def in_view(form):
@@ -305,11 +335,8 @@ def body_pose(form):
     """Where an actor's body is drawn: its pelvis node, and the pelvis's height above the lower foot, or None.
     Measured against the feet, not the reference: a copy's reference can sit under the ground while its body stands
     on it (a replay elsewhere keeps the recorded heights). On its feet the height is about 60 units, lying flat under 25."""
-    def node(name):
-        at = [papyrus_global('NetImmerse', 'GetNodeWorldPosition' + axis, [{'form': '0x' + form}, name, False]) for axis in 'XYZ']
-        return at if all(isinstance(v, (int, float)) for v in at) and any(at) else None
-    pelvis = node('NPC Pelvis [Pelv]')
-    feet = [foot for foot in (node('NPC L Foot [Lft ]'), node('NPC R Foot [Rft ]')) if foot]
+    pelvis = node_world(form, 'NPC Pelvis [Pelv]')
+    feet = [foot for foot in (node_world(form, 'NPC L Foot [Lft ]'), node_world(form, 'NPC R Foot [Rft ]')) if foot]
     if not pelvis or not feet:
         return None
     return pelvis, pelvis[2] - min(foot[2] for foot in feet)
@@ -1349,11 +1376,17 @@ class Run:
                 detail = '%d lines (wanted %d)%s' % (len(hits), wanted, ', the last ' + hits[-1][35:140].strip() if hits else '')
             elif who == 'papyrus' and 'is' in words[4:]:
                 # "papyrus <Script> <Function> <self> [argument ...] is <value>": what a native function answers, such as whether a quest objective is completed.
-                # Arguments as in "DO papyrus"; self is a reference (hex, copy, npc or placed), not "global"; a number compares within 0.001.
+                # Arguments as in "DO papyrus"; self is a reference (hex, copy, npc or placed), or "global" for a global function; a number compares within 0.001.
                 at = len(words) - 1 - words[::-1].index('is')
-                target = self.papyrus_target(words[3])
+                target = 'global' if words[3] == 'global' else self.papyrus_target(words[3])
                 wanted = ' '.join(words[at + 1:])
-                returned = papyrus(words[1], words[2], target, [self.papyrus_argument(w) for w in words[4:at]]) if target else 'ERR no %s' % words[3]
+                arguments = [self.papyrus_argument(w) for w in words[4:at]]
+                if not target:
+                    returned = 'ERR no %s' % words[3]
+                elif target == 'global':
+                    returned = papyrus_global(words[1], words[2], arguments)
+                else:
+                    returned = papyrus(words[1], words[2], target, arguments)
                 if returned == TIMED_OUT:
                     detail = UNASKED
                 else:
@@ -1407,6 +1440,21 @@ class Run:
                 held_id = held.get('formId', '') if isinstance(held, dict) else ''
                 ok = bool(form) and bool(held_id) and int(str(held_id), 16) & 0xFFFFFFFF == int(form, 16) & 0xFFFFFFFF
                 detail = 'the %s hand holds %s, wanted %s' % (what, held_id or held, form or why)
+            elif who == 'node' and len(words) == 7 and words[3] == 'at' and words[5] == 'not':
+                # "node player|copy|npc <node> at <node> not <node>": passes when the first node is nearer the second than the third.
+                # A node is [1p:|3p:]<name> (node_in_view); one the game finds nowhere makes it SKIPPED, never a pass or a failure.
+                form, why = ('14', None) if what == 'player' else self.subject(what)
+                specs = [words[2], words[4], words[6]]
+                found = [node_in_view(form, spec) for spec in specs] if form else []
+                missing = [spec for spec, (at, _) in zip(specs, found) if not at]
+                if not form or missing:
+                    ok, detail = True, 'SKIPPED: %s' % (why or 'the game finds no node %s on the %s' % (', '.join(missing), what))
+                else:
+                    (measured, view), (first, first_view), (second, second_view) = found
+                    near, far = math.dist(measured, first), math.dist(measured, second)
+                    ok = near < far
+                    detail = '%s (%s) at (%.0f, %.0f, %.0f): %.1f from %s (%s) at (%.0f, %.0f, %.0f), %.1f from %s (%s) at (%.0f, %.0f, %.0f)' % (
+                        specs[0], view, *measured, near, specs[1], first_view, *first, far, specs[2], second_view, *second)
             elif who == 'hands' and what == 'within':
                 # "hands within <units>": the copies' hands against the owners' own numbers, from the game's
                 # "VRBodySync: actor X hands -- owner L(..) R(..); copy L(..) R(..)" lines since the script began

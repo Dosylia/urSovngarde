@@ -35,6 +35,8 @@ bool VRPose::operator==(const VRPose& acRhs) const noexcept
         return false;
     if (HasWeapons)
     {
+        if (LeftHanded != acRhs.LeftHanded)
+            return false;
         for (size_t side = 0; side < 2; ++side)
         {
             if (WeaponHeld[side] != acRhs.WeaponHeld[side])
@@ -62,6 +64,20 @@ bool VRPose::operator==(const VRPose& acRhs) const noexcept
 bool VRPose::operator!=(const VRPose& acRhs) const noexcept
 {
     return !this->operator==(acRhs);
+}
+
+/**
+ * Copy the weapon placement from another pose: HasWeapons and every field it covers.
+ *
+ * @param acSource The pose whose weapon placement is taken.
+ */
+void VRPose::CopyWeaponsFrom(const VRPose& acSource) noexcept
+{
+    HasWeapons = acSource.HasWeapons;
+    LeftHanded = acSource.LeftHanded;
+    WeaponHeld = acSource.WeaponHeld;
+    WeaponRotation = acSource.WeaponRotation;
+    std::copy(&acSource.WeaponOffset[0][0], &acSource.WeaponOffset[0][0] + 6, &WeaponOffset[0][0]);
 }
 
 void VRPose::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
@@ -127,6 +143,7 @@ void VRPose::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
     aWriter.WriteBits(HasWeapons ? 1 : 0, 1);
     if (HasWeapons)
     {
+        aWriter.WriteBits(LeftHanded ? 1 : 0, 1);
         for (size_t side = 0; side < 2; ++side)
         {
             aWriter.WriteBits(WeaponHeld[side] ? 1 : 0, 1);
@@ -241,8 +258,12 @@ void VRPose::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
     aReader.ReadBits(hasWeapons, 1);
     HasWeapons = hasWeapons != 0;
     WeaponHeld = {};
+    LeftHanded = false;
     if (HasWeapons)
     {
+        uint64_t leftHanded = 0;
+        aReader.ReadBits(leftHanded, 1);
+        LeftHanded = leftHanded != 0;
         for (size_t side = 0; side < 2; ++side)
         {
             uint64_t held = 0;

@@ -143,9 +143,9 @@ TEST_CASE("the positional fields are exact, not quantised", "[vrpose]")
 
 TEST_CASE("every combination of the optional fields survives", "[vrpose]")
 {
-    // Eight independent flags, so 256 shapes. Each one is a wire layout of its own, because the serialiser writes
+    // Nine independent flags, so 512 shapes. Each one is a wire layout of its own, because the serialiser writes
     // a field only when its flag is set -- which is exactly where a hand-edited format goes wrong.
-    for (uint32_t mask = 0; mask < 256; ++mask)
+    for (uint32_t mask = 0; mask < 512; ++mask)
     {
         VRPose pose = MakeFullPose();
         pose.NoBones = (mask & 1) != 0;
@@ -156,6 +156,7 @@ TEST_CASE("every combination of the optional fields survives", "[vrpose]")
         pose.HasHips = (mask & 32) != 0;
         pose.HasWeapons = (mask & 64) != 0;
         pose.WeaponHeld[0] = (mask & 128) != 0;
+        pose.LeftHanded = (mask & 256) != 0;
 
         const VRPose back = RoundTrip(pose);
 
@@ -169,6 +170,7 @@ TEST_CASE("every combination of the optional fields survives", "[vrpose]")
         REQUIRE(back.HasWeapons == pose.HasWeapons);
         if (pose.HasWeapons)
         {
+            REQUIRE(back.LeftHanded == pose.LeftHanded);
             REQUIRE(back.WeaponHeld[0] == pose.WeaponHeld[0]);
             REQUIRE(back.WeaponHeld[1] == pose.WeaponHeld[1]);
         }
@@ -241,9 +243,27 @@ TEST_CASE("two poses that differ in one field are not equal", "[vrpose]")
     REQUIRE(differsBy([](VRPose& p) { p.HasFingers = !p.HasFingers; }));
     REQUIRE(differsBy([](VRPose& p) { p.Bones[VRPose::kHead] = MakeQuat(99.f); }));
     REQUIRE(differsBy([](VRPose& p) { p.HasWeapons = false; }));
+    REQUIRE(differsBy([](VRPose& p) { p.LeftHanded = !p.LeftHanded; }));
     REQUIRE(differsBy([](VRPose& p) { p.WeaponHeld[1] = false; }));
     REQUIRE(differsBy([](VRPose& p) { p.WeaponRotation[1] = MakeQuat(5.f); }));
     REQUIRE(differsBy([](VRPose& p) { p.WeaponOffset[1][2] += 1.f; }));
     REQUIRE(differsBy([](VRPose& p) { p.HasSpellAim = false; }));
     REQUIRE(differsBy([](VRPose& p) { p.SpellAim[0] += 1.f; }));
+}
+
+TEST_CASE("the weapon placement is copied whole", "[vrpose]")
+{
+    // A kept or interpolated pose takes its weapons from another one: a field the copy missed would be lost there.
+    VRPose source = MakeFullPose();
+    source.LeftHanded = true;
+    source.WeaponHeld = {true, true};
+    source.WeaponRotation[0] = MakeQuat(66.f);
+    source.WeaponOffset[0][1] = 4.5f;
+
+    VRPose copy = MakeFullPose();
+    copy.HasWeapons = false;
+    REQUIRE(copy != source);
+
+    copy.CopyWeaponsFrom(source);
+    REQUIRE(copy == source);
 }

@@ -48,6 +48,13 @@ struct VRPose
     void Serialize(Buffer::Writer& aWriter) const noexcept;
     void Deserialize(Buffer::Reader& aReader) noexcept;
 
+    /**
+     * Copy the weapon placement from another pose: HasWeapons and every field it covers.
+     *
+     * @param acSource The pose whose weapon placement is taken.
+     */
+    void CopyWeaponsFrom(const VRPose& acSource) noexcept;
+
     bool HasData{false};
 
     //! No bones, only RootPosition: for a body without a humanoid rig (a Dwarven sphere, a spider).
@@ -86,10 +93,12 @@ struct VRPose
     float LeftHandOffset[3]{};
     float RightHandOffset[3]{};
 
-    //! Weapon placement, left then right, in the space of the third-person hand bone (HasWeapons).
+    //! Weapon placement, left hand then right, in the space of that hand's third-person bone (HasWeapons).
     //! VR holds weapons at their own angle, so the copy places its blades from this instead of the skeleton.
     //! Sent on change or once a second; nothing is placed on a side whose WeaponHeld is false.
+    //! LeftHanded: the sender plays left-handed, so its left hand holds the right slot's item (the WEAPON node) and its right hand the left slot's (SHIELD).
     bool HasWeapons{false};
+    bool LeftHanded{false};
     std::array<bool, 2> WeaponHeld{};
     std::array<Quaternion_NetQuantize, 2> WeaponRotation{};
     float WeaponOffset[2][3]{};

@@ -545,12 +545,7 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
             // Like the fingers, the newest set around the pose tick is passed on. No blending: a grip is a step.
             const VRPose& weaponSource = pAfter->VRPoseData.HasWeapons ? pAfter->VRPoseData : pBefore->VRPoseData;
             if (weaponSource.HasWeapons)
-            {
-                vrPose.HasWeapons = true;
-                vrPose.WeaponHeld = weaponSource.WeaponHeld;
-                vrPose.WeaponRotation = weaponSource.WeaponRotation;
-                std::copy(&weaponSource.WeaponOffset[0][0], &weaponSource.WeaponOffset[0][0] + 6, &vrPose.WeaponOffset[0][0]);
-            }
+                vrPose.CopyWeaponsFrom(weaponSource);
 
             // Where a held spell goes. Blended when both ends have it, as a flame sweeps with the hand; a turn across the wrap of the angle is taken the short way.
             if (pBefore->VRPoseData.HasSpellAim && pAfter->VRPoseData.HasSpellAim)

@@ -25,17 +25,23 @@ wait 4
 # In view of the headset (see live-hands), or the copy is not posed at all.
 log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
 wait 3
+# The right controller up at shoulder height, 30 cm right and 15 cm forward, held through the recording: SteamVR switches idle controllers off, and the player then sends no hands.
+log DO swing right 0.30 0.30 1.35 -0.15 300 hold 40000
+wait 3
 log -- recording the player's stream for 12 s
 capture other 12
 wait 1
 handtargets -15 15 70 15 20 80
+# The copy stays posed after the replay, or the checks below measure its animation's grip.
+holdpose on
 replay me 3
 wait 3
 
-# "first-person right hand found at PlayerCharacter+0x598" is written once, at the first pose after connecting --
-# before this script begins -- so it is not a check here; without the hand there is no "weapon held" line at all.
-log CHECK logged local right weapon held \d+ degrees
-log CHECK logged weapon placed where its owner holds it
+# A right-handed player's copy holds the sword in its right hand (live-weapon-grip-left is the left-handed case).
+log REQUIRE copy 3d
+# Where the copy's sword node was drawn, as the client logs it: the game rebuilds it from the animation before a node check can read it.
+# Within 15 units of the right hand, and 20 to 99 from the left one.
+log CHECK logged VRBodySync: actor \w+ holds its weapons right-handed: WEAPON [2-9]\d\.\d units from the left hand and (\d|1[0-4])\.\d from the right
 log CHECK hands within 80
 log SHOT grip of copy
 wait 4

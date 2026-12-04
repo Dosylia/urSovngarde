@@ -206,6 +206,11 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 `logs/process-end.log` if a game vanishes.
 
 ### Reported or changed from 2026-11-02
+- [!] **A left-handed player's copy held the sword in its right hand** (T-271). Changed in build v1.9.83-20-g9328115a-dirty.dde6082, a protocol change (671ab137: every player and the server need it); rig only, not seen in play.
+      Left-handed (`bLeftHandedMode=1` under `[VRInput]` in SkyrimPrefs.ini), the game hangs the right slot's sword off the left hand and the shield off the right one; the pose now says so (`VRPose::LeftHanded`), and the copy puts each where its owner holds it.
+      Rig: `live-weapon-grip-left` (the rig profile set left-handed) and `live-weapon-grip` (the right-handed control) ok.
+      To see in play with a left-handed player: the sword in the copy's left hand, and in the other player's log `VRBodySync: actor X holds its weapons left-handed: WEAPON` under 15 units `from the left hand`.
+      Also, which the rig cannot test: the blade stop and clashes with the left-handed player's sword (`BladeStop: our left blade ...` in that player's log), and a shield parry in their right hand.
 - [!] **A long frame every 30 frames on players' PCs since v1.9.82** (reported 2026-11-23 and 2026-11-26 by two players: "micro lags every second", only with urSovngarde loaded, connected or not; the same modlist through MO2 alone runs normally).
       In the first player's log the long frames are one in every 29 to 31 in all 17 windows of a session (`63 frames over 50 ms` of about 1900, p99 145-177 ms), with `mod update avg 0.5 ms`; that player's older build ran 88-89 fps with 0-5 a window.
       The second player's log is the same: 59 long frames in windows of about 1780 frames, p99 about 116 ms.

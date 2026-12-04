@@ -181,7 +181,11 @@ private:
     void Assign() noexcept;
     void SendCellEntry() noexcept;
     void SendMovement() noexcept;
-    //! Takes a replayed pose as the one `holdpose` sends, keeping the fields that come only now and then.
+    /**
+     * Take a replayed pose as the one `holdpose` sends, keeping the fields that come only now and then.
+     *
+     * @param acPose The pose just replayed.
+     */
     void KeepReplayedPose(const VRPose& acPose) noexcept;
     void SendHealth(float aHealth) noexcept;
     void SendPresence() noexcept;
