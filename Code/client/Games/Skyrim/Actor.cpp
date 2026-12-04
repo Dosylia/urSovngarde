@@ -420,9 +420,23 @@ ExPlayerCharacter* Actor::AsExPlayerCharacter() noexcept
 
 extern thread_local bool g_forceAnimation;
 
+/**
+ * Draw or sheathe this actor's weapon with its animation, even on a copy whose actions come from its owner.
+ * A draw asked during a sheathe that was only asked for keeps the weapon drawn, with no animation.
+ *
+ * @param aDraw True to draw, false to sheathe.
+ */
 void Actor::SetWeaponDrawnEx(bool aDraw) noexcept
 {
     spdlog::debug("Setting weapon drawn: {:X}:{}, current state: {}", formID, aDraw, actorState.IsWeaponDrawn());
+
+    // A copy's own AI asks to sheathe, which its graph never plays: the sword stays in the hand and the graph stays drawn.
+    // Reset to sheathed and drawn again from there, the game refuses the draw and the state stays at wantToDraw for good.
+    if (aDraw && actorState.GetWeaponState() == ActorState::WeaponState::WantToSheathe)
+    {
+        actorState.CancelAskedSheathe();
+        return;
+    }
 
     if (actorState.IsWeaponDrawn() == aDraw)
     {

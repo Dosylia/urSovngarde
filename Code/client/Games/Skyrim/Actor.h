@@ -235,6 +235,12 @@ struct Actor : TESObjectREFR
     void SetFactions(const Factions& acFactions) noexcept;
     void SetFactionRank(const TESFaction* apFaction, int8_t aRank) noexcept;
     void ForcePosition(const NiPoint3& acPosition) noexcept;
+    /**
+     * Draw or sheathe this actor's weapon with its animation, even on a copy whose actions come from its owner.
+     * A draw asked during a sheathe that was only asked for keeps the weapon drawn, with no animation.
+     *
+     * @param aDraw True to draw, false to sheathe.
+     */
     void SetWeaponDrawnEx(bool aDraw) noexcept;
     void SetPackage(TESPackage* apPackage) noexcept;
     void SetActorInventory(const Inventory& aInventory) noexcept;

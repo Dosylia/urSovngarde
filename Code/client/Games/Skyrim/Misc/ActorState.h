@@ -89,4 +89,14 @@ struct ActorState : IMovementState
     uint32_t AttackState() const noexcept { return (flags1 >> 28) & 0xF; }
 
     bool SetWeaponDrawn(bool aDraw) noexcept;
+
+    /**
+     * Take back a sheathe that was only asked for: the weapon has not left the hand, so it is drawn again at once, with no animation.
+     * Only for an actor in WantToSheathe; any other state is left as it is.
+     */
+    void CancelAskedSheathe() noexcept
+    {
+        if (GetWeaponState() == WeaponState::WantToSheathe)
+            flags2 = (flags2 & ~(7u << 5)) | (static_cast<uint32_t>(WeaponState::Drawn) << 5);
+    }
 };
