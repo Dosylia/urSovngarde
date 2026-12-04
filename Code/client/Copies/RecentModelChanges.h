@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 struct Actor;
 
@@ -35,4 +36,13 @@ void Note(const Actor* apActor, Kind aKind) noexcept;
 
 //! Writes the newest entries to the log, and any older one found, each checked against the crashing registers and stack words.
 void Report(const uint64_t* apRegisters, size_t aRegisterCount, const uint64_t* apStack, size_t aStackWords) noexcept;
+
+/**
+ * Describe the newest change this client made to one actor's 3D, for a watch's log line.
+ * Not for the crash block: it allocates its text.
+ *
+ * @param apActor The actor; null gives the "none" text.
+ * @return Such as "equipped 1913 ms ago", or "none noted" when the ring holds none for it.
+ */
+std::string DescribeNewestChange(const Actor* apActor) noexcept;
 } // namespace RecentModelChanges
