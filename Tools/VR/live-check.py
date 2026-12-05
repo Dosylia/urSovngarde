@@ -38,6 +38,10 @@ Checks:
                                                                           in an interior
     ref <hex> near <x> <y> <z> <units> | ref <hex> near player <units>    a reference of the game's own is that close
                                                                           to that place, or to the player
+    ref <hex> body mark | ref <hex> body stayed <units>                   the height an actor's body is drawn at (its
+                                                                          pelvis), and that it is that close to it later
+    ref npc ... | ref copy ...                                            any "ref" check, on this game's copy of the
+                                                                          bot's NPC or of the bot, whatever its id here
     scene <hex> playing                                                   a scene of the game's own plays
     ref <hex> world <hex>                                                 a reference is in that world space
     papyrus <Script> <Function> <self> [argument ...] is <value>          what a native function answers, e.g. Quest IsObjectiveCompleted 29940 n:101 is true
@@ -307,6 +311,11 @@ def creature_pelvis(form):
     """Where a creature's body is drawn, or None: a bear's pelvis node is "NPC Pelvis", with no [Pelv], and a corpse's
     reference stays behind its ragdoll (live-body-grab read 96 units for a body dragged 450)."""
     return node_world(form, 'NPC Pelvis')
+
+
+def body_pelvis(form):
+    """Where an actor's body is drawn, a person's pelvis node or a creature's, or None (a corpse's reference stays behind its ragdoll)."""
+    return node_world(form, BODY_NODES['pelvis']) or creature_pelvis(form)
 
 
 def in_view(form):
@@ -899,6 +908,8 @@ class Run:
         self.records = {}
         # "DO mark": name -> (what it is, where it was).
         self.marks = {}
+        # "ref <hex> body mark": reference -> the height its body was drawn at then.
+        self.body_marks = {}
         # "CHECK bounty <faction> mark": faction -> the player's bounty with it then.
         self.bounty_marks = {}
         # "CHECK health <actor> mark": actor -> its health then; "CHECK health <actor> lost <name>": name -> what it lost since.
@@ -1008,6 +1019,12 @@ class Run:
         """
         words = text.split()
         who, what = words[0], words[1]
+        # "ref npc ..." and "ref copy ...": this game's copy of the bot's NPC, or of the bot, whatever id it got here.
+        # With no such copy yet, the check runs on no reference and fails, and its detail says why.
+        no_copy = ''
+        if who == 'ref' and what in ('npc', 'copy'):
+            words[1] = self.subject(what)[0] or '0'
+            no_copy = "this game has no copy of the bot's %s yet" % ('NPC' if what == 'npc' else 'character') if words[1] == '0' else ''
         ok, detail = False, ''
         try:
             if who == 'game':
@@ -1084,6 +1101,20 @@ class Run:
             elif who == 'ref' and words[2] == 'feet':
                 # "ref <hex> feet still|moving <s> [<limit>]": as for a copy, for an actor of the game's own.
                 ok, detail = feet_check(words[1].upper(), words[3], float(words[4]) if len(words) > 4 else 3.0, float(words[5]) if len(words) > 5 else 8.0)
+            elif who == 'ref' and words[2:4] == ['body', 'mark']:
+                # "ref <hex> body mark": notes the height its body is drawn at (its pelvis node), for "body stayed"; fails when not drawn.
+                # A corpse is drawn from its ragdoll, and its reference does not follow it (creature_pelvis).
+                pelvis = body_pelvis(words[1])
+                ok = pelvis is not None
+                self.body_marks[words[1].upper()] = pelvis[2] if ok else None
+                detail = 'reference %s, its body drawn at %s' % (words[1], [round(v) for v in pelvis] if ok else None)
+            elif who == 'ref' and words[2:4] == ['body', 'stayed']:
+                # "ref <hex> body stayed <units>": its body is drawn no further than that above or below where "body mark" found it.
+                marked = self.body_marks.get(words[1].upper())
+                pelvis = body_pelvis(words[1])
+                known = marked is not None and pelvis is not None
+                ok = known and abs(pelvis[2] - marked) <= float(words[4])
+                detail = 'reference %s, its body drawn at z %s, marked at z %s' % (words[1], round(pelvis[2]) if pelvis else None, round(marked) if marked is not None else None)
             elif who == 'ref' and words[2] == 'near':
                 # "ref <hex> near <x> <y> <z> <units> [flat]": a reference of the game's own is that close to that place.
                 # "ref <hex> near player <units> [flat]": that close to where the player stands now.
@@ -1822,6 +1853,8 @@ class Run:
         except Exception as e:
             timed_out = isinstance(e, urllib.error.HTTPError) and e.code == 504
             ok, detail = False, UNASKED if timed_out else 'could not ask the game: %s %s' % (type(e).__name__, e)
+        if no_copy and not ok and detail != UNASKED:
+            detail = '%s (%s)' % (detail, no_copy)
         if detail != UNASKED:
             # The game answered, so no save load holds it any more.
             self.stuck_in_save_load = False

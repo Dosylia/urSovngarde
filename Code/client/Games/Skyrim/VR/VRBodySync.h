@@ -57,7 +57,7 @@ void PulseClashHaptics(uint8_t aSide) noexcept;
  */
 bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept;
 /**
- * Forget what PlaceCorpse, the fall stop and the owner's posing knew of a copy, so a new copy under the same id starts afresh.
+ * Forget what PlaceCorpse, its land asks, the fall stop and the owner's posing knew of a copy, so a new copy under the same id starts afresh.
  *
  * @param aFormId The copy.
  */

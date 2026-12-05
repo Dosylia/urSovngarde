@@ -1,0 +1,49 @@
+# A corpse that falls under the ground in its owner's game stays on the ground here.
+#
+#   python Tools\VR\live-check.py live-corpse-owner-sinks
+#   python Tools\VR\live-check.py --expect-fail live-corpse-owner-sinks     on a build without the fix: must be RED
+#
+# Here the bot kills a bear of its own beside the player, so this game's body of it is the copy, resting on the ground.
+# The bot then reports its corpse 150 units aside and 2000 units under the ground, then 1000 units deeper every second (npcmove adds to the last move).
+# Its body here must stay where it rests (VRBodySync::PlaceCorpse leaves it, with one CorpseBelowGround line), not follow it down.
+# A run counts only when (REQUIRE) the bear died and its body was drawn before the fall.
+log live corpse owner sinks
+waitfor connected 45
+collect spawn health death ownership
+expect known me
+waitfor known other 40
+wait 5
+
+log -- a bear of this bot's, killed beside the player: this game's body of it is the copy
+npc temp 23A8A
+waitfor owned == 1 20
+wait 8
+npclife dead 0
+wait 8
+log REQUIRE npc dead
+log DO look away npc 500 hold 12000
+wait 13
+log REQUIRE ref npc body mark
+log DO logmark
+
+log -- its owner's corpse 150 units aside and 2000 under the ground, still dropping, while the player looks away
+log DO look away npc 500 hold 25000
+wait 2
+npcmove 150 0 -2000
+wait 1
+npcmove 0 0 -1000
+wait 1
+npcmove 0 0 -1000
+wait 1
+npcmove 0 0 -1000
+wait 1
+npcmove 0 0 -1000
+wait 1
+npcmove 0 0 -1000
+wait 18
+log CHECK ref npc body stayed 200
+log CHECK logged CorpseBelowGround: \w+'s owner has its corpse
+log CHECK game alive
+wait 2
+log done
+stop

@@ -34,6 +34,15 @@ struct TES
 {
     static TES* Get() noexcept;
 
+    /**
+     * Get the height of the land at a place outdoors, from the cell loaded there.
+     *
+     * @param acPosition The place, in game units; only its x and y count.
+     * @param aHeight Receives the land's height there, in game units, when there is land.
+     * @return False when there is no land loaded there: an interior, or a cell not loaded.
+     */
+    bool GetLandHeight(const NiPoint3& acPosition, float& aHeight) noexcept;
+
     uint8_t pad[0x78];
     GridCellArray* cells;
 

@@ -8,8 +8,10 @@
 #include <Games/Skyrim/VR/VRControllers.h>
 #include <Games/Skyrim/VR/FingerChains.h>
 #include <Games/Skyrim/GameSound.h>
+#include <Games/Skyrim/Interface/UI.h>
 #include <Games/TES.h>
 #include <Copies/CopyRegistry.h>
+#include <Copies/CorpseGround.h>
 #include <Copies/FallStop.h>
 #include <Copies/FrameStartSwitchOff.h>
 
@@ -3140,8 +3142,126 @@ struct PlacedCorpse
     std::chrono::steady_clock::time_point FirstSeenAt{};
     float FirstDepth = 0.f;
     bool SaidFallen = false;
+    bool SaidUnderGround = false; // CorpseBelowGround was logged for it
 };
 std::unordered_map<uint32_t, PlacedCorpse> s_placedCorpses;
+
+/**
+ * An ask for the land's height under the place a body's owner has it.
+ */
+struct LandHeightAsk
+{
+    glm::vec2 Place{}; // seen from above, in game units
+    CorpseGround::LandAnswer State = CorpseGround::LandAnswer::Waiting;
+    float Height = 0.f; // the land's height there when found, in game units
+    std::chrono::steady_clock::time_point AskedAt{}; // when the land under this place was first asked for
+};
+
+// The asks of PlaceCorpse, which runs on the game's job threads.
+// They are answered at the frame's end on the main thread, the only thread that loads and unloads cells, so the land read is never one being freed.
+std::mutex s_landAsksLock;
+std::unordered_map<uint32_t, LandHeightAsk> s_landAsks;
+
+/**
+ * Get what the frame end found of the land under the place a body's owner has it, and ask for it when that place was not asked yet.
+ * A height read more than kSameLandDistance from the place, seen from above, says nothing of it, so the place is asked anew.
+ * So a place that keeps moving further than that between looks keeps the body waiting where it rests until the place settles.
+ * A found height is kept, as land does not change; no land is true only when it was read (a cell may attach later), so it is asked again for the next look.
+ *
+ * @param aFormId The body's copy.
+ * @param acWanted Where its owner has it.
+ * @return The ask: Waiting until a frame end has looked, then NoLand or Found with the land's height, and when it was first asked.
+ */
+LandHeightAsk LandHeightUnder(const uint32_t aFormId, const glm::vec3& acWanted) noexcept
+{
+    const LandHeightAsk cNewAsk{glm::vec2{acWanted.x, acWanted.y}, CorpseGround::LandAnswer::Waiting, 0.f, std::chrono::steady_clock::now()};
+    std::scoped_lock lock(s_landAsksLock);
+    auto [it, cNew] = s_landAsks.try_emplace(aFormId, cNewAsk);
+    if (!cNew && glm::distance(it->second.Place, cNewAsk.Place) > CorpseGround::kSameLandDistance)
+        it->second = cNewAsk;
+    const LandHeightAsk cAnswer = it->second;
+    if (cAnswer.State == CorpseGround::LandAnswer::NoLand)
+        it->second.State = CorpseGround::LandAnswer::Waiting;
+    return cAnswer;
+}
+
+/**
+ * Answer the asks for the land's height that are still waiting, from the cells loaded now, at the frame's end.
+ * Only on the game's main thread, where cells load and unload: on any other, the asks stay waiting, and PlaceCorpse follows as before once its wait is over.
+ */
+void AnswerLandHeightAsks() noexcept
+{
+#ifdef SKYRIMVR
+    // Before the main loop's first frame no thread is known yet, and no corpse is placed either.
+    if (GameMainThreadId() == 0)
+        return;
+    if (GetCurrentThreadId() != GameMainThreadId())
+    {
+        // A loading screen's frames can end on another thread; their asks wait for the next frame on the main thread.
+        static bool s_said = false;
+        if (!std::exchange(s_said, true))
+            spdlog::info("CorpseBelowGround: a frame ended on thread {}, not the game's main thread {}; the land under corpses is read only on the main thread",
+                         GetCurrentThreadId(), GameMainThreadId());
+        return;
+    }
+#endif
+    TES* pTes = TES::Get();
+    std::scoped_lock lock(s_landAsksLock);
+    for (auto& [formId, ask] : s_landAsks)
+    {
+        if (ask.State != CorpseGround::LandAnswer::Waiting)
+            continue;
+        float height = 0.f;
+        const bool cFound = pTes && pTes->GetLandHeight(NiPoint3(glm::vec3{ask.Place, 0.f}), height);
+        ask.State = cFound ? CorpseGround::LandAnswer::Found : CorpseGround::LandAnswer::NoLand;
+        ask.Height = height;
+    }
+}
+
+/**
+ * Tell whether a body's owner has its corpse far under this game's land, where moving this game's body after it would drop it into the void.
+ * The owner's body fell through the world there; this game's body stays where it rests (live-corpse-owner-sinks).
+ * Only a move down outdoors asks for the land (CorpseGround::DecideMove); until the land is read, the body waits where it rests, and the next frame looks again.
+ * A refusal is logged once per body.
+ *
+ * @param apActor The body's copy.
+ * @param aPlaced What PlaceCorpse knows of the body; that it was logged is noted, and a wait lets the next frame look again.
+ * @param acWanted Where its owner has it.
+ * @param acRagdollRoot Where its ragdoll's root is now.
+ * @return True when the body must not be moved there now: far under the land, or waiting for the land there to be read.
+ */
+bool IsWantedUnderGround(const Actor* apActor, PlacedCorpse& aPlaced, const glm::vec3& acWanted, const glm::vec3& acRagdollRoot) noexcept
+{
+    CorpseGround::MoveFacts facts;
+    facts.WantedHeight = acWanted.z;
+    facts.BodyHeight = acRagdollRoot.z;
+    facts.Outdoors = apActor->parentCell && apActor->parentCell->worldspace;
+    // A body resting, lifted, settling a few units, or indoors, never asks for the land.
+    if (CorpseGround::NeedsLand(facts.Outdoors, facts.WantedHeight, facts.BodyHeight))
+    {
+        const LandHeightAsk cLand = LandHeightUnder(apActor->formID, acWanted);
+        facts.Land = cLand.State;
+        facts.LandHeight = cLand.Height;
+        facts.SecondsWaitingForLand = std::chrono::duration<float>(std::chrono::steady_clock::now() - cLand.AskedAt).count();
+    }
+
+    switch (CorpseGround::DecideMove(facts))
+    {
+    case CorpseGround::CorpseMove::WaitForLand:
+        // The land is read at this frame's end: the next frame looks again, not half a second later.
+        aPlaced.NextAt = {};
+        return true;
+    case CorpseGround::CorpseMove::Refuse:
+        if (!aPlaced.SaidUnderGround)
+            spdlog::info("CorpseBelowGround: {:X}'s owner has its corpse {:.0f} units under this game's land there; its body stays where it rests, at ({:.0f})",
+                         apActor->formID, facts.LandHeight - acWanted.z, acRagdollRoot);
+        aPlaced.SaidUnderGround = true;
+        return true;
+    case CorpseGround::CorpseMove::Follow:
+    default:
+        return false;
+    }
+}
 
 /**
  * Measure how close the nearer of the player's hands is to any node of a body.
@@ -3638,6 +3758,10 @@ void OnFrameEnd() noexcept
 {
     // The places the interpolation kept so far are this frame end's; one kept while it runs waits for the next (PosedCopyPlacement).
     PosedCopyPlacement::StartFrameEnd();
+#ifdef SKYRIMVR
+    // PlaceCorpse's asks for the land under a corpse, read here on the main thread, where cells load and unload.
+    AnswerLandHeightAsks();
+#endif
 
     /**
      * Gives, on the way out whichever way this returns, the places taken for copies not posed in this frame.
@@ -4741,13 +4865,17 @@ void PulseClashHaptics(const uint8_t aSide) noexcept
 }
 
 /**
- * Forget what PlaceCorpse, the fall stop and the owner's posing knew of a copy, so a new copy under the same id starts afresh.
+ * Forget what PlaceCorpse, its land asks, the fall stop and the owner's posing knew of a copy, so a new copy under the same id starts afresh.
  *
  * @param aFormId The copy.
  */
 void ForgetCorpse(const uint32_t aFormId) noexcept
 {
     s_placedCorpses.erase(aFormId);
+    {
+        std::scoped_lock lock(s_landAsksLock);
+        s_landAsks.erase(aFormId);
+    }
     FallStop::Forget(aFormId);
     std::scoped_lock lock(s_bodyPosedLock);
     s_bodyPosedByOwnerAt.erase(aFormId);
@@ -4865,6 +4993,8 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
 
     // The same 64 units as the reference: a settled ragdoll is not pulled around every frame.
     if (cApart <= 64.f)
+        return false;
+    if (IsWantedUnderGround(apActor, placed, acWanted, cRagdollRoot))
         return false;
 
     // The owner's corpse is somewhere else now: a new place, new tries.
