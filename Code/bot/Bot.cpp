@@ -59,7 +59,9 @@
 #include <Messages/PlayerDownedRequest.h>
 #include <Messages/ReviveRequest.h>
 #include <Messages/CurseGiftRequest.h>
+#include <Messages/CursesToGiveRequest.h>
 #include <Messages/NotifyCurseGift.h>
+#include <Messages/NotifyCursesToGive.h>
 #include <Messages/AddTargetRequest.h>
 #include <Messages/ProjectileLaunchRequest.h>
 #include <Messages/SpellCastRequest.h>
@@ -1702,6 +1704,14 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         return;
     }
 
+    // Which curses another player can pass on, as their game said.
+    if (opcode == NotifyCursesToGive::Opcode)
+    {
+        const auto& message = static_cast<const NotifyCursesToGive&>(acMessage);
+        spdlog::info("CurseGift: player {} can pass on: {}", message.PlayerId, DescribeCurseGiftSet(message.Curses));
+        return;
+    }
+
     // A player's downed state, as the server tells the party: what `downstate`, `respawnpoint` and `refused` assert.
     if (opcode == NotifyDownedState::Opcode)
     {
@@ -2664,9 +2674,26 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
     }
 
     // "curse ask|accept|decline other|<player id> bite|lordbite|blood": this bot asks that player for a curse, or answers their ask, as the menu's player list does.
+    // "curse offer none|<bite|lordbite|blood ...>": this bot tells which curses it can pass on, as a player's game does when that changes.
     if (name == "curse")
     {
         static constexpr std::array<const char*, 3> cKinds{"bite", "lordbite", "blood"};
+        if (!args.empty() && args[0] == "offer")
+        {
+            CursesToGiveRequest request{};
+            for (size_t i = 1; i < args.size(); ++i)
+            {
+                const auto cKind = std::find(cKinds.begin(), cKinds.end(), args[i]);
+                if (cKind != cKinds.end())
+                    request.Curses |= CurseGiftBit(static_cast<CurseGift>(cKind - cKinds.begin()));
+                else if (args[i] != "none")
+                    spdlog::error("[script] curse offer takes none or bite, lordbite and blood, not '{}'", args[i]);
+            }
+            SendMsg(request);
+            spdlog::info("[script] curse offer sent: {}", DescribeCurseGiftSet(request.Curses));
+            return true;
+        }
+
         static constexpr std::array<const char*, 3> cSteps{"ask", "accept", "decline"};
         static constexpr std::array<CurseGiftStep, 3> cStepValues{CurseGiftStep::kAsk, CurseGiftStep::kAccepted, CurseGiftStep::kDeclined};
         static constexpr const char* cUsage = "[script] curse needs ask|accept|decline, 'other' or a hex player id, and bite|lordbite|blood";

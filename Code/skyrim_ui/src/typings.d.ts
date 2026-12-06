@@ -104,6 +104,12 @@ declare namespace SkyrimTogetherTypes {
   /** An ask for this player's curse no longer waits. */
   type CurseGiftEndedCallback = (askerId: number) => void;
 
+  /** The curses another player can pass on now; bit n stands for the client's CurseGift value n. */
+  type CursesToGiveCallback = (playerId: number, curses: number) => void;
+
+  /** The curses this player may take now; bit n stands for the client's CurseGift value n. */
+  type CursesToTakeCallback = (curses: number) => void;
+
   /** The launcher's launcher.json as it is, or an empty text once the file is gone. */
   type LauncherStateCallback = (text: string) => void;
 
@@ -245,6 +251,16 @@ interface SkyrimTogether {
   on(
     event: 'curseGiftEnded',
     callback: SkyrimTogetherTypes.CurseGiftEndedCallback,
+  ): void;
+
+  on(
+    event: 'cursesToGive',
+    callback: SkyrimTogetherTypes.CursesToGiveCallback,
+  ): void;
+
+  on(
+    event: 'cursesToTake',
+    callback: SkyrimTogetherTypes.CursesToTakeCallback,
   ): void;
 
   /** Add listener to when the urSovngarde launcher's state changes. */
@@ -403,6 +419,16 @@ interface SkyrimTogether {
   off(
     event: 'curseGiftEnded',
     callback?: SkyrimTogetherTypes.CurseGiftEndedCallback,
+  ): void;
+
+  off(
+    event: 'cursesToGive',
+    callback?: SkyrimTogetherTypes.CursesToGiveCallback,
+  ): void;
+
+  off(
+    event: 'cursesToTake',
+    callback?: SkyrimTogetherTypes.CursesToTakeCallback,
   ): void;
 
   off(

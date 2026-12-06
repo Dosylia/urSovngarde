@@ -77,6 +77,7 @@ enum ClientOpcode : unsigned char
     kRequestTimeSkip,
     kRequestCombatState,
     kCurseGiftRequest,
+    kCursesToGiveRequest,
     kClientOpcodeMax
 };
 
@@ -155,5 +156,6 @@ enum ServerOpcode : unsigned char
     kNotifyPlayerName,
     kNotifyTimeSkip,
     kNotifyCurseGift,
+    kNotifyCursesToGive,
     kServerOpcodeMax
 };

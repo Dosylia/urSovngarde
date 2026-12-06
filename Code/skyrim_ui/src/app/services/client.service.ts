@@ -64,6 +64,12 @@ export class ClientService implements OnDestroy {
   /** An ask for this player's curse no longer waits. */
   public curseGiftEndedChange = new Subject<number>();
 
+  /** The curses another player can pass on now, as bits of the client's CurseGift values. */
+  public cursesToGiveChange = new Subject<{ playerId: number; curses: number }>();
+
+  /** The curses this player may take now, as bits of the client's CurseGift values. */
+  public cursesToTakeChange = new Subject<number>();
+
   /** Disconnect player to server change. */
   public playerDisconnectedChange = new Subject<Player>();
 
@@ -167,6 +173,12 @@ export class ClientService implements OnDestroy {
     skyrimtogether.on('curseGiftEnded', (askerId: number) =>
       this.zone.run(() => this.curseGiftEndedChange.next(askerId)),
     );
+    skyrimtogether.on('cursesToGive', (playerId: number, curses: number) =>
+      this.zone.run(() => this.cursesToGiveChange.next({ playerId, curses })),
+    );
+    skyrimtogether.on('cursesToTake', (curses: number) =>
+      this.zone.run(() => this.cursesToTakeChange.next(curses)),
+    );
   }
 
   /**
@@ -203,6 +215,8 @@ export class ClientService implements OnDestroy {
     skyrimtogether.off('partyInviteReceived');
     skyrimtogether.off('curseGiftAsked');
     skyrimtogether.off('curseGiftEnded');
+    skyrimtogether.off('cursesToGive');
+    skyrimtogether.off('cursesToTake');
   }
 
   /**

@@ -4,18 +4,22 @@
 
 struct World;
 struct TransportService;
+struct UpdateEvent;
+struct ConnectedEvent;
 struct DisconnectedEvent;
 struct NotifyCurseGift;
+struct NotifyCursesToGive;
 
 /**
  * Passing vampirism or lycanthropy between players: a player asks another from the player list, the other accepts, and the asker's own game gives the curse to its player.
  * The giver's game checks that its player has the curse to pass on; the asker's game checks that its player may take it, when asking and again when it arrives.
  * What it gives is what the game itself gives: Sanguinare Vampiris (the game then turns the player in three days), the Vampire Lord power, or the Beast Form power.
+ * The menu offers only the asks that can work: each game tells the others which curses its player can pass on, and its own menu which ones its player may take.
  */
 struct CurseGiftService
 {
     /**
-     * Listen for the server's curse messages and for the end of the connection.
+     * Listen for the server's curse messages, the game's updates, and the start and end of the connection.
      *
      * @param aWorld The client's world.
      * @param aDispatcher Where the client's events and the server's messages arrive.
@@ -53,6 +57,27 @@ protected:
     void OnNotifyCurseGift(const NotifyCurseGift& acMessage) noexcept;
 
     /**
+     * Show in the menu which curses another player can pass on now.
+     *
+     * @param acMessage The server's message.
+     */
+    void OnNotifyCursesToGive(const NotifyCursesToGive& acMessage) noexcept;
+
+    /**
+     * Once a second, report what this player's curses allow (ReportCurses).
+     *
+     * @param acEvent Unused.
+     */
+    void OnUpdate(const UpdateEvent& acEvent) noexcept;
+
+    /**
+     * Have the next report tell the server and the menu again: the server starts each connection knowing nothing of this player's curses.
+     *
+     * @param acEvent Unused.
+     */
+    void OnConnected(const ConnectedEvent& acEvent) noexcept;
+
+    /**
      * Forget every ask, which the server forgets too.
      *
      * @param acEvent Unused.
@@ -77,6 +102,11 @@ private:
      * @return What the player carries; nothing when there is no player.
      */
     CurseState::Curses ReadCurses() const noexcept;
+
+    /**
+     * Tell the server which curses this player can pass on, and the menu which ones this player may take, each when it changed.
+     */
+    void ReportCurses() noexcept;
 
     /**
      * Keep an ask for this player's curse for the menu, or answer it at once when this player has no such curse.
@@ -128,6 +158,22 @@ private:
     void HideAskInMenu(uint32_t aAskerId) const noexcept;
 
     /**
+     * Tell the menu which curses another player can pass on: its row offers the asks for those this player may take.
+     *
+     * @param aPlayerId Player id of the other player.
+     * @param aCurses The curses.
+     */
+    void ShowCursesToGiveInMenu(uint32_t aPlayerId, CurseGiftSet aCurses) const noexcept;
+
+    /**
+     * Tell the menu which curses this player may take: no row offers an ask for another one.
+     *
+     * @param aCurses The curses.
+     * @return False when there is no menu to tell.
+     */
+    bool ShowCursesToTakeInMenu(CurseGiftSet aCurses) const noexcept;
+
+    /**
      * Find another player's name.
      *
      * @param aPlayerId Player id.
@@ -141,7 +187,16 @@ private:
     std::optional<OwnAsk> m_ownAsk;
     //! The curse each asker asked this player for, by the asker's player id; the server tells when an answer comes too late.
     Map<uint32_t, CurseGift> m_asksHere;
+    //! When ReportCurses runs next.
+    Clock::time_point m_nextReport{};
+    //! The curses the server was last told this player can pass on in this connection.
+    CurseGiftSet m_toGiveSent{};
+    //! The curses the menu was last told this player may take; none before it was told.
+    std::optional<CurseGiftSet> m_toTakeShown;
 
     entt::scoped_connection m_curseGiftConnection;
+    entt::scoped_connection m_cursesToGiveConnection;
+    entt::scoped_connection m_updateConnection;
+    entt::scoped_connection m_connectedConnection;
     entt::scoped_connection m_disconnectedConnection;
 };

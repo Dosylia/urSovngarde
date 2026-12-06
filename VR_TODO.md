@@ -28,14 +28,16 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
 
-- **Passing vampirism or lycanthropy, and a new vampire's look (T-268; a protocol change: every player and the server need the build with the T-268 commit).** Not seen in play.
+- **Passing vampirism or lycanthropy, and a new vampire's look (T-268; a protocol change: every player and the server need the build with all T-268 commits, `TPProcess.exe` and the menu page too).** Not seen in play.
   Look: one player becomes a vampire (`player.setrace NordRaceVampire` in the console, or the three days of Sanguinare Vampiris), then is cured; the other player sees the vampire's face, then the old one, with no reload.
   In the changing player's log: `PlayerService: the player's race changed from ... to ...; sending their look so the others rebuild their copy`; in the server log `Respawn: player N's character ... sent a new look`.
-  Gift: stand next to each other (about 7 m at most); the asker opens the menu's player list and presses `Ask for a bite`, `Ask for a Lord's bite` or `Ask for beast blood` on the other player's row.
+  Gift: stand next to each other (about 7 m at most); the asker opens the menu's player list and presses an ask on the other player's row.
+  A row offers only the asks that can work: `Ask for a bite` from a vampire to a player with no curse, `Ask for a Lord's bite` from a Vampire Lord to a vampire, `Ask for beast blood` from a werewolf to a player with no curse; none while either player is dead or the host's switch is off.
   The giver sees a line in the headset and, in the same row, `Give your ...` and `Refuse`; after `Give`, the asker's game shows the game's own notice of the new disease or power.
-  Try the refusals too: a werewolf asking for a bite, a vampire asking for beast blood, a Lord's bite for someone who is not a vampire yet, a giver without the curse; each is refused with a line saying why.
-  In the server log every ask and answer is one `CurseGift:` line; in each game's log `CurseGift: player N gave ...; spell ... added` or why not.
-  Rig: `live-race-look` red on the build without the fix, ok with it; `live-curse-gift` ok (the giver's half only: the rig cannot press the menu's buttons).
+  Watch the rows change within about two seconds when a player becomes a werewolf or a vampire, or is cured; too far apart, or a second ask while one waits, is still refused after pressing, with a line saying why.
+  In the server log every ask and answer is one `CurseGift:` line, and `CurseGift: player N '...' can pass on: ...` when a player's curses change; in each game's log `CurseGift: player N gave ...; spell ... added` or why not.
+  Rig: `live-race-look` red on the build without the fix, ok with it; `live-curse-gift` ok (the giver's game answers by itself); `live-curse-buttons` ok 20/20 on build 467f85f (the rows, an ask and a Give pressed in the menu page), red on b4d1bba (without the two menu fixes below).
+  The first T-268 commit (69889fbb) alone has dead ask and answer buttons (the page could not call the game, and an ask that came before the list was first opened never showed): play only with the later T-268 commits too.
   Off switch for the host: `bEnableCurseGifts` under `[Gameplay]` in the server's ini (on by default).
 - **NPC presence report, step 1 (a protocol change: every player and the server need the same new build).** Nothing to do in play: fight NPCs as usual, ideally three or four players at a bandit camp.
   Each game tells the server every 2 s which NPCs it has loaded, as its own, a copy or a stand-in; nothing about ownership changes yet. Afterwards read the server log:
@@ -1338,9 +1340,6 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 
 ### Design questions and features
 
-- [ ] **Passing a curse: show only the buttons that can work (T-268 follow-up; a protocol change).** Today every player row shows all three ask buttons, and the checks run after pressing: the asker's game cannot know which curses the other player carries.
-  Each game would tell the server which curses its player carries when that changes (three yes/no values, the same way a player's level reaches the player list), and the menu would hide an ask for a curse the other player lacks, one this player cannot take, and all three when either player is dead or the host's `bEnableCurseGifts` is off.
-  "Too far apart" and "an ask already waits" stay messages after pressing, since they change while walking; the checks after pressing stay as a safety net. About half a day and a rig run.
 - [ ] **NPCs popping in: which world wins** The spawn path re-enables an NPC the other game has active and moves it here (`Disabled actor is being
       re-enabled`, up to 10-30). The two games' worlds disagree: one game's quest scripts put a group away while the other still had it. A game
       that refused would have NPCs it cannot see attacking its player. A design question, not a bug in that line.

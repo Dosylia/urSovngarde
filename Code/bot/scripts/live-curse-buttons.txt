@@ -1,0 +1,82 @@
+# Passing a curse between players, from the menu: a row of the player list offers only the asks that can work, its ask button gets the curse, and its Give button passes one on.
+#
+#   python Tools\VR\live-check.py live-curse-buttons
+#
+# The bot says which curses it can pass on, as a player's game does; the rig game's menu page is read and clicked over CEF's debugging port.
+# The page is hidden on the rig, so a closed popup stays in it marked __ng_removed: the page lines look only at the open player list.
+# The bot stands about 200 units from the player, within the server's reach for an ask.
+log live curse buttons
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO papyrus Actor RemoveSpell 14 92C48
+log DO papyrus Actor RemoveSpell 14 B8780
+wait 2
+log REQUIRE papyrus Actor HasSpell 14 92C48 is false
+log REQUIRE papyrus Actor HasSpell 14 B8780 is false
+log DO page Array.from(document.querySelectorAll('.app-root-menu button')).find(b => b.querySelector('.menu-button-text')?.textContent.trim().startsWith('Players')).click()
+wait 2
+
+log -- the bot can pass on no curse: its row offers no ask
+log CHECK page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); const row = list?.querySelector('tbody tr'); return row ? Array.from(row.querySelectorAll('button')).filter(b => !b.__ng_removed).map(b => b.textContent.trim()).filter(t => t.startsWith('Ask for')).join('|') : null; })() is ""
+
+log -- the bot can pass on a bite and a werewolf's blood: the row offers both to a player with no curse
+log DO logmark
+curse offer bite blood
+wait 3
+log CHECK server logged CurseGift: player \d+ '.*' can pass on: a vampire's bite, a werewolf's blood
+log CHECK logged CurseGift: player \d+ can pass on: a vampire's bite, a werewolf's blood
+log CHECK page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); const row = list?.querySelector('tbody tr'); return row ? Array.from(row.querySelectorAll('button')).filter(b => !b.__ng_removed).map(b => b.textContent.trim()).filter(t => t.startsWith('Ask for')).join('|') : null; })() is "Ask for a bite|Ask for beast blood"
+
+log -- the player becomes a werewolf: the bot hears so, and the row offers nothing (no bite for a werewolf, no blood they have)
+log DO logmark
+log DO papyrus Actor AddSpell 14 92C48 b:false
+wait 3
+log CHECK logged CurseGift: this player can now pass on: a werewolf's blood
+log CHECK server logged CurseGift: player \d+ '.*' can pass on: a werewolf's blood
+log CHECK bot logged CurseGift: player \d+ can pass on: a werewolf's blood
+log CHECK page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); const row = list?.querySelector('tbody tr'); return row ? Array.from(row.querySelectorAll('button')).filter(b => !b.__ng_removed).map(b => b.textContent.trim()).filter(t => t.startsWith('Ask for')).join('|') : null; })() is ""
+
+log -- cured again: the bot hears so, and both asks are back
+log DO logmark
+log DO papyrus Actor RemoveSpell 14 92C48
+wait 3
+log CHECK server logged CurseGift: player \d+ '.*' can pass on: none
+log CHECK bot logged CurseGift: player \d+ can pass on: none
+log CHECK page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); const row = list?.querySelector('tbody tr'); return row ? Array.from(row.querySelectorAll('button')).filter(b => !b.__ng_removed).map(b => b.textContent.trim()).filter(t => t.startsWith('Ask for')).join('|') : null; })() is "Ask for a bite|Ask for beast blood"
+
+log -- the row's button asks the bot, the bot agrees, and the player's own game gives Beast Form
+log DO logmark
+log DO page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); Array.from(list.querySelectorAll('tbody tr button')).find(b => !b.__ng_removed && b.textContent.trim() === 'Ask for beast blood').click(); })()
+wait 3
+log CHECK bot logged CurseGift: player \d+ sent 'asked' about a werewolf's blood
+curse accept other blood
+wait 3
+log CHECK logged CurseGift: player \d+ gave a werewolf's blood; spell 92C48 added
+log CHECK papyrus Actor HasSpell 14 92C48 is true
+
+log -- the bot asks for the player's Beast Form while the player list is closed: once it opens, the row offers the answer, and Give passes it on
+log DO page Array.from(document.querySelectorAll('app-popup[data-popup=playerManager]')).find(p => !p.__ng_removed).querySelector('app-player-manager .actions button').click()
+wait 1
+curse ask other blood
+wait 3
+log DO page Array.from(document.querySelectorAll('.app-root-menu button')).find(b => b.querySelector('.menu-button-text')?.textContent.trim().startsWith('Players')).click()
+wait 2
+log CHECK page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); const row = list?.querySelector('tbody tr'); return row ? Array.from(row.querySelectorAll('button')).filter(b => !b.__ng_removed).map(b => b.textContent.trim()).filter(t => t.startsWith('Give your') || t === 'Refuse').join('|') : null; })() is "Give your beast blood|Refuse"
+log DO logmark
+log DO page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); Array.from(list.querySelectorAll('tbody tr button')).find(b => !b.__ng_removed && b.textContent.trim() === 'Give your beast blood').click(); })()
+wait 3
+log CHECK logged CurseGift: answered player \d+'s ask for a werewolf's blood: accepted
+log CHECK bot logged CurseGift: player \d+ sent 'accepted' about a werewolf's blood
+
+log -- the bot can pass on nothing, and the player has no curse again: the row offers no ask
+log DO papyrus Actor RemoveSpell 14 92C48
+curse offer none
+wait 3
+log CHECK page (() => { const list = Array.from(document.querySelectorAll('app-popup[data-popup=playerManager] app-player-list')).find(l => !l.closest('app-popup').__ng_removed); const row = list?.querySelector('tbody tr'); return row ? Array.from(row.querySelectorAll('button')).filter(b => !b.__ng_removed).map(b => b.textContent.trim()).filter(t => t.startsWith('Ask for')).join('|') : null; })() is ""
+log DO page Array.from(document.querySelectorAll('app-popup[data-popup=playerManager]')).find(p => !p.__ng_removed).querySelector('app-player-manager .actions button').click()
+wait 1
+log CHECK game alive
+log done
+stop

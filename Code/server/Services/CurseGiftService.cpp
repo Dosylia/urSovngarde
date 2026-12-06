@@ -1,12 +1,16 @@
 #include <Services/CurseGiftService.h>
 
 #include <World.h>
+#include <GameServer.h>
 #include <Setting.h>
 #include <Game/PlayerPlace.h>
+#include <Events/PlayerJoinEvent.h>
 #include <Events/PlayerLeaveEvent.h>
 
 #include <Messages/CurseGiftRequest.h>
+#include <Messages/CursesToGiveRequest.h>
 #include <Messages/NotifyCurseGift.h>
+#include <Messages/NotifyCursesToGive.h>
 
 namespace
 {
@@ -27,10 +31,26 @@ std::string DescribeApart(const CurseGiftRules::AskCheck& acCheck) noexcept
         return "in different places";
     return fmt::format("{:.0f} units apart", acCheck.Distance);
 }
+
+/**
+ * Make the message that tells the others which curses a player can pass on.
+ * It says none while the server's setting is off, so that no menu offers an ask the server would refuse.
+ *
+ * @param aPlayerId Player id of the player who can pass them on.
+ * @param aCurses The curses that player's game named.
+ * @return The message.
+ */
+NotifyCursesToGive MakeCursesToGiveNotice(const uint32_t aPlayerId, const CurseGiftSet aCurses) noexcept
+{
+    NotifyCursesToGive notify{};
+    notify.PlayerId = aPlayerId;
+    notify.Curses = bEnableCurseGifts ? aCurses : CurseGiftSet{};
+    return notify;
+}
 } // namespace
 
 /**
- * Listen for curse messages and for players who leave.
+ * Listen for curse messages and for players who join or leave.
  *
  * @param aWorld The server's world.
  * @param aDispatcher Where the server's events and messages arrive.
@@ -38,6 +58,8 @@ std::string DescribeApart(const CurseGiftRules::AskCheck& acCheck) noexcept
 CurseGiftService::CurseGiftService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
     : m_world(aWorld)
     , m_curseGiftConnection(aDispatcher.sink<PacketEvent<CurseGiftRequest>>().connect<&CurseGiftService::OnCurseGift>(this))
+    , m_cursesToGiveConnection(aDispatcher.sink<PacketEvent<CursesToGiveRequest>>().connect<&CurseGiftService::OnCursesToGive>(this))
+    , m_joinConnection(aDispatcher.sink<PlayerJoinEvent>().connect<&CurseGiftService::OnPlayerJoin>(this))
     , m_leaveConnection(aDispatcher.sink<PlayerLeaveEvent>().connect<&CurseGiftService::OnPlayerLeave>(this))
 {
 }
@@ -58,14 +80,46 @@ void CurseGiftService::OnCurseGift(const PacketEvent<CurseGiftRequest>& acMessag
 }
 
 /**
- * Drop every ask the leaving player made or was asked.
+ * Keep the curses a player can pass on now, and tell the other players.
+ *
+ * @param acMessage The player's set and the player who sent it.
+ */
+void CurseGiftService::OnCursesToGive(const PacketEvent<CursesToGiveRequest>& acMessage) noexcept
+{
+    Player* pPlayer = acMessage.pPlayer;
+    const CurseGiftSet cCurses = acMessage.Packet.Curses & cAllCurseGifts;
+    m_cursesToGive[pPlayer->GetId()] = cCurses;
+    spdlog::info("CurseGift: player {} '{}' can pass on: {}", pPlayer->GetId(), pPlayer->GetUsername().c_str(), DescribeCurseGiftSet(cCurses));
+
+    GameServer::Get()->SendToPlayers(MakeCursesToGiveNotice(pPlayer->GetId(), cCurses), pPlayer);
+}
+
+/**
+ * Tell a player who joins which curses each player already there can pass on.
+ *
+ * @param acEvent Names the player who joined.
+ */
+void CurseGiftService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
+{
+    for (const auto& [playerId, curses] : m_cursesToGive)
+    {
+        if (curses != 0)
+            acEvent.pPlayer->Send(MakeCursesToGiveNotice(playerId, curses));
+    }
+}
+
+/**
+ * Drop every ask the leaving player made or was asked, and the curses they could pass on.
  *
  * @param acEvent Names the player who left.
  */
 void CurseGiftService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) noexcept
 {
-    if (acEvent.pPlayer)
-        m_asks.Forget(acEvent.pPlayer->GetId());
+    if (!acEvent.pPlayer)
+        return;
+
+    m_asks.Forget(acEvent.pPlayer->GetId());
+    m_cursesToGive.erase(acEvent.pPlayer->GetId());
 }
 
 /**

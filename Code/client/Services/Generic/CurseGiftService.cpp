@@ -3,10 +3,14 @@
 #include <World.h>
 #include <Utils.h>
 
+#include <Events/UpdateEvent.h>
+#include <Events/ConnectedEvent.h>
 #include <Events/DisconnectedEvent.h>
 
 #include <Messages/CurseGiftRequest.h>
+#include <Messages/CursesToGiveRequest.h>
 #include <Messages/NotifyCurseGift.h>
+#include <Messages/NotifyCursesToGive.h>
 
 #include <Services/OverlayService.h>
 #include <Services/PartyService.h>
@@ -23,6 +27,8 @@ constexpr uint32_t cSanguinareVampiris = 0xB8780;
 constexpr uint32_t cVampireLordPower = 0x200283B;
 // Skyrim.esm's WerewolfChange: the Beast Form power.
 constexpr uint32_t cBeastFormPower = 0x92C48;
+// How often the player's curses are read again: a gift, a quest, a cure or a death shows in the menus within that time.
+constexpr std::chrono::seconds cReportInterval{1};
 
 /**
  * Find the spell form that carries a curse.
@@ -80,7 +86,7 @@ const char* DescribeEnd(const CurseGiftStep aStep) noexcept
 } // namespace
 
 /**
- * Listen for the server's curse messages and for the end of the connection.
+ * Listen for the server's curse messages, the game's updates, and the start and end of the connection.
  *
  * @param aWorld The client's world.
  * @param aDispatcher Where the client's events and the server's messages arrive.
@@ -90,6 +96,9 @@ CurseGiftService::CurseGiftService(World& aWorld, entt::dispatcher& aDispatcher,
     : m_world(aWorld)
     , m_transport(aTransport)
     , m_curseGiftConnection(aDispatcher.sink<NotifyCurseGift>().connect<&CurseGiftService::OnNotifyCurseGift>(this))
+    , m_cursesToGiveConnection(aDispatcher.sink<NotifyCursesToGive>().connect<&CurseGiftService::OnNotifyCursesToGive>(this))
+    , m_updateConnection(aDispatcher.sink<UpdateEvent>().connect<&CurseGiftService::OnUpdate>(this))
+    , m_connectedConnection(aDispatcher.sink<ConnectedEvent>().connect<&CurseGiftService::OnConnected>(this))
     , m_disconnectedConnection(aDispatcher.sink<DisconnectedEvent>().connect<&CurseGiftService::OnDisconnected>(this))
 {
 }
@@ -183,6 +192,43 @@ void CurseGiftService::OnNotifyCurseGift(const NotifyCurseGift& acMessage) noexc
 }
 
 /**
+ * Show in the menu which curses another player can pass on now.
+ *
+ * @param acMessage The server's message.
+ */
+void CurseGiftService::OnNotifyCursesToGive(const NotifyCursesToGive& acMessage) noexcept
+{
+    spdlog::info("CurseGift: player {} can pass on: {}", acMessage.PlayerId, DescribeCurseGiftSet(acMessage.Curses));
+    ShowCursesToGiveInMenu(acMessage.PlayerId, acMessage.Curses);
+}
+
+/**
+ * Once a second, report what this player's curses allow (ReportCurses).
+ *
+ * @param acEvent Unused.
+ */
+void CurseGiftService::OnUpdate(const UpdateEvent&) noexcept
+{
+    const auto cNow = Clock::now();
+    if (cNow < m_nextReport)
+        return;
+
+    m_nextReport = cNow + cReportInterval;
+    ReportCurses();
+}
+
+/**
+ * Have the next report tell the server and the menu again: the server starts each connection knowing nothing of this player's curses.
+ *
+ * @param acEvent Unused.
+ */
+void CurseGiftService::OnConnected(const ConnectedEvent&) noexcept
+{
+    m_toGiveSent = 0;
+    m_toTakeShown.reset();
+}
+
+/**
  * Forget every ask, which the server forgets too.
  *
  * @param acEvent Unused.
@@ -213,6 +259,30 @@ CurseState::Curses CurseGiftService::ReadCurses() const noexcept
     curses.Sanguinare = pPlayer->HasSpell(FindCurseSpell(cSanguinareVampiris));
     curses.Dead = pPlayer->IsDead();
     return curses;
+}
+
+/**
+ * Tell the server which curses this player can pass on, and the menu which ones this player may take, each when it changed.
+ */
+void CurseGiftService::ReportCurses() noexcept
+{
+    if (!m_transport.IsOnline())
+        return;
+
+    const CurseState::Curses cCurses = ReadCurses();
+    const CurseGiftSet cToGive = CurseState::CursesToGive(cCurses);
+    if (cToGive != m_toGiveSent)
+    {
+        CursesToGiveRequest request{};
+        request.Curses = cToGive;
+        m_transport.Send(request);
+        m_toGiveSent = cToGive;
+        spdlog::info("CurseGift: this player can now pass on: {}", DescribeCurseGiftSet(cToGive));
+    }
+
+    const CurseGiftSet cToTake = CurseState::CursesToTake(cCurses);
+    if (cToTake != m_toTakeShown && ShowCursesToTakeInMenu(cToTake))
+        m_toTakeShown = cToTake;
 }
 
 /**
@@ -340,6 +410,42 @@ void CurseGiftService::HideAskInMenu(const uint32_t aAskerId) const noexcept
     auto pArguments = CefListValue::Create();
     pArguments->SetInt(0, static_cast<int>(aAskerId));
     pOverlay->ExecuteAsync("curseGiftEnded", pArguments);
+}
+
+/**
+ * Tell the menu which curses another player can pass on: its row offers the asks for those this player may take.
+ *
+ * @param aPlayerId Player id of the other player.
+ * @param aCurses The curses.
+ */
+void CurseGiftService::ShowCursesToGiveInMenu(const uint32_t aPlayerId, const CurseGiftSet aCurses) const noexcept
+{
+    OverlayApp* pOverlay = m_world.GetOverlayService().GetOverlayApp();
+    if (!pOverlay)
+        return;
+
+    auto pArguments = CefListValue::Create();
+    pArguments->SetInt(0, static_cast<int>(aPlayerId));
+    pArguments->SetInt(1, aCurses);
+    pOverlay->ExecuteAsync("cursesToGive", pArguments);
+}
+
+/**
+ * Tell the menu which curses this player may take: no row offers an ask for another one.
+ *
+ * @param aCurses The curses.
+ * @return False when there is no menu to tell.
+ */
+bool CurseGiftService::ShowCursesToTakeInMenu(const CurseGiftSet aCurses) const noexcept
+{
+    OverlayApp* pOverlay = m_world.GetOverlayService().GetOverlayApp();
+    if (!pOverlay)
+        return false;
+
+    auto pArguments = CefListValue::Create();
+    pArguments->SetInt(0, aCurses);
+    pOverlay->ExecuteAsync("cursesToTake", pArguments);
+    return true;
 }
 
 /**

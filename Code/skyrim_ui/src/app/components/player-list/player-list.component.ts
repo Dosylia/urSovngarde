@@ -2,7 +2,11 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { combineLatest, Observable, pluck, ReplaySubject, share } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { ClientService } from 'src/app/services/client.service';
-import { CurseGift, CurseGiftService } from 'src/app/services/curse-gift.service';
+import {
+  askableCurses,
+  CurseGift,
+  CurseGiftService,
+} from 'src/app/services/curse-gift.service';
 import { GroupService } from 'src/app/services/group.service';
 import { PlayerListService } from 'src/app/services/player-list.service';
 import { SettingService } from 'src/app/services/setting.service';
@@ -16,7 +20,13 @@ import { Player } from '../../models/player';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PlayerListComponent {
-  playerList$: Observable<(Player & { isMember: boolean; curseAsk?: CurseGift })[]>;
+  playerList$: Observable<
+    (Player & {
+      isMember: boolean;
+      curseAsk?: CurseGift;
+      askableCurses: CurseGift[];
+    })[]
+  >;
   readonly curseGift = CurseGift;
   playerListLength$: Observable<number>;
   isPartyLeader$: Observable<boolean>;
@@ -35,8 +45,10 @@ export class PlayerListComponent {
       this.playerListService.playerList.asObservable().pipe(pluck('players')),
       this.groupService.group.asObservable().pipe(pluck('members')),
       this.curseGiftService.asks.asObservable(),
+      this.curseGiftService.toGive.asObservable(),
+      this.curseGiftService.toTake.asObservable(),
     ]).pipe(
-      map(([players, members, curseAsks]) => {
+      map(([players, members, curseAsks, toGive, toTake]) => {
         if (!players) {
           return [];
         }
@@ -44,6 +56,7 @@ export class PlayerListComponent {
           ...player,
           isMember: members.includes(player.id),
           curseAsk: curseAsks.get(player.id),
+          askableCurses: askableCurses(toGive.get(player.id) ?? 0, toTake),
         }));
       }),
       share({
@@ -70,7 +83,7 @@ export class PlayerListComponent {
     this.playerListService.sendPartyInvite(inviteeId);
   }
 
-  /** Ask that player for a curse; the game checks whether this player may take it. */
+  /** Ask that player for a curse; the row offers only the asks the games allow, and the game checks again. */
   public askCurse(giverId: number, kind: CurseGift) {
     this.curseGiftService.ask(giverId, kind);
   }

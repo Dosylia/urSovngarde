@@ -46,18 +46,21 @@
             </button>
             <ng-container *ngIf="player.curseAsk === undefined; else curseAnswer">
               <button
+                *ngIf="player.askableCurses.includes(curseGift.VampireBite)"
                 class="menu-button compact"
                 (click)="askCurse(player.id, curseGift.VampireBite)"
               >
                 {{ 'COMPONENT.PARTY_LIST.ASK_VAMPIRE_BITE' | transloco }}
               </button>
               <button
+                *ngIf="player.askableCurses.includes(curseGift.VampireLordBite)"
                 class="menu-button compact"
                 (click)="askCurse(player.id, curseGift.VampireLordBite)"
               >
                 {{ 'COMPONENT.PARTY_LIST.ASK_VAMPIRE_LORD_BITE' | transloco }}
               </button>
               <button
+                *ngIf="player.askableCurses.includes(curseGift.WerewolfBlood)"
                 class="menu-button compact"
                 (click)="askCurse(player.id, curseGift.WerewolfBlood)"
               >

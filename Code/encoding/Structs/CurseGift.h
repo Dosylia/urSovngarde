@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 #include <TiltedCore/Buffer.hpp>
 
@@ -13,6 +14,23 @@ enum class CurseGift : uint8_t
     kWerewolfBlood,   //!< The Beast Form power.
     kCount,
 };
+
+//! A set of curses, in CursesToGiveRequest and NotifyCursesToGive: bit n stands for the CurseGift of value n.
+using CurseGiftSet = uint8_t;
+
+//! Every curse there is, as a set.
+constexpr CurseGiftSet cAllCurseGifts = (1u << static_cast<uint8_t>(CurseGift::kCount)) - 1;
+
+/**
+ * Make the set that holds one curse.
+ *
+ * @param aKind The curse.
+ * @return The set with that curse alone.
+ */
+constexpr CurseGiftSet CurseGiftBit(const CurseGift aKind) noexcept
+{
+    return static_cast<CurseGiftSet>(1u << static_cast<uint8_t>(aKind));
+}
 
 //! How long an ask waits for the giver's answer.
 //! A player in a headset first has to open the menu to answer.
@@ -39,6 +57,14 @@ enum class CurseGiftStep : uint8_t
  * @return A short phrase such as "a vampire's bite".
  */
 const char* CurseGiftName(CurseGift aKind) noexcept;
+
+/**
+ * Name the curses of a set in words, for the logs.
+ *
+ * @param aCurses The set.
+ * @return The curses' names joined by commas, such as "a vampire's bite, a werewolf's blood", or "none".
+ */
+std::string DescribeCurseGiftSet(CurseGiftSet aCurses) noexcept;
 
 /**
  * Name a step in words, for the logs.

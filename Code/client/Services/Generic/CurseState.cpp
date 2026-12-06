@@ -66,6 +66,40 @@ Refusal CheckReceive(const CurseGift aKind, const Curses& acCurses) noexcept
 }
 
 /**
+ * List the curses this player can pass on now, for the other players' menus.
+ *
+ * @param acCurses What this player carries.
+ * @return Each curse CanGive allows.
+ */
+CurseGiftSet CursesToGive(const Curses& acCurses) noexcept
+{
+    CurseGiftSet curses{};
+    for (uint8_t kind = 0; kind < static_cast<uint8_t>(CurseGift::kCount); ++kind)
+    {
+        if (CanGive(static_cast<CurseGift>(kind), acCurses))
+            curses |= CurseGiftBit(static_cast<CurseGift>(kind));
+    }
+    return curses;
+}
+
+/**
+ * List the curses this player may take now, for this player's menu.
+ *
+ * @param acCurses What this player carries.
+ * @return Each curse CheckReceive allows.
+ */
+CurseGiftSet CursesToTake(const Curses& acCurses) noexcept
+{
+    CurseGiftSet curses{};
+    for (uint8_t kind = 0; kind < static_cast<uint8_t>(CurseGift::kCount); ++kind)
+    {
+        if (CheckReceive(static_cast<CurseGift>(kind), acCurses) == Refusal::kNone)
+            curses |= CurseGiftBit(static_cast<CurseGift>(kind));
+    }
+    return curses;
+}
+
+/**
  * Say why a curse cannot be taken, in words for the player.
  *
  * @param aRefusal The reason.

@@ -8,7 +8,9 @@
 #include <catch2/catch.hpp>
 
 #include <Messages/CurseGiftRequest.h>
+#include <Messages/CursesToGiveRequest.h>
 #include <Messages/NotifyCurseGift.h>
+#include <Messages/NotifyCursesToGive.h>
 
 #include <CurseGiftRules.h>
 #include <Services/CurseState.h>
@@ -48,6 +50,21 @@ TEST_CASE("the curse messages keep who, which curse and the step", "[curse]")
     notify.Kind = CurseGift::kWerewolfBlood;
     notify.Step = CurseGiftStep::kTooFar;
     REQUIRE(RoundTrip(notify) == notify);
+}
+
+TEST_CASE("the messages of what a player can pass on keep who and every curse", "[curse]")
+{
+    CursesToGiveRequest request{};
+    request.Curses = CurseGiftBit(CurseGift::kVampireBite) | CurseGiftBit(CurseGift::kVampireLordBite);
+    REQUIRE(RoundTrip(request) == request);
+
+    NotifyCursesToGive notify{};
+    notify.PlayerId = 0x1234;
+    notify.Curses = cAllCurseGifts;
+    REQUIRE(RoundTrip(notify) == notify);
+
+    REQUIRE(DescribeCurseGiftSet(0) == "none");
+    REQUIRE(DescribeCurseGiftSet(notify.Curses) == "a vampire's bite, a Vampire Lord's bite, a werewolf's blood");
 }
 
 TEST_CASE("the server passes an ask on only when allowed, near and to someone else", "[curse]")
@@ -177,4 +194,39 @@ TEST_CASE("a player never takes both curses, nor one they have, nor the Lord's b
     CurseState::Curses dead{};
     dead.Dead = true;
     REQUIRE(CheckReceive(CurseGift::kVampireBite, dead) == Refusal::kDead);
+}
+
+TEST_CASE("the menus offer only the asks that can work", "[curse]")
+{
+    using CurseState::CursesToGive;
+    using CurseState::CursesToTake;
+    const CurseGiftSet cBite = CurseGiftBit(CurseGift::kVampireBite);
+    const CurseGiftSet cLordBite = CurseGiftBit(CurseGift::kVampireLordBite);
+    const CurseGiftSet cBlood = CurseGiftBit(CurseGift::kWerewolfBlood);
+
+    const CurseState::Curses cMortal{};
+    REQUIRE(CursesToGive(cMortal) == 0);
+    REQUIRE(CursesToTake(cMortal) == (cBite | cBlood));
+
+    CurseState::Curses lord{};
+    lord.Vampire = true;
+    lord.VampireLord = true;
+    REQUIRE(CursesToGive(lord) == (cBite | cLordBite));
+    REQUIRE(CursesToTake(lord) == 0);
+
+    CurseState::Curses vampire{};
+    vampire.Vampire = true;
+    REQUIRE(CursesToTake(vampire) == cLordBite);
+
+    CurseState::Curses werewolf{};
+    werewolf.Werewolf = true;
+    REQUIRE(CursesToGive(werewolf) == cBlood);
+    REQUIRE(CursesToTake(werewolf) == 0);
+
+    // The dead give nothing and take nothing.
+    werewolf.Dead = true;
+    REQUIRE(CursesToGive(werewolf) == 0);
+    CurseState::Curses dead{};
+    dead.Dead = true;
+    REQUIRE(CursesToTake(dead) == 0);
 }

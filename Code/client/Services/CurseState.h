@@ -55,6 +55,22 @@ bool CanGive(CurseGift aKind, const Curses& acCurses) noexcept;
 Refusal CheckReceive(CurseGift aKind, const Curses& acCurses) noexcept;
 
 /**
+ * List the curses this player can pass on now, for the other players' menus.
+ *
+ * @param acCurses What this player carries.
+ * @return Each curse CanGive allows.
+ */
+CurseGiftSet CursesToGive(const Curses& acCurses) noexcept;
+
+/**
+ * List the curses this player may take now, for this player's menu.
+ *
+ * @param acCurses What this player carries.
+ * @return Each curse CheckReceive allows.
+ */
+CurseGiftSet CursesToTake(const Curses& acCurses) noexcept;
+
+/**
  * Say why a curse cannot be taken, in words for the player.
  *
  * @param aRefusal The reason.

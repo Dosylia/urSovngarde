@@ -83,6 +83,8 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
           this.emit('triggerError', JSON.stringify(error));
         } else {
           this.emit('setLocalPlayerId', (this.localPlayerId = nextPlayerId++));
+          // A player with no curse may take a vampire's bite or a werewolf's blood (bits 0 and 2).
+          this.emit('cursesToTake', 0b101);
         }
         for (const player of playerStore.query(getAllEntities())) {
           this.emit(
@@ -93,6 +95,8 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
             player.cellName,
           );
           this.emit('setPlayer3dLoaded', player.id, player.health);
+          // Every other player can pass on every curse, so the rows show the asks this player may make.
+          this.emit('cursesToGive', player.id, 0b111);
         }
       }, host === 't-slow' ? 8000 : 250);
     }

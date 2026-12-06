@@ -68,6 +68,7 @@
 #include <Messages/NotifyArrowNocked.h>
 #include <Messages/NotifyDownedState.h>
 #include <Messages/NotifyCurseGift.h>
+#include <Messages/NotifyCursesToGive.h>
 #include <Messages/NotifyActionEvents.h>
 #include <Messages/NotifyHourMove.h>
 #include <Messages/NotifyReferenceEnable.h>
@@ -91,7 +92,7 @@ struct ServerMessageFactory
             NotifyActorValueChanges, NotifyPartyJoined, NotifyPartyLeft, NotifyActorMaxValueChanges, NotifyHealthChangeBroadcast, NotifyActivate, NotifyLockChange, AssignObjectsResponse, NotifyDeathStateChange, NotifyOwnershipTransfer, NotifyObjectInventoryChanges, NotifySpellCast,
             NotifyProjectileLaunch, NotifyInterruptCast, NotifyAddTarget, NotifyScriptAnimation, NotifyDrawWeapon, NotifyMount, NotifyNewPackage, NotifyRespawn, NotifySyncExperience, NotifyEquipmentChanges, NotifyChatMessageBroadcast, TeleportCommandResponse, NotifyPlayerRespawn, NotifyDialogue,
             NotifySubtitle, NotifyPlayerDialogue, NotifyActorTeleport, NotifyPlayerLeft, NotifyPlayerJoined, NotifyDialogue, NotifySubtitle, NotifyPlayerDialogue, NotifyPlayerLevel, NotifyPlayerCellChanged, NotifyTeleport, NotifyPlayerHealthUpdate, NotifySettingsChange,
-            NotifyWeatherChange, NotifySetWaypoint, NotifyRemoveWaypoint, NotifySetTimeResult, NotifyRemoveSpell, NotifyDroppedItem, NotifyDroppedItemRemoved, NotifyDroppedItemMove, NotifyWorldObjectMove, NotifyClash, NotifyVoiceData, NotifyPlayerWhereabouts, NotifyArrowNocked, NotifyDownedState, NotifyActionEvents, NotifyHourMove, NotifyReferenceEnable, NotifyWarState, NotifyPartyPlugin, NotifyPartyValue, NotifyNpcPluginsDiffer, NotifyPlayerName, NotifyTimeSkip, NotifyCurseGift>;
+            NotifyWeatherChange, NotifySetWaypoint, NotifyRemoveWaypoint, NotifySetTimeResult, NotifyRemoveSpell, NotifyDroppedItem, NotifyDroppedItemRemoved, NotifyDroppedItemMove, NotifyWorldObjectMove, NotifyClash, NotifyVoiceData, NotifyPlayerWhereabouts, NotifyArrowNocked, NotifyDownedState, NotifyActionEvents, NotifyHourMove, NotifyReferenceEnable, NotifyWarState, NotifyPartyPlugin, NotifyPartyValue, NotifyNpcPluginsDiffer, NotifyPlayerName, NotifyTimeSkip, NotifyCurseGift, NotifyCursesToGive>;
 
         return s_visitor(std::forward<T>(func));
     }

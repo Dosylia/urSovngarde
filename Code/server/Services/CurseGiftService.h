@@ -6,18 +6,21 @@
 
 struct World;
 struct Player;
+struct PlayerJoinEvent;
 struct PlayerLeaveEvent;
 struct CurseGiftRequest;
+struct CursesToGiveRequest;
 
 /**
  * Passes asks for a curse between players, and the giver's answers back.
  * The server only relays: the giver's game checks that its player has the curse, and the asker's game gives it to its own player once the giver agreed.
  * An answer goes through only for an ask that waits, so no game can give a curse nobody asked for, and none is given without the giver's yes.
+ * Each game also says which curses its player can pass on, and the server tells the others, so that their menus offer only the asks that can work.
  */
 struct CurseGiftService
 {
     /**
-     * Listen for curse messages and for players who leave.
+     * Listen for curse messages and for players who join or leave.
      *
      * @param aWorld The server's world.
      * @param aDispatcher Where the server's events and messages arrive.
@@ -36,7 +39,21 @@ protected:
     void OnCurseGift(const PacketEvent<CurseGiftRequest>& acMessage) noexcept;
 
     /**
-     * Drop every ask the leaving player made or was asked.
+     * Keep the curses a player can pass on now, and tell the other players.
+     *
+     * @param acMessage The player's set and the player who sent it.
+     */
+    void OnCursesToGive(const PacketEvent<CursesToGiveRequest>& acMessage) noexcept;
+
+    /**
+     * Tell a player who joins which curses each player already there can pass on.
+     *
+     * @param acEvent Names the player who joined.
+     */
+    void OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept;
+
+    /**
+     * Drop every ask the leaving player made or was asked, and the curses they could pass on.
      *
      * @param acEvent Names the player who left.
      */
@@ -71,7 +88,11 @@ private:
 
     World& m_world;
     CurseGiftRules::WaitingAsks m_asks;
+    //! The curses each player can pass on, by player id, as their game last said.
+    Map<uint32_t, CurseGiftSet> m_cursesToGive;
 
     entt::scoped_connection m_curseGiftConnection;
+    entt::scoped_connection m_cursesToGiveConnection;
+    entt::scoped_connection m_joinConnection;
     entt::scoped_connection m_leaveConnection;
 };

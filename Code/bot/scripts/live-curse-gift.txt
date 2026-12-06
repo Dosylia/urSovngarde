@@ -3,7 +3,7 @@
 #   python Tools\VR\live-check.py live-curse-gift
 #
 # The giver's game answers by itself when its player has no such curse, and keeps the ask for the menu when it has.
-# The asker's half (the curse given in the asker's own game) needs the menu's buttons, which the rig cannot press; it is checked in play.
+# The asker's half (the curse given in the asker's own game) is in live-curse-buttons, through the menu's buttons.
 # The bot stands about 200 units from the player, within the server's reach for an ask.
 log live curse gift
 waitfor connected 45

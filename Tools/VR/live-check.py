@@ -80,6 +80,8 @@ The bot's script does not stop while the driver is busy with that, so its own `w
 `log DO server restart after console <command>` runs that command while the server is down (the game offline).
 `log DO menu <seconds> <menu name> [shot <name>]` keeps a menu open that long (the driver waits; the bot's script does not), with `shot` taking a SHOT picture of it halfway.
 `log DO menu open|close <menu name>` does one half only, so a key (`DO key escape 200`, the game's Cancel) can close it.
+`log DO page <JavaScript>` runs that in the mod's menu page (CEF, over its debugging port 127.0.0.1:8384), such as a click on one of its buttons;
+`log CHECK page <JavaScript> is <value>` passes when the page answers that value, written as JSON (true, 3, "text"). The page is hidden on the rig: see menupage.py.
 `log DO pickup own` has the player pick up the newest item this game dropped itself.
 `log DO papyrus <Script> <Function> <self>|global [form ...]` calls a native function on a reference, or a global one (ids in hex; a number as n:<value>,
 a float as f:<value>, a bool as b:true or b:false, a string as s:<text>, no object as none); ending it with "as placed" keeps the reference it answers as "placed".
@@ -153,6 +155,7 @@ Checks are asked while the script carries on, so a script puts a wait after each
 import hashlib, io, json, math, os, queue, re, shutil, subprocess, sys, threading, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import menupage  # noqa: E402
 from pcfolders import client_dir, fus_root  # noqa: E402
 from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, wait_for_save_load_end  # noqa: E402
 
@@ -900,6 +903,8 @@ class Run:
         self.stuck_in_save_load = False
         # The bot's output so far, for "bot logged".
         self.bot_lines = []
+        # The menu page's debugging connection, for "DO page" and "CHECK page"; made at the first.
+        self.page = None
         # The NPC copy's pose samples from "DO watch npc": (seconds since the start, pelvis x y z, body height).
         self.watch = []
         self.watch_start = 0.0
@@ -1006,6 +1011,17 @@ class Run:
             pose = body_pose(thing[1])
             return pose[0] if pose else creature_pelvis(thing[1]) or position(thing[1])
         return position(thing[1])
+
+    def evaluate_in_page(self, expression):
+        """
+        Run JavaScript in the mod's menu page, over one debugging connection for the whole script.
+
+        @param expression The JavaScript.
+        @return Its value; an exception in the page raises RuntimeError, no page on the port OSError or StopIteration.
+        """
+        if self.page is None:
+            self.page = menupage.DevTools()
+        return self.page.evaluate(expression)
 
     def check(self, text, require=False, retried=False):
         """
@@ -1448,6 +1464,12 @@ class Run:
                 else:
                     ok = papyrus_answer_matches(returned, wanted)
                     detail = '%s.%s on %s answered %s (wanted %s)' % (words[1], words[2], words[3], returned, wanted)
+            elif who == 'page' and ' is ' in text:
+                # "page <JavaScript> is <value>": the menu page answers that value, written as JSON, such as the buttons a row of the player list shows.
+                expression, wanted = text[len('page '):].rsplit(' is ', 1)
+                answer = json.dumps(self.evaluate_in_page(expression))
+                ok = answer == wanted.strip()
+                detail = 'the page answered %s (wanted %s)' % (answer, wanted.strip())
             elif who == 'logged':
                 # "logged <regular expression>": the client wrote such a line since this script began. For a test
                 # whose point is that a certain path was taken, not only that the game survived it.
@@ -1961,7 +1983,7 @@ class Run:
             m = re.search(r'NPC registered as actor ([0-9A-Fa-f]+)', line)
             if m:
                 self.npc_id = m.group(1)
-            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO papyrus .*|DO pickup own|DO logmark|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|SHOT .*|--.*|done)$', line.rstrip())
+            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO papyrus .*|DO pickup own|DO logmark|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO page .*|DO god on|DO god off|DO combat on|DO combat off|SHOT .*|--.*|done)$', line.rstrip())
             if m:
                 text = m.group(1)
                 if FLAT and needs_vr_rig(text):
@@ -2200,6 +2222,14 @@ class Run:
                         print('   (menu %s open for %s s)' % (words[3], words[2]), flush=True)
                     except Exception as e:
                         print('   FAIL  menu %s: %s' % (words[3], e), flush=True)
+                        self.results.append((False, text.strip(), str(e)))
+                elif text.startswith('DO page '):
+                    # "DO page <JavaScript>": run it in the menu page, such as a click on one of its buttons.
+                    try:
+                        self.evaluate_in_page(text[len('DO page '):])
+                        print('   (page: %s)' % text[len('DO page '):].strip()[:120], flush=True)
+                    except Exception as e:
+                        print('   FAIL  page: %s' % e, flush=True)
                         self.results.append((False, text.strip(), str(e)))
                 elif text.strip() == 'DO logmark':
                     # From here on, logged, absent, atleast, fewer and distinct count only the client lines written after this one.

@@ -21,6 +21,26 @@ const char* CurseGiftName(const CurseGift aKind) noexcept
 }
 
 /**
+ * Name the curses of a set in words, for the logs.
+ *
+ * @param aCurses The set.
+ * @return The curses' names joined by commas, such as "a vampire's bite, a werewolf's blood", or "none".
+ */
+std::string DescribeCurseGiftSet(const CurseGiftSet aCurses) noexcept
+{
+    std::string names;
+    for (uint8_t kind = 0; kind < static_cast<uint8_t>(CurseGift::kCount); ++kind)
+    {
+        if ((aCurses & CurseGiftBit(static_cast<CurseGift>(kind))) == 0)
+            continue;
+        if (!names.empty())
+            names += ", ";
+        names += CurseGiftName(static_cast<CurseGift>(kind));
+    }
+    return names.empty() ? "none" : names;
+}
+
+/**
  * Name a step in words, for the logs.
  *
  * @param aStep The step; an unknown value is named as such.
