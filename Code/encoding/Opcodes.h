@@ -76,6 +76,7 @@ enum ClientOpcode : unsigned char
     kRequestNpcPlugins,
     kRequestTimeSkip,
     kRequestCombatState,
+    kCurseGiftRequest,
     kClientOpcodeMax
 };
 
@@ -153,5 +154,6 @@ enum ServerOpcode : unsigned char
     kNotifyNpcPluginsDiffer,
     kNotifyPlayerName,
     kNotifyTimeSkip,
+    kNotifyCurseGift,
     kServerOpcodeMax
 };

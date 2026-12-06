@@ -44,6 +44,38 @@
             >
               {{ 'COMPONENT.PARTY_LIST.INVITE' | transloco }}
             </button>
+            <ng-container *ngIf="player.curseAsk === undefined; else curseAnswer">
+              <button
+                class="menu-button compact"
+                (click)="askCurse(player.id, curseGift.VampireBite)"
+              >
+                {{ 'COMPONENT.PARTY_LIST.ASK_VAMPIRE_BITE' | transloco }}
+              </button>
+              <button
+                class="menu-button compact"
+                (click)="askCurse(player.id, curseGift.VampireLordBite)"
+              >
+                {{ 'COMPONENT.PARTY_LIST.ASK_VAMPIRE_LORD_BITE' | transloco }}
+              </button>
+              <button
+                class="menu-button compact"
+                (click)="askCurse(player.id, curseGift.WerewolfBlood)"
+              >
+                {{ 'COMPONENT.PARTY_LIST.ASK_WEREWOLF_BLOOD' | transloco }}
+              </button>
+            </ng-container>
+            <ng-template #curseAnswer>
+              <button class="menu-button compact" (click)="answerCurse(player.id, true)">
+                <ng-container [ngSwitch]="player.curseAsk">
+                  <ng-container *ngSwitchCase="curseGift.VampireBite">{{ 'COMPONENT.PARTY_LIST.GIVE_VAMPIRE_BITE' | transloco }}</ng-container>
+                  <ng-container *ngSwitchCase="curseGift.VampireLordBite">{{ 'COMPONENT.PARTY_LIST.GIVE_VAMPIRE_LORD_BITE' | transloco }}</ng-container>
+                  <ng-container *ngSwitchCase="curseGift.WerewolfBlood">{{ 'COMPONENT.PARTY_LIST.GIVE_WEREWOLF_BLOOD' | transloco }}</ng-container>
+                </ng-container>
+              </button>
+              <button class="menu-button compact" (click)="answerCurse(player.id, false)">
+                {{ 'COMPONENT.PARTY_LIST.REFUSE_CURSE' | transloco }}
+              </button>
+            </ng-template>
           </td>
         </tr>
       </tbody>

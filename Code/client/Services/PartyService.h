@@ -31,6 +31,18 @@ struct PartyService
     //! The party's players within 50 m of this one, this one included: what enemies are scaled to (GameplayFormulas::PartyEnemyHealth).
     [[nodiscard]] uint32_t GetPlayersNearby() const noexcept { return m_playersNearby; }
     const Map<uint32_t, String>& GetPlayers() const noexcept { return m_players; }
+    /**
+     * Find another player's name, as the server's player list says.
+     *
+     * @param aPlayerId Player id.
+     * @param acpUnknown What to say when the player is not in the list.
+     * @return The name, or the text for an unknown player.
+     */
+    String GetPlayerName(uint32_t aPlayerId, const char* acpUnknown) const noexcept
+    {
+        const auto cName = m_players.find(aPlayerId);
+        return cName != m_players.end() ? cName->second : String(acpUnknown);
+    }
     //! Whether another player plays flat Skyrim rather than Skyrim VR, as the server's player list says.
     [[nodiscard]] bool IsFlatPlayer(uint32_t aPlayerId) const noexcept { return std::find(m_flatPlayers.begin(), m_flatPlayers.end(), aPlayerId) != m_flatPlayers.end(); }
     Map<uint32_t, uint64_t>& GetInvitations() noexcept { return m_invitations; }

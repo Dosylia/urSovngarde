@@ -10,6 +10,7 @@
 #include <Services/MenuService.h>
 #include <Services/LauncherLinkService.h>
 #include <Services/SteamFriendsService.h>
+#include <Services/CurseGiftService.h>
 
 #include <Messages/SendChatMessageRequest.h>
 #include <Messages/TeleportRequest.h>
@@ -69,6 +70,20 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
             uint32_t aInviterId = eventArgs->GetInt(0);
             // push to main thread because the party service has to check validity of invite thread safely
             World::Get().GetRunner().Queue([aInviterId]() { World::Get().GetPartyService().AcceptInvite(aInviterId); });
+        }
+        else if (eventName == "askCurseGift")
+        {
+            const uint32_t cGiverId = eventArgs->GetInt(0);
+            const auto cKind = static_cast<CurseGift>(eventArgs->GetInt(1));
+            // On the game's thread: asking reads the player's spells and race.
+            World::Get().GetRunner().Queue([cGiverId, cKind]() { World::Get().ctx().at<CurseGiftService>().Ask(cGiverId, cKind); });
+        }
+        else if (eventName == "answerCurseGift")
+        {
+            const uint32_t cAskerId = eventArgs->GetInt(0);
+            const auto cKind = static_cast<CurseGift>(eventArgs->GetInt(1));
+            const bool cAccept = eventArgs->GetBool(2);
+            World::Get().GetRunner().Queue([cAskerId, cKind, cAccept]() { World::Get().ctx().at<CurseGiftService>().Answer(cAskerId, cKind, cAccept); });
         }
         else if (eventName == "kickPartyMember")
         {

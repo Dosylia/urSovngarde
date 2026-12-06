@@ -196,7 +196,7 @@ void PlayerService::OnUpdate(const UpdateEvent&) noexcept
     VRBanner::Update();
     RunDifficultyUpdates();
     RunLevelUpdates();
-    RunBeastFormDetection();
+    RunRaceChangeDetection();
     RunPlaceUpdates();
     RunCrashPlaceNote();
     RunNpcPluginReport();
@@ -1214,7 +1214,11 @@ void PlayerService::RunCrashPlaceNote() noexcept
     CrashPlace::Note(line.c_str());
 }
 
-void PlayerService::RunBeastFormDetection() const noexcept
+/**
+ * Send the player's look when their race changed, so that the others rebuild the player's copy.
+ * That covers beast form, becoming a vampire, a cure and a console setrace.
+ */
+void PlayerService::RunRaceChangeDetection() const noexcept
 {
     static uint32_t lastRaceFormID = 0;
     static Throttle s_sendThrottle(250ms);
@@ -1225,13 +1229,28 @@ void PlayerService::RunBeastFormDetection() const noexcept
     if (!pPlayer->race)
         return;
 
-    if (pPlayer->race->formID == lastRaceFormID)
+    const uint32_t cRaceId = pPlayer->race->formID;
+    if (cRaceId == lastRaceFormID)
         return;
 
-    if (pPlayer->race->formID == 0x200283A || pPlayer->race->formID == 0xCDD84)
-        m_world.GetDispatcher().trigger(BeastFormChangeEvent());
+    const uint32_t cLastRaceId = lastRaceFormID;
+    lastRaceFormID = cRaceId;
 
-    lastRaceFormID = pPlayer->race->formID;
+    const bool cBeastForm = Actor::IsBeastRace(cRaceId);
+    // HookSetBeastForm sends the look as beast form ends.
+    const bool cLeftBeastForm = Actor::IsBeastRace(cLastRaceId);
+    // The first race seen is the one the copy was made with, unless the player starts in beast form.
+    const bool cFirstSeen = cLastRaceId == 0;
+    // The race menu sends the look once it closes (VRConnectService), not at each race tried in it.
+    static const BSFixedString s_raceMenu("RaceSex Menu");
+    const UI* pUI = UI::Get();
+    const bool cInRaceMenu = pUI && pUI->GetMenuOpen(s_raceMenu);
+    if (cLeftBeastForm || cInRaceMenu || (cFirstSeen && !cBeastForm))
+        return;
+
+    if (!cBeastForm)
+        spdlog::info("PlayerService: the player's race changed from {:X} to {:X}; sending their look so the others rebuild their copy", cLastRaceId, cRaceId);
+    m_world.GetDispatcher().trigger(BeastFormChangeEvent());
 }
 
 void PlayerService::ToggleDeathSystem(bool aSet) noexcept

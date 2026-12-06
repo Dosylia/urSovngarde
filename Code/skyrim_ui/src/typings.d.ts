@@ -98,6 +98,12 @@ declare namespace SkyrimTogetherTypes {
 
   type PartyInviteReceivedCallback = (inviterId: number) => void;
 
+  /** Another player asks for one of this player's curses; kind is the client's CurseGift value. */
+  type CurseGiftAskedCallback = (askerId: number, kind: number) => void;
+
+  /** An ask for this player's curse no longer waits. */
+  type CurseGiftEndedCallback = (askerId: number) => void;
+
   /** The launcher's launcher.json as it is, or an empty text once the file is gone. */
   type LauncherStateCallback = (text: string) => void;
 
@@ -229,6 +235,16 @@ interface SkyrimTogether {
   on(
     event: 'partyInviteReceived',
     callback: SkyrimTogetherTypes.PartyInviteReceivedCallback,
+  ): void;
+
+  on(
+    event: 'curseGiftAsked',
+    callback: SkyrimTogetherTypes.CurseGiftAskedCallback,
+  ): void;
+
+  on(
+    event: 'curseGiftEnded',
+    callback: SkyrimTogetherTypes.CurseGiftEndedCallback,
   ): void;
 
   /** Add listener to when the urSovngarde launcher's state changes. */
@@ -380,6 +396,16 @@ interface SkyrimTogether {
   ): void;
 
   off(
+    event: 'curseGiftAsked',
+    callback?: SkyrimTogetherTypes.CurseGiftAskedCallback,
+  ): void;
+
+  off(
+    event: 'curseGiftEnded',
+    callback?: SkyrimTogetherTypes.CurseGiftEndedCallback,
+  ): void;
+
+  off(
     event: 'launcherState',
     callback?: SkyrimTogetherTypes.LauncherStateCallback,
   ): void;
@@ -518,6 +544,23 @@ interface SkyrimTogether {
    * @param inviterId Id of the player who sent the invite.
    */
   acceptPartyInvite(inviterId: number): void;
+
+  /**
+   * Ask another player for a curse; they must accept.
+   *
+   * @param giverId Id of the player asked.
+   * @param kind The client's CurseGift value: 0 a vampire's bite, 1 a Vampire Lord's bite, 2 a werewolf's blood.
+   */
+  askCurseGift(giverId: number, kind: number): void;
+
+  /**
+   * Answer another player's ask for a curse.
+   *
+   * @param askerId Id of the player who asked.
+   * @param kind The curse they asked for.
+   * @param accept True to give it.
+   */
+  answerCurseGift(askerId: number, kind: number, accept: boolean): void;
 
   /**
    * As a party leader, kick a member from the party.

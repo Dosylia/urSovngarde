@@ -212,6 +212,13 @@ struct Actor : TESObjectREFR
     [[nodiscard]] bool IsDragon() const noexcept;
     //! Whether a race is a person's, which all share the human skeletons and animation graph.
     [[nodiscard]] static bool IsPersonRace(const TESRace* apRace) noexcept;
+    /**
+     * Tell whether a race is a vampire's: the game's vampire races carry the Vampire keyword.
+     *
+     * @param apRace The race; may be null.
+     * @return True for a vampire race; false for any other or none.
+     */
+    [[nodiscard]] static bool IsVampireRace(const TESRace* apRace) noexcept;
     //! Whether a save writes a reference hidden with a stand-in as enabled; without it, nothing of a player's follower is hidden.
     [[nodiscard]] static bool IsSaveGuarded() noexcept;
     //! Whether the game's equip code can run on this actor: an AI process with its middle-high data, as actors loaded here have.
@@ -223,7 +230,24 @@ struct Actor : TESObjectREFR
     [[nodiscard]] Actor* GetCombatTarget() const noexcept;
     [[nodiscard]] bool HasPerk(uint32_t aPerkFormId) const noexcept;
     [[nodiscard]] uint8_t GetPerkRank(uint32_t aPerkFormId) const noexcept;
+    //! The race a Vampire Lord wears (Dawnguard's DLC1VampireBeastRace).
+    static constexpr uint32_t cVampireLordRaceId = 0x200283A;
+    //! The race a werewolf wears (Skyrim.esm's WerewolfBeastRace).
+    static constexpr uint32_t cWerewolfRaceId = 0xCDD84;
+    /**
+     * Tell whether a race is one of beast form: a werewolf's or a Vampire Lord's.
+     *
+     * @param aRaceId The race's form id.
+     * @return True for those two races.
+     */
+    [[nodiscard]] static constexpr bool IsBeastRace(const uint32_t aRaceId) noexcept { return aRaceId == cVampireLordRaceId || aRaceId == cWerewolfRaceId; }
     [[nodiscard]] bool IsVampireLord() const noexcept;
+    /**
+     * Tell whether this actor is a werewolf now, in beast form.
+     *
+     * @return True while it wears the werewolf race.
+     */
+    [[nodiscard]] bool IsWerewolf() const noexcept;
 
     // Setters
     void SetSpeed(float aSpeed) noexcept;
@@ -284,6 +308,20 @@ struct Actor : TESObjectREFR
     bool PlayIdle(TESIdleForm* apIdle) noexcept;
     void FixVampireLordModel() noexcept;
     bool RemoveSpell(MagicItem* apSpell) noexcept;
+    /**
+     * Tell whether this actor knows a spell, power, ability or disease, as the game's own HasSpell answers.
+     *
+     * @param apSpell The spell form; may be null.
+     * @return True when the actor has it; false when not, for null, or when the game's function is missing.
+     */
+    bool HasSpell(TESForm* apSpell) const noexcept;
+    /**
+     * Give this actor a spell, power, ability or disease the way scripts do, with the game's own notice to the player.
+     *
+     * @param apSpell The spell form; may be null.
+     * @return True when the game added it; false when not, for null, or when the game's function is missing.
+     */
+    bool AddSpell(TESForm* apSpell) noexcept;
 
     enum ActorFlags
     {

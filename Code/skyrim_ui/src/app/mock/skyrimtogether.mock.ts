@@ -243,6 +243,16 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
     playerStore.update(updateEntities(playerId, { invited: true }));
   }
 
+  /** Shows the ask as if the other player had asked this one, so the row's answer buttons can be seen. */
+  askCurseGift(giverId: number, kind: number): void {
+    this.emit('curseGiftAsked', giverId, kind);
+  }
+
+  /** Takes the ask away, as the game does once it is answered. */
+  answerCurseGift(askerId: number, kind: number, accept: boolean): void {
+    this.emit('curseGiftEnded', askerId);
+  }
+
   acceptPartyInvite(inviterId: number): void {
     this.emit('partyCreated');
     this.emit(

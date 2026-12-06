@@ -1,0 +1,43 @@
+# Passing a curse between players, the giver's half: this bot asks the player here for a werewolf's blood.
+#
+#   python Tools\VR\live-check.py live-curse-gift
+#
+# The giver's game answers by itself when its player has no such curse, and keeps the ask for the menu when it has.
+# The asker's half (the curse given in the asker's own game) needs the menu's buttons, which the rig cannot press; it is checked in play.
+# The bot stands about 200 units from the player, within the server's reach for an ask.
+log live curse gift
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO papyrus Actor RemoveSpell 14 92C48
+wait 1
+log REQUIRE papyrus Actor HasSpell 14 92C48 is false
+
+log -- a player without Beast Form is asked for a werewolf's blood: their game says so at once
+log DO logmark
+curse ask other blood
+wait 4
+log CHECK server logged CurseGift: player \d+ '.*' asked player \d+ for a werewolf's blood: passed on
+log CHECK server logged CurseGift: player \d+ '.*' has none to give the ask of player \d+ '.*' for a werewolf's blood
+
+log -- with Beast Form, the ask waits for the player's answer in the menu
+log DO papyrus Actor AddSpell 14 92C48 b:false
+wait 1
+log REQUIRE papyrus Actor HasSpell 14 92C48 is true
+log DO logmark
+curse ask other blood
+wait 4
+log CHECK logged CurseGift: player \d+ asks for a werewolf's blood; waiting for this player's answer in the menu
+log CHECK server absent has none to give
+
+log -- one ask at a time: a second one while the first waits is refused by the server
+log DO logmark
+curse ask other bite
+wait 3
+log CHECK server logged CurseGift: player \d+ '.*' asked player \d+ for a vampire's bite: already waiting for an answer
+log DO papyrus Actor RemoveSpell 14 92C48
+wait 1
+log CHECK game alive
+log done
+stop

@@ -255,9 +255,7 @@ int ReviveService::TouchingHand(Actor* apCopy, const bool aHeld, float& aDistanc
 
 String ReviveService::NameOf(const uint32_t aPlayerId) const noexcept
 {
-    const auto& players = m_world.GetPartyService().GetPlayers();
-    const auto cName = players.find(aPlayerId);
-    return cName != players.end() ? cName->second : String("A party member");
+    return m_world.GetPartyService().GetPlayerName(aPlayerId, "A party member");
 }
 
 // TEMPORARY: whether a revived party member's copy is up again here, for a copy seen still lying down after a revive.

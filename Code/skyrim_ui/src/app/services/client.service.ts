@@ -58,6 +58,12 @@ export class ClientService implements OnDestroy {
   /** Connect party invite received. */
   public partyInviteReceivedChange = new Subject<number>();
 
+  /** Another player asks for one of this player's curses. */
+  public curseGiftAskedChange = new Subject<{ askerId: number; kind: number }>();
+
+  /** An ask for this player's curse no longer waits. */
+  public curseGiftEndedChange = new Subject<number>();
+
   /** Disconnect player to server change. */
   public playerDisconnectedChange = new Subject<Player>();
 
@@ -155,6 +161,12 @@ export class ClientService implements OnDestroy {
       'partyInviteReceived',
       this.onPartyInviteReceived.bind(this),
     );
+    skyrimtogether.on('curseGiftAsked', (askerId: number, kind: number) =>
+      this.zone.run(() => this.curseGiftAskedChange.next({ askerId, kind })),
+    );
+    skyrimtogether.on('curseGiftEnded', (askerId: number) =>
+      this.zone.run(() => this.curseGiftEndedChange.next(askerId)),
+    );
   }
 
   /**
@@ -189,6 +201,8 @@ export class ClientService implements OnDestroy {
     skyrimtogether.off('partyCreated');
     skyrimtogether.off('partyLeft');
     skyrimtogether.off('partyInviteReceived');
+    skyrimtogether.off('curseGiftAsked');
+    skyrimtogether.off('curseGiftEnded');
   }
 
   /**
@@ -253,6 +267,20 @@ export class ClientService implements OnDestroy {
    */
   public acceptPartyInvite(inviterId: number): void {
     skyrimtogether.acceptPartyInvite(inviterId);
+  }
+
+  /**
+   * Ask another player for a curse; they must accept.
+   */
+  public askCurseGift(giverId: number, kind: number): void {
+    skyrimtogether.askCurseGift(giverId, kind);
+  }
+
+  /**
+   * Answer another player's ask for a curse.
+   */
+  public answerCurseGift(askerId: number, kind: number, accept: boolean): void {
+    skyrimtogether.answerCurseGift(askerId, kind, accept);
   }
 
   /**

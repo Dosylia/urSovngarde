@@ -1057,6 +1057,7 @@ void CharacterService::OnRequestRespawn(const PacketEvent<RequestRespawn>& acMes
             // Only a player's own character renames that player.
             if (!acMessage.Packet.Username.empty() && characterComponent.IsPlayer() && characterComponent.PlayerId == static_cast<int32_t>(acMessage.pPlayer->GetId()))
                 m_world.GetPlayerService().Rename(*acMessage.pPlayer, acMessage.Packet.Username);
+            spdlog::info("Respawn: player {}'s character {:X} sent a new look; its copies in the other games are rebuilt", acMessage.pPlayer->GetId(), acMessage.Packet.ActorId);
         }
 
         NotifyRespawn notify;

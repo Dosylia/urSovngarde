@@ -114,7 +114,11 @@ private:
      */
     void RunDifficultyUpdates() const noexcept;
     void RunLevelUpdates() const noexcept;
-    void RunBeastFormDetection() const noexcept;
+    /**
+     * Send the player's look when their race changed, so that the others rebuild the player's copy.
+     * That covers beast form, becoming a vampire, a cure and a console setrace.
+     */
+    void RunRaceChangeDetection() const noexcept;
     void RunPlaceUpdates() noexcept;
     void RunCrashPlaceNote() noexcept;
     void RunNpcPluginReport() noexcept;

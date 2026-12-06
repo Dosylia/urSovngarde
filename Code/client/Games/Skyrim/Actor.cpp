@@ -1112,6 +1112,31 @@ bool Actor::IsDead() const noexcept
     return s_pIsDead(this);
 }
 
+/**
+ * Tell whether this actor knows a spell, power, ability or disease, as the game's own HasSpell answers.
+ *
+ * @param apSpell The spell form; may be null.
+ * @return True when the actor has it; false when not, for null, or when the game's function is missing.
+ */
+bool Actor::HasSpell(TESForm* apSpell) const noexcept
+{
+    PAPYRUS_FUNCTION(bool, Actor, HasSpell, TESForm*);
+    return apSpell && s_pHasSpell(this, apSpell);
+}
+
+/**
+ * Give this actor a spell, power, ability or disease the way scripts do, with the game's own notice to the player.
+ *
+ * @param apSpell The spell form; may be null.
+ * @return True when the game added it; false when not, for null, or when the game's function is missing.
+ */
+bool Actor::AddSpell(TESForm* apSpell) noexcept
+{
+    PAPYRUS_FUNCTION(bool, Actor, AddSpell, TESForm*, bool);
+    constexpr bool cTellPlayer = true;
+    return apSpell && s_pAddSpell(this, apSpell, cTellPlayer);
+}
+
 bool Actor::HasLoadedProcess() const noexcept
 {
     return currentProcess && currentProcess->middleProcess;
@@ -1167,6 +1192,19 @@ bool Actor::IsPersonRace(const TESRace* apRace) noexcept
 {
     constexpr uint32_t cActorTypeNPC = 0x13794;
     return RaceHasKeyword(apRace, cActorTypeNPC);
+}
+
+/**
+ * Tell whether a race is a vampire's: the game's vampire races carry the Vampire keyword.
+ *
+ * @param apRace The race; may be null.
+ * @return True for a vampire race; false for any other or none.
+ */
+bool Actor::IsVampireRace(const TESRace* apRace) noexcept
+{
+    // Skyrim.esm's Vampire keyword.
+    constexpr uint32_t cVampireKeyword = 0xA82BB;
+    return RaceHasKeyword(apRace, cVampireKeyword);
 }
 
 #ifdef SKYRIMVR
@@ -1268,7 +1306,17 @@ void Actor::Respawn() noexcept
 
 bool Actor::IsVampireLord() const noexcept
 {
-    return race && race->formID == 0x200283A;
+    return race && race->formID == cVampireLordRaceId;
+}
+
+/**
+ * Tell whether this actor is a werewolf now, in beast form.
+ *
+ * @return True while it wears the werewolf race.
+ */
+bool Actor::IsWerewolf() const noexcept
+{
+    return race && race->formID == cWerewolfRaceId;
 }
 
 extern thread_local bool g_forceAnimation;

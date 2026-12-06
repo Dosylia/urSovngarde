@@ -83,7 +83,14 @@
       },
       "INVITE": "Invite",
       "MUTE": "Mute",
-      "UNMUTE": "Unmute"
+      "UNMUTE": "Unmute",
+      "ASK_VAMPIRE_BITE": "Ask for a bite",
+      "ASK_VAMPIRE_LORD_BITE": "Ask for a Lord's bite",
+      "ASK_WEREWOLF_BLOOD": "Ask for beast blood",
+      "GIVE_VAMPIRE_BITE": "Give your bite",
+      "GIVE_VAMPIRE_LORD_BITE": "Give your Lord's bite",
+      "GIVE_WEREWOLF_BLOOD": "Give your beast blood",
+      "REFUSE_CURSE": "Refuse"
     },
     "PLAYER_MANAGER": {
       "PLAYER_LIST": "Players",
