@@ -2,6 +2,23 @@
 
 #include <ExtraData/ExtraContainerChanges.h>
 
+/**
+ * Find the first change entry of an item, the one the game's RemoveItem works on.
+ *
+ * @param apChanges The inventory changes; may be null.
+ * @param apItem The item.
+ * @return Its entry, or null when there is none.
+ */
+const ExtraContainerChanges::Entry* ExtraContainerChanges::FindEntry(const Data* apChanges, const TESForm* apItem) noexcept
+{
+    if (!apChanges || !apChanges->entries)
+        return nullptr;
+    for (const Entry* pEntry : *apChanges->entries)
+        if (pEntry && pEntry->form == apItem)
+            return pEntry;
+    return nullptr;
+}
+
 void ExtraContainerChanges::Data::Save(BGSSaveFormBuffer* apBuffer)
 {
     TP_THIS_FUNCTION(TSaveFunc, void*, ExtraContainerChanges::Data, BGSSaveFormBuffer*);

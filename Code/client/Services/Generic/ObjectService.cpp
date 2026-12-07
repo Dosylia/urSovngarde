@@ -133,6 +133,7 @@ void ObjectService::OnDisconnected(const DisconnectedEvent&) noexcept
     m_enableChanges.clear();
     m_enableWaiting.clear();
     m_doorsMovedHere.clear();
+    m_lockKnown.clear();
 }
 
 void ObjectService::OnCellChange(const CellChangeEvent& acEvent) noexcept
@@ -233,6 +234,9 @@ void ObjectService::OnAssignObjectsResponse(const AssignObjectsResponse& acMessa
                 pObject->LockChange();
             }
         }
+        // The lock as it is now, after the server's state was applied or kept: a cell reset or a change made elsewhere leaves nothing stale behind.
+        const Lock* pLockNow = pObject->GetLock();
+        m_lockKnown[pObject->formID] = LockSendRules::LockState{pLockNow && pLockNow->IsLocked(), pLockNow ? static_cast<int32_t>(pLockNow->lockLevel) : 0};
 
         // A door used in another game while this one was away is set to the state the server last passed on.
         // It comes even when this game is the first in the cell: the door may have been used from the next cell over.
@@ -522,19 +526,16 @@ void ObjectService::OnScriptDoorEvent(const ScriptDoorEvent& acEvent) noexcept
                  acEvent.Open ? "opened" : "closed", request.CellId.ModId, request.CellId.BaseId);
 }
 
+/**
+ * Send a lock this game set to the other players, when its cell is loaded here and its state is not the one last known (LockSendRules).
+ * Every lock the game sets is remembered, sent or not, so a later change is judged against the lock as it really is.
+ *
+ * @param acEvent The lock as the game set it, and whether its cell was loaded then.
+ */
 void ObjectService::OnLockChange(const LockChangeEvent& acEvent) noexcept
 {
     if (!m_transport.IsConnected())
         return;
-
-    // A lock set from another game comes back here through the game's own lock change; sent back, two games would pass it to and fro.
-    if (const auto it = m_lockFromOtherGame.find(acEvent.FormId); it != m_lockFromOtherGame.end())
-    {
-        const bool cEcho = it->second.first == acEvent.IsLocked && std::chrono::steady_clock::now() - it->second.second < std::chrono::seconds(2);
-        m_lockFromOtherGame.erase(it);
-        if (cEcho)
-            return;
-    }
 
     LockChangeRequest request;
 
@@ -555,6 +556,19 @@ void ObjectService::OnLockChange(const LockChangeEvent& acEvent) noexcept
         return;
     }
 
+    // A lock in a cell nobody here has loaded is the game's own routine, and a lock set to the state last known changes nothing.
+    // Remembered either way: a change made while the cell was not loaded is still how the lock is now.
+    const LockSendRules::LockState cNow{acEvent.IsLocked, static_cast<int32_t>(acEvent.LockLevel)};
+    const auto cKnown = m_lockKnown.find(pObject->formID);
+    const std::optional<LockSendRules::LockState> cLastKnown = cKnown != m_lockKnown.end() ? std::optional(cKnown->second) : std::nullopt;
+    m_lockKnown[pObject->formID] = cNow;
+    if (!LockSendRules::ShouldSend(acEvent.CellLoaded, cLastKnown, cNow))
+    {
+        if (acEvent.CellLoaded)
+            spdlog::debug("Lock: {:X} set here to the state already known; not sent", pObject->formID);
+        return;
+    }
+
     if (!m_world.GetModSystem().GetServerModId(pCell->formID, request.CellId))
     {
         spdlog::error("Server cell id for cell not found, cell form id: {:X}", pCell->formID);
@@ -569,6 +583,11 @@ void ObjectService::OnLockChange(const LockChangeEvent& acEvent) noexcept
                  request.CellId.ModId, request.CellId.BaseId);
 }
 
+/**
+ * Set a lock as another game has it, and remember that state, so a later re-lock here to the same state is not sent.
+ *
+ * @param acMessage The lock as the other game set it.
+ */
 void ObjectService::OnLockChangeNotify(const NotifyLockChange& acMessage) noexcept
 {
     const auto cObjectId = World::Get().GetModSystem().GetGameId(acMessage.Id);
@@ -586,6 +605,9 @@ void ObjectService::OnLockChangeNotify(const NotifyLockChange& acMessage) noexce
     }
 
     auto* pLock = pObject->GetLock();
+
+    // Known from here on: a later re-lock here to the state the other game set changes nothing for it, and is not sent.
+    m_lockKnown[pObject->formID] = LockSendRules::LockState{acMessage.IsLocked, static_cast<int32_t>(acMessage.LockLevel)};
 
     // Already as the other game has it.
     const bool cLockedHere = pLock && pLock->IsLocked();
@@ -608,7 +630,6 @@ void ObjectService::OnLockChangeNotify(const NotifyLockChange& acMessage) noexce
 
     pLock->lockLevel = acMessage.LockLevel;
     pLock->SetLock(acMessage.IsLocked);
-    m_lockFromOtherGame[pObject->formID] = {acMessage.IsLocked, std::chrono::steady_clock::now()};
     pObject->LockChange();
 }
 

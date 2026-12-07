@@ -36,4 +36,13 @@ struct ExtraContainerChanges : BSExtraData
     };
 
     Data* data;
+
+    /**
+     * Find the first change entry of an item, the one the game's RemoveItem works on.
+     *
+     * @param apChanges The inventory changes; may be null.
+     * @param apItem The item.
+     * @return Its entry, or null when there is none.
+     */
+    static const Entry* FindEntry(const Data* apChanges, const TESForm* apItem) noexcept;
 };
