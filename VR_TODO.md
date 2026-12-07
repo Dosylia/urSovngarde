@@ -28,6 +28,10 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
 
+- **NPCs thrown when many are gained at once (T-73; a temporary measurement, client only).** Not seen in play with it.
+  Look: after a loading screen into a busy town, when many `Gained ownership of actor` lines land in one second, say whether any NPC flew.
+  Then read the `TakeoverDiag: NPC <id> went at most <n> units from where it was gained in the 3 s after` lines of that second: over 1000 units means it was thrown.
+  Rig: `live-takeover-crowd` passed on 2026-12-07; it judges nothing without the measurement.
 - **Passing vampirism or lycanthropy, and a new vampire's look (T-268; a protocol change: every player and the server need the build with all T-268 commits, `TPProcess.exe` and the menu page too).** Not seen in play.
   Look: one player becomes a vampire (`player.setrace NordRaceVampire` in the console, or the three days of Sanguinare Vampiris), then is cured; the other player sees the vampire's face, then the old one, with no reload.
   In the changing player's log: `PlayerService: the player's race changed from ... to ...; sending their look so the others rebuild their copy`; in the server log `Respawn: player N's character ... sent a new look`.

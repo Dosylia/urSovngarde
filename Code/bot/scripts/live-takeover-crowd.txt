@@ -1,0 +1,45 @@
+# A crowd of copies taken over at once by the party leader's game: do they stay where they are, or fly apart?
+#
+#   python Tools\VR\live-check.py live-takeover-crowd
+#
+# In play (2026-11-22, Markarth) the host took over about 15 copies at once, and they "suddenly got pushed and flew everywhere".
+# Here the bot registers eight NPCs of its own in a row in front of the player, so this game gets them as copies; then the bot drops its connection, and the server hands this game all eight at once.
+# Each gained NPC is judged on how far it goes in the 3 s after its gain: one that walks covers a few hundred units, one thrown covers more than 1000.
+log live takeover crowd
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+log DO god on
+
+log -- the bot registers five humans (Aspiring Mage, Skyrim.esm 753CB) and three horses (Skyrim.esm 68D5B) in a row in front of the player
+stay
+infront 200
+npc temp 753CB
+infront 320
+npc temp 753CB
+infront 440
+npc temp 753CB
+infront 560
+npc temp 753CB
+infront 680
+npc temp 753CB
+infront 900
+npc temp 68D5B
+infront 1150
+npc temp 68D5B
+infront 1400
+npc temp 68D5B
+waitfor owned == 8 30
+infront 150
+
+log -- the bot leaves, and this game is handed the whole crowd together
+wait 8
+disconnect
+wait 15
+log REQUIRE atleast 6 Gained ownership of actor
+log CHECK absent TakeoverDiag: NPC \w+ went at most \d{4,} units from where it was gained
+log CHECK game alive
+wait 3
+log done
+stop

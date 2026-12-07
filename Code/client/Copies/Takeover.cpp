@@ -203,6 +203,8 @@ struct TakeoverWatch
 {
     uint32_t FormId{};
     std::chrono::steady_clock::time_point At{};
+    glm::vec3 GainedAt{};  // TEMPORARY (T-73)
+    float Farthest = 0.f;  // TEMPORARY (T-73)
 };
 TiltedPhoques::Vector<TakeoverWatch> s_takeoverWatches;
 
@@ -325,13 +327,19 @@ void RunTakeoverDiag(World& aWorld) noexcept
     const auto cNow = std::chrono::steady_clock::now();
     for (auto it = s_takeoverWatches.begin(); it != s_takeoverWatches.end();)
     {
+        Actor* pActor = Cast<Actor>(TESForm::GetById(it->FormId));
+        if (pActor)                                                                                     // TEMPORARY (T-73)
+            it->Farthest = std::max(it->Farthest, glm::distance(glm::vec3(pActor->position), it->GainedAt)); // TEMPORARY (T-73)
         if (cNow < it->At)
         {
             ++it;
             continue;
         }
-        if (Actor* pActor = Cast<Actor>(TESForm::GetById(it->FormId)))
+        if (pActor)
+        {
             LogTakeoverState(pActor, "3 s after the gain");
+            spdlog::info("TakeoverDiag: NPC {:X} went at most {:.0f} units from where it was gained in the 3 s after", pActor->formID, it->Farthest); // TEMPORARY (T-73)
+        }
         it = s_takeoverWatches.erase(it);
     }
 
@@ -366,7 +374,7 @@ void LogGain(Actor* apActor, const InterpolationComponent* apInterpolation) noex
     LogTakeoverState(apActor, "as it is gained");
     LogScriptedIdleCandidates(apActor, apInterpolation);
     LogGainedPlace(apActor, apInterpolation);
-    s_takeoverWatches.push_back({apActor->formID, std::chrono::steady_clock::now() + std::chrono::seconds(3)});
+    s_takeoverWatches.push_back({apActor->formID, std::chrono::steady_clock::now() + std::chrono::seconds(3), glm::vec3(apActor->position)}); // TEMPORARY (T-73): its place
     LogTrailAtGain(apActor, "");
 }
 
