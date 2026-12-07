@@ -1579,8 +1579,11 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
             blocked = apThis->IsActivationBlocked();
         }
 
+        // Held by handles: the activation can delete the reference, as a pickup does, before the event is handled.
+        const ActivateEventRef cObject{apThis->formID, apThis->GetHandle().handle.iBits};
+        const ActivateEventRef cActivator{pActivator->formID, pActivator->GetHandle().handle.iBits};
         World::Get().GetRunner().Trigger(
-            ActivateEvent(apThis, pActivator, apObjectToGet, aCount, aDefaultProcessing, aUnk1, openState, false, blocked)
+            ActivateEvent(cObject, cActivator, apObjectToGet, aCount, aDefaultProcessing, aUnk1, openState, false, blocked)
         );
     }
 
