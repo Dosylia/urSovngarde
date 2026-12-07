@@ -6,7 +6,7 @@
 # death respawns there; CellRespawnOverrides (upstream #875) is only for a respawn without any safe point. Whether VR keeps
 # cell editor ids was unknown, since every death logged before was outdoors ("in cell 8F7B 'Wilderness'"); the respawn
 # line names the cell. This bot leaves the party, so the player dies alone and is not waited for.
-# Risk: with no safe point in the cave (in combat on arrival), the respawn goes back outside, the travel that crashes the rig.
+# With no safe point in the cave (in combat on arrival), the respawn goes back outside, the travel that crashes the rig: detection is off for the visit.
 log live respawn cell
 waitfor connected 45
 expect known me
@@ -17,6 +17,9 @@ wait 2
 
 log -- into Stillborn Cave
 # Console travel, which can crash a game that has been up a while (VR_TODO): run this on a fresh headless.ps1 up.
+# The cave's creatures detect the player on arrival, and a player in combat gets no safe point there: detection off for the visit.
+# A console toggle, not saved; it is switched back before the end.
+log DO console tdetect
 log DO console coc StillbornCave01
 wait 25
 log CHECK game inworld
@@ -28,6 +31,7 @@ wait 14
 log CHECK game alive
 log CHECK player alive
 log CHECK logged RespawnPlayer: at the safe point in cell \w+ 'StillbornCave01'
+log DO console tdetect
 wait 3
 
 # No travel back outside: console travel out of Stillborn Cave crashes the game in Community Shaders, with or without

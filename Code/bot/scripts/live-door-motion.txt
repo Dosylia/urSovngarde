@@ -42,7 +42,8 @@ log CHECK door closing once closed
 report
 wait 2
 log CHECK desync all
-log CHECK smooth all
+# A point jump is left out: the bot follows the player into the keep, a move from outdoor to indoor places that is a teleport, not jank.
+log CHECK smooth except point-jump
 wait 3
 log CHECK game alive
 log DO god off

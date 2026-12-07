@@ -24,10 +24,12 @@ wait 2
 npclife dead 0
 wait 8
 log REQUIRE npc dead
+# The mark well before the drag: taken right before it, the drag's first lines can be written ahead of the mark.
+# After the death settled, so the settling's own corpse moves do not count below.
+log DO logmark
 log DO look at npc 500 hold 12000
 wait 2
 log REQUIRE view npc
-log DO logmark
 
 log -- its owner drags it 300 units with the player looking at it, then lets go
 npcmove 0 60 0 posed
@@ -52,7 +54,11 @@ wait 5
 log CHECK logged VRBodySync: body \w+ has no humanoid skeleton; moved its whole tree
 log CHECK logged CorpseDiag: \w+'s ragdoll lay \d+ units from where its owner's corpse is; moved there
 wait 2
-log CHECK logged CorpseDiag: \w+'s ragdoll now lies ([0-9]|[1-5][0-9]) units from where its owner's corpse is
+# Where it came to rest, across the ground: the bot keeps one height, so on a slope the corpse falls from where the bot has it,
+# and the client's own distance (CorpseDiag "now lies") counts that fall.
+report
+wait 3
+log CHECK desync all
 log CHECK game alive
 wait 2
 log done

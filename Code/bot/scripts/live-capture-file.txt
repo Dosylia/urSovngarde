@@ -1,0 +1,40 @@
+# A captured movement stream kept in a file and read back plays as it did: the base for replaying real players' sessions on the rig.
+#
+#   python Tools\VR\live-check.py live-capture-file
+# ticket: T-295
+#
+# The player walks while this bot captures the stream the server relays, as any client is given it.
+# The bot saves it to captures/live-capture-file.cap, forgets it by reading the file back, and replays it as its own character.
+# The game's copy of the bot must then walk the way the player did: the file kept the positions, the animation variables and the actions.
+# A run counts only when (REQUIRE) the player really walked and the bot captured something.
+log live capture file
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+
+log -- the player walks, and this bot captures it
+log DO mark walked player
+log DO key w 4000
+capture other 6
+wait 1
+log REQUIRE moved walked atleast 100
+log REQUIRE bot logged Captured \d+ updates of
+capturefile save live-capture-file
+wait 1
+log CHECK bot logged capture of [1-9]\d* entries saved as captures/live-capture-file\.cap
+
+log -- read back from the file, replayed as this bot's own character
+capturefile load live-capture-file
+wait 1
+log CHECK bot logged capture of [1-9]\d* entries loaded from captures/live-capture-file\.cap
+infront 150
+wait 3
+log DO mark replayed copy
+replay me 1
+wait 7
+# The player walked about 1250 units in this capture; the copy replaying the file must cover most of it.
+log CHECK moved replayed atleast 800
+log CHECK game alive
+log done
+stop

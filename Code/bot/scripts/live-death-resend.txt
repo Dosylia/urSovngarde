@@ -8,6 +8,7 @@
 # Here this game places a Lydia (its own, so it owns her), and the bot, as the other player, kills her.
 # The bot drops that death (missdeath), so its copy stands; then it hits her body, and its copy must fall.
 # A copy falls only on its owner's death word, and the bot's own dead flag also follows health values, so the death word itself is checked.
+# At the end Lydia's base is protected again, as the save has it.
 # A run counts only when (REQUIRE) she died here, the bot dropped her death, and the second blow found her dead here.
 log live death resend
 waitfor connected 45
@@ -37,5 +38,7 @@ log REQUIRE logged Death sync: player \d+'s blow of 30 on this game's NPC \w+: .
 log CHECK bot logged death of \w+ came again after the dropped one
 log CHECK game alive
 wait 2
+# Lydia's base protected again, as the save has it, for the scripts after this one.
+log DO papyrus ActorBase SetProtected A2C8E b:true
 log done
 stop

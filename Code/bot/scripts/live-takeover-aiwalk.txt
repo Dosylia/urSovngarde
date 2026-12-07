@@ -4,6 +4,8 @@
 #   python Tools\VR\live-check.py live-takeover-aiwalk
 #
 # The same recording and claim, but his AI has an order from before the claim, so it wants him moving as he is gained.
+# It starts at the rig's start, so the walk leaves Ralof within reach.
+# A run counts only when (REQUIRE) the bot leads, the player really walked and the recording holds actions, Ralof is near, and this game gained him.
 party lead
 log live takeover aiwalk
 waitfor connected 45
@@ -21,6 +23,9 @@ wait 5
 log REQUIRE bot logged info\] Leading the party
 stay
 log DO god on
+# From the rig's start, wherever an earlier walk left the player: Ralof stands by the bot's start, and the walk must leave him in reach.
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 10
 
 log -- the real player walks, and the bot records it to replay as its NPC
 log DO mark walked player
@@ -33,6 +38,8 @@ log REQUIRE bot logged Captured action names of \w+: \S
 log -- the bot's Ralof where the walk began: this game's own Ralof is the copy
 npc 2BF9E
 waitfor owned == 1 20
+# The game keeps a Ralof it gained in an earlier script of the same game, and then the bot's is only named, not owned: run this in a fresh game.
+log REQUIRE bot logged NPC registered as actor \w+ \(owner yes\)
 wait 6
 log REQUIRE ref 2BF9E near player 3600
 
@@ -40,6 +47,8 @@ log -- he walks towards the player; his AI gets an order, and the game asks for 
 log DO sleep 5
 log DO papyrus Actor KeepOffsetFromActor npc 14 f:0 f:0 f:0 f:0 f:0 f:0 f:150 f:75
 log DO papyrus Actor SetPlayerTeammate npc b:true b:true
+# A follower is a teammate in the current-follower faction (Actor::IsPlayerFollower), and only a follower is asked for at once.
+log DO papyrus Actor SetFactionRank npc 5C84E n:0
 log DO sleep 1
 log DO mark ran npc
 log CHECK npc feet moving 3

@@ -1,7 +1,7 @@
 # Short and focused, unlike the six-minute script of 14:05 that ran past its own runtime cap.
 # The bot can follow through load doors now, so this is mostly about that.
 #
-#   STBot.exe scripts\live-doors.txt --server 127.0.0.1:10578 --name Bot --hostlog "E:\FUS\tools\Skyrim Together VR\logs\tp_client.log"
+#   STBot.exe scripts\watch-doors.txt --server 127.0.0.1:10578 --name Bot --hostlog "E:\FUS\tools\Skyrim Together VR\logs\tp_client.log"
 
 log PHASE 1 (20 s) -- standing next to you. Can you see a second body at all?
 wait 20

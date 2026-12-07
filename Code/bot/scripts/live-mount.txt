@@ -1,5 +1,5 @@
-# Mounts, as the other player sees them: this bot brings a horse and mounts it, and the game's copy of the bot must ride
-# the game's copy of the horse (VR_TODO, "Mounts: untested", 2026-10-10).
+# Mounts, as the other player sees them: this bot brings a horse and mounts it, and the order must reach this game's copy of the bot,
+# which takes the mount package; both games agree on the horse at the end.
 #
 #   python Tools\VR\live-check.py live-mount
 #
@@ -24,10 +24,26 @@ walk rel 150 0
 wait 4
 mount
 wait 12
-log CHECK copy mounted
+# The order reaches this game and its copy of the rider takes the mount package.
+# That the copy then really rides is the parked VR_TODO item "Mounts" (live-mount-ride, known red for T-294): a copy runs no AI of its own.
+log CHECK logged Mount: copy \w+ of rider \w+ told to ride copy \w+ of mount \w+; the game accepted it
 wait 20
-log CHECK copy mounted
 log SHOT riding of copy
 wait 2
+# A real owner's game keeps sending where its NPC is; this bot's NPC sends nothing unless told to, so it sends its place a few times first.
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 3
+# Both games agree at the end: the bot's report against this game, for life, place and no second actor of this game's own.
+report
+wait 3
+log CHECK desync all
 log done
 stop

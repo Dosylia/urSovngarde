@@ -7,12 +7,13 @@
 # A member never saw them. Now the leader's game sends what its scripts switch, and the server relays it to the members.
 # Here: this game leads, the bot is a member. A script call switches the Stormcloak camp marker at Whiterun (8680C) on, off and on.
 # The off and the last on are real changes whatever the save had, so both must reach the bot.
+# A run counts only when (REQUIRE) the bot is a member of this game's party.
 log live ref enable leader
 waitfor connected 45
 expect known me
 waitfor known other 40
 wait 5
-log REQUIRE bot logged as a member
+log REQUIRE bot logged info\] In the party of player \d+ as a member
 
 log -- the camp marker switched by a script call in this game
 log DO papyrus ObjectReference Enable 8680C b:false

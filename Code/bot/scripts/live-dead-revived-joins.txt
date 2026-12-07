@@ -9,6 +9,7 @@
 # The bandit 45A3F outside Mistwatch is dead in the test save. Offline (F6), the bot, leading, registers the bandit dead and revives it.
 # Back online, this game's body meets the owner's revived bandit: it must stand up, and the bot must get no killing blow.
 # live-dead-stays-dead covers the same bandit never revived, which stays a body.
+# At the end the bot kills the bandit again, so it is a body for the scripts after this one.
 # A run counts only when (REQUIRE) the bandit was dead here before the game went back online, and the bot did lead.
 party lead
 log live dead revived joins
@@ -39,6 +40,9 @@ log CHECK ref 45A3F alive
 log CHECK absent DeathWins: 45A3F
 log CHECK bot absent Health change of our [0-9A-F]+ by player \d+: -100000
 log CHECK game alive
-wait 2
+wait 4
+log -- the bandit dies again by its owner's word, as the save has it, for live-dead-stays-dead after this one
+npclife dead 0
+wait 6
 log done
 stop

@@ -1,14 +1,17 @@
-# "X is down": a party member's health reaching zero shows a line in the game (a message, no revive).
+# "X is down": when a party member's health reaches zero, my game notes it once, and again only after they were back up.
 #
 #   python Tools\VR\live-check.py live-down
 #
 # The game connects first and leads the party; this bot joins it, reports full health to the party, then zero, as a
 # player going down does (RequestPlayerHealthUpdate, sent by a real client twice a second when it changes).
+# The line is log-only: the message in the game comes from ReviveService.
+# A run counts only when (REQUIRE) the bot is a member of this game's party, as the health reports go to the party.
 log live down
 waitfor connected 45
 expect known me
 waitfor known other 40
 wait 8
+log REQUIRE bot logged info\] In the party of player \d+ as a member
 
 log -- full health, then down
 partyhealth 100
@@ -22,8 +25,11 @@ partyhealth 100
 wait 3
 partyhealth 0
 wait 3
-log CHECK logged Party: .+ is down
+log CHECK atleast 2 Party: .+ is down
+log -- back up, and no third line
 partyhealth 100
+wait 2
+log CHECK fewer 3 Party: .+ is down
 wait 2
 log done
 stop

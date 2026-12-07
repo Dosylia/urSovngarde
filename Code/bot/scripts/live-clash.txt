@@ -1,13 +1,14 @@
-# Clash events (Physics queue P4): a sword held with HIGGS meets the other player's physical sword, and both hear of it.
+# Something I hold in my HIGGS hand clashes with the other player's sword, and both of us feel and hear it.
 #
 #   python Tools\VR\live-check.py live-clash
 #
-# The steps of live-higgs-block: the copy holds a drawn iron sword, a body in this world (VRWeaponBody); the player's
-# right HIGGS hand grabs an iron sword by script and is moved onto the copy's blade. The client should see the contact as
-# a clash (the copy's sword against something the player's HIGGS hand holds), feel it on that hand and send it; the
-# server passes it to the copy's owner, this bot. Then the other way: the bot says its hand met the player's right
-# weapon, and the client should hear of it and feel it on its right hand. Both sides play the game's blade-block sound
-# at the point (the rig has no controllers, so the haptic pulse itself is not measured).
+# The copy holds a drawn iron sword, a body in this world (VRWeaponBody).
+# The player's right HIGGS hand grabs an iron ingot by script and is moved onto the copy's blade.
+# An ingot, not a sword: on FUS_NEW, Instant Equip VR picks a grabbed weapon up and equips it, so the hand held nothing.
+# The client should see the contact as a clash (something the player's HIGGS hand holds parries), feel it on that hand and send it to the bot.
+# Then the other way: the bot says its hand met the player's right weapon, and the client should hear of it and feel it.
+# The rig has no controllers, so the haptic pulse itself is not measured.
+# A run counts only when (REQUIRE) the HIGGS hand really holds the ingot (DO grab makes the run INVALID otherwise).
 log live clash
 waitfor connected 45
 # Daylight, for a screenshot that shows something (the test game's clock; her saves are put back afterwards).
@@ -16,7 +17,7 @@ expect known me
 waitfor known other 40
 wait 3
 
-# The copy draws (see live-sword-body).
+# The copy draws, and comes back from a short trip away with its sword drawn.
 additem 12EB7
 equip 12EB7
 wait 1
@@ -41,11 +42,11 @@ replay me 2
 wait 3
 log CHECK logged VRWeaponBody: actor \w+ right weapon .* is a body in the world now
 
-# A sword in the player's right hand, by HIGGS. The bot waits out each step: live-check performs them on the game's side
-# and they take seconds, and the copy (with its sword) is gone as soon as the bot stops.
+# An iron ingot in the player's right hand, by HIGGS: anything HIGGS holds parries, and a dropped weapon is picked up and equipped by Instant Equip VR instead.
+# The bot waits out each step: live-check performs them on the game's side and they take seconds, and the copy (with its sword) is gone as soon as the bot stops.
 log DO papyrus Actor SheatheWeapon 14
 wait 4
-log DO drop 12EB7 here
+log DO drop 5ACE4 here
 wait 7
 log DO grab dropped right
 wait 5

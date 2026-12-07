@@ -29,12 +29,16 @@ log CHECK absent PvP: player copy \w+ hit this player here
 
 log -- the same with the aim sent: the flame reaches the player
 log DO logmark
+wait 1
 cast 12FCD away
 wait 4
 log SHOT aim
 cast 12FCD stop
 wait 2
 log REQUIRE logged Remote spell cast: caster \w+, spell 12FCD
+# The hit counts here, not the player's health: the caster's game decides a spell's damage, and this bot sends none.
+# The client writes its hit tally once a second, so the check waits for the line after the cast.
+wait 1
 log CHECK logged PvP: player copy \w+ hit this player here
 
 log -- Sparks is a beam, not a flame, and the game aims a beam in its own update: the control

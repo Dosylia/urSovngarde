@@ -66,7 +66,8 @@ log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
 waitfor samecell other 90
 expect samecell other
 # The cell is announced before the loading screen has gone, and the console answers nothing until it has.
-wait 5
+log DO waitfor inworld 90
+wait 2
 log DO god off
 wait 3
 log done

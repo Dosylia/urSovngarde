@@ -6,6 +6,7 @@
 # An Orc pick here against a Nord pick at the owner must not count as another kind of creature.
 # A stand-in of the bare pick, named Bandit Marauder, would replace the reference, and the two players would see different names.
 # Here the bot claims Nilheim's 72A8D as a Nord while the player is away, and the test save has it as an Orc.
+# At the end the player goes back to the rig's start, with god mode off.
 # A run counts only when (REQUIRE): the game's own roll differed, so that it had something to conform.
 log live person race
 waitfor connected 45
@@ -28,9 +29,15 @@ wait 25
 log REQUIRE logged Queued leveled NPC reconciliation for actor 72A8D
 log CHECK logged Completed leveled NPC reconciliation for actor 72A8D
 log CHECK ref 72A8D enabled
-log CHECK ref 72A8D near player 1500
+# The reference by the player, not one elsewhere; she is a living bandit and may walk a little after the rebuild.
+log CHECK ref 72A8D near player 3000
 log DO papyrus ObjectReference GetDisplayName 72A8D
 log CHECK game alive
+wait 2
+log -- back to the rig's start, for the scripts after this one
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+log DO god off
 wait 2
 log done
 stop

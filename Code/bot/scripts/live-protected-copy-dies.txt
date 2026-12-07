@@ -23,7 +23,9 @@ log -- a Lydia the bot owns: this game holds her copy
 npc temp A2C8E
 waitfor owned == 1 20
 wait 8
-log CHECK npc alive
+# Checks run while the script goes on: the wait keeps the death below from landing before this is asked.
+log REQUIRE npc alive
+wait 3
 
 log -- her owner reports her dead
 npclife dead 0

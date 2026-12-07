@@ -10,9 +10,12 @@
 
 // The transport's headers expect the standard clocks to be declared already.
 #include <chrono>
+#include <set>
 #include <string>
 
 #include <Client.hpp>
+#include "CaptureFile.h"
+#include "SessionRecorder.h"
 
 #include <Messages/AssignCharacterResponse.h>
 #include <Messages/CharacterSpawnRequest.h>
@@ -27,6 +30,7 @@
 
 #include <chrono>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -284,6 +288,8 @@ private:
     //! with a single cookie, a second "npc" sent before the first was answered overwrote it and the first answer was
     //! dropped (live-copies-left-2's two bears 10 ms apart, one "NPC registered", 2026-10-06).
     std::map<uint32_t, GameId> m_npcCookies;
+    //! Registrations sent with "npc temp <base> dead": the NPC is known here as dead from its answer on, so `report` says so.
+    std::set<uint32_t> m_npcDeadCookies;
     //! The server id of the NPC this bot registered last, for "mynpc": still found once another game runs it.
     uint32_t m_lastNpcId{0xFFFFFFFF};
     std::string m_serverVersion;
@@ -385,16 +391,10 @@ private:
     //! which a bot walking in straight lines with no animation data never was.
     //! A movement update and a batch of actions (NotifyActionEvents) are separate entries, each at the time it arrived.
     //! The game's client sends a frame's early movement chunks before its actions, so an action is never tied to a movement update.
-    struct CapturedUpdate
-    {
-        uint32_t AtMs{};
-        bool HasUpdate{false};
-        ReferenceUpdate Update{};
-        TiltedPhoques::Vector<ActionEvent> Actions{};
-        //! The captured actor died at that time; "replay npc" kills the NPC it plays on at the same moment.
-        bool Died{false};
-    };
+    using CapturedUpdate = ::CapturedUpdate;
     std::vector<CapturedUpdate> m_capture;
+    //! `recordsession`: every player's stream at once, for a whole play session, saved as one capture file each.
+    SessionRecorder m_sessionRecorder;
     uint32_t m_captureId{};
     bool m_capturing{false};
     Clock::time_point m_captureStart{};

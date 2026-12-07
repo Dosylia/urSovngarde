@@ -568,6 +568,13 @@ void NoteHandItem(Actor* apActor, TESForm* apItem, bool aLeft, bool aEquipped) n
 }
 } // namespace
 
+/**
+ * Makes a remote actor's hand items (weapons, torches, spells) match an equipment snapshot.
+ *
+ * @param apActor The remote actor.
+ * @param acEquipment The equipment its owner has it wearing.
+ * @param aArrival True for a copy just made, whose hands are empty.
+ */
 void InventoryService::ApplyHandEquipment(Actor* apActor, const Inventory& acEquipment, bool aArrival) noexcept
 {
     constexpr uint8_t cLightFormType = 31;

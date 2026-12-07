@@ -1,0 +1,76 @@
+# A fight both players are in: a beast this game runs, hit by both and killed by the other player; then one the other game runs, burnt here and killed there.
+#
+#   python Tools\VR\live-check.py live-play-shared-fight
+# ticket: T-295
+#
+# scenario: MGO player 1 tp_client.log, 2026-11-21 13:53-14:17 and 16:09-16:56 (wolves, sabre cats, mudcrabs around Whiterun)
+# In play the other player hit NPCs this game ran 434 times in five of six sessions ("Death sync: player N's blow of D on this game's NPC").
+# NPCs turned on the other player's copy 49 times ("Combat: actor X now also fights player N"), and 86 died ("Death sync: local actor X is now dead", "set dead by its owner").
+# The dead were mostly wildlife: Wolf 17, Frog 6, Mudcrab 5, Skeever 5; a bear (23A8A, proved on the rig) stands in for the wolf.
+# A scripted sword lands no hit on the rig, so the player's blows are Papyrus damage and a Fireball; the bot's are the hits a game sends.
+# A run counts only when (REQUIRE) the bear fights the player and lost health to the blows, and the bot's bear is in view.
+log live play shared fight
+waitfor connected 45
+collect health death spawn
+expect known me
+waitfor known other 40
+wait 5
+stay
+log DO god on
+log DO combat on
+log DO place 23A8A
+wait 6
+log DO papyrus Actor StartCombat placed 14
+wait 3
+log REQUIRE placed fights player
+log CHECK health placed mark
+wait 2
+
+log -- both players hit it: the player's blow here, then two of the other player's
+log DO papyrus Actor DamageActorValue placed s:Health f:40
+wait 2
+hit base:23A8A -30
+wait 3
+hit base:23A8A -30
+wait 4
+log REQUIRE health placed lost blows
+log CHECK atleast 2 Death sync: player \d+'s blow of 30 on this game's NPC
+log CHECK logged Combat: actor \w+ now also fights player \d+
+log CHECK placed alive
+wait 3
+
+log -- the other player's killing blow: dead here, and the other player is told
+hit base:23A8A -2000
+wait 5
+log CHECK placed dead
+log CHECK logged Death sync: local actor \w+ is now dead, telling the server
+waitfor dead base:23A8A 10
+log DO combat off
+
+log -- a bear the other game runs, in front of the player, burnt by the player's Fireball
+infront 200
+wait 3
+npc temp 23A8A
+waitfor owned == 1 20
+npc fights other
+wait 8
+log DO papyrus Spell Cast 1C789 14 npc
+wait 6
+log CHECK bot logged info\] Health change of our [0-9A-F]+ by player \d+: -[1-9]
+
+log -- the other game kills it; the player watches it fall
+log DO look at npc 500 hold 16000
+wait 1
+log REQUIRE view npc
+wait 2
+npclife dead 0
+wait 12
+# Dead here as at its owner. Where its body lies is not compared: the Fireball throws it here, and a bot owner simulates no body to send.
+log CHECK npc dead
+log CHECK logged Death sync: remote actor \w+ set dead by its owner
+log CHECK smooth all
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

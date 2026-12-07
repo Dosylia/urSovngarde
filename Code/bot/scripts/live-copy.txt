@@ -5,6 +5,7 @@
 #
 # Each wait before a CHECK is the time the game gets to apply what was sent. The checks are the driver's; this file
 # only says when to look and what should be true.
+# It also checks that the copy fades in where its owner is (SpawnReveal).
 log live copy
 waitfor connected 45
 collect spawn health death
@@ -16,6 +17,8 @@ wait 8
 
 log CHECK copy exists
 log CHECK copy 3d
+# The copy is hidden until it is put where its owner is, then shown, not popping in elsewhere.
+log CHECK logged SpawnReveal: copy \w+ shown
 log CHECK copy alive
 log CHECK copy health 100
 # The driver asks the game at each CHECK while this script carries on, so every group is followed by a wait: without

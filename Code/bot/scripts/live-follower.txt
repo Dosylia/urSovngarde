@@ -18,7 +18,10 @@ wait 5
 log DO god on
 log -- Lydia next to the player, as the player's follower
 log DO papyrus ObjectReference MoveTo A2C94 14 f:100 f:0 f:0 b:false
-log DO papyrus DialogueFollowerScript SetFollower 750BA A2C94
+# Her follower as the client counts one: a teammate in the current-follower faction (Actor::IsPlayerFollower).
+# Set directly: the modlist's follower script on quest 750BA has no SetFollower.
+log DO papyrus Actor SetPlayerTeammate A2C94 b:true b:true
+log DO papyrus Actor SetFactionRank A2C94 5C84E n:0
 waitfor known ref:A2C94 40
 wait 5
 
@@ -42,6 +45,9 @@ log CHECK ref A2C94 near player 1500
 log CHECK ref A2C94 enabled
 wait 3
 log CHECK game alive
+log -- back to the rig's start, for the scripts after this one
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
 log DO god off
 wait 3
 log done

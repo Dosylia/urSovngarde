@@ -3,7 +3,7 @@
 #   python Tools\VR\live-check.py live-world-object-reload
 #
 # The bot carries a plate by Mistwatch (reference 92CFD) and puts it down; the game must show it then, and after the
-# player travels away and back (the cell built again).
+# player travels away to Windhelm's docks and back (the cell built again), by Papyrus MoveTo, ending at the rig's start.
 log live world object reload
 waitfor connected 45
 expect known me
@@ -11,7 +11,8 @@ waitfor known other 40
 wait 5
 
 log DO god on
-log DO console player.moveto 92CFD
+# 150 units off the plate: a player put on the object knocks it away.
+log DO papyrus ObjectReference MoveTo 14 92CFD f:150 f:0 f:0 b:true
 wait 8
 log CHECK ref 92CFD 3d
 
@@ -28,15 +29,16 @@ log CHECK logged WorldObject: 92CFD was put down over there
 log CHECK ref 92CFD 3d
 
 log -- away and back: the plate's cell is built again
-# Console travel, which can crash a game that has been up a while (VR_TODO): run this on a fresh headless.ps1 up.
-log DO console cow Tamriel 20 -4
-wait 25
+log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
+wait 40
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
 wait 25
-log DO console player.moveto 92CFD
+log DO papyrus ObjectReference MoveTo 14 92CFD f:150 f:0 f:0 b:true
 wait 8
 log CHECK ref 92CFD 3d
 log CHECK game alive
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
 log DO god off
 wait 3
 log done

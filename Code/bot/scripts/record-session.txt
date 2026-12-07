@@ -1,0 +1,50 @@
+# Records a real play session for the rig: this bot joins as a silent third player and keeps every player's stream in capture files.
+#
+#   cd build\windows\x64\release
+#   STBot.exe scripts\record-session.txt --server <the session's server, e.g. 127.0.0.1:10578> --name Recorder
+#
+# It follows the host between cells, so the server keeps relaying the players to it, and it says and does nothing else.
+# It saves every five minutes, so a session that ends early loses at most the last five.
+# The files land in captures/session-NN-<server id>.cap, beside the bot; `capturefile load session-NN-<id>` then `replay` plays one on the rig.
+# Not a test (not named live-): it has no checks.
+waitfor connected 60
+waitfor known other 120
+log recording the session
+recordsession start
+wait 300
+recordsession stop session-01
+recordsession start
+wait 300
+recordsession stop session-02
+recordsession start
+wait 300
+recordsession stop session-03
+recordsession start
+wait 300
+recordsession stop session-04
+recordsession start
+wait 300
+recordsession stop session-05
+recordsession start
+wait 300
+recordsession stop session-06
+recordsession start
+wait 300
+recordsession stop session-07
+recordsession start
+wait 300
+recordsession stop session-08
+recordsession start
+wait 300
+recordsession stop session-09
+recordsession start
+wait 300
+recordsession stop session-10
+recordsession start
+wait 300
+recordsession stop session-11
+recordsession start
+wait 300
+recordsession stop session-12
+log the recording is done (an hour)
+stop

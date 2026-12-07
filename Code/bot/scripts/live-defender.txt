@@ -3,19 +3,22 @@
 #
 #   python Tools\VR\live-check.py live-defender
 #
-# The steps of live-clash give a clash in the player's game: the HIGGS-held sword meets the copy's sword, and the clash
+# The steps of live-clash give a clash in the player's game: the HIGGS-held iron ingot meets the copy's sword, and the clash
 # reaches this bot with the server tick it was seen at. The bot hits the player twice for 30: first before any clash,
 # which should land, then stamped at the clash's own tick (a hit that came one playback delay after the blades crossed,
 # whatever the delay), which the player's game should drop.
+# A run counts only when (REQUIRE) the server plays with PvP on, so the hits are taken at all, and the HIGGS hand really holds the ingot.
 log live defender
 waitfor connected 45
 # Daylight, for a screenshot that shows something (the test game's clock; her saves are put back afterwards).
 log DO console set gamehour to 13
 expect known me
 waitfor known other 40
+# Another player's hit counts only with PvP on; with PvP off the game rightly refuses it.
+log REQUIRE bot logged info\] Accepted as player \d+ .*; PvP on
 wait 3
 
-# The copy draws (see live-sword-body).
+# The copy draws, and comes back from a short trip away with its sword drawn.
 additem 12EB7
 equip 12EB7
 wait 1
@@ -39,11 +42,11 @@ replay me 2
 wait 3
 log CHECK logged VRWeaponBody: actor \w+ right weapon .* is a body in the world now
 
-# A sword in the player's right hand, by HIGGS. The bot waits out each step: live-check performs them on the game's side
-# and they take seconds, and the copy (with its sword) is gone as soon as the bot stops.
+# An iron ingot in the player's right hand, by HIGGS: anything HIGGS holds parries, and a dropped weapon is picked up and equipped by Instant Equip VR instead.
+# The bot waits out each step: live-check performs them on the game's side and they take seconds, and the copy (with its sword) is gone as soon as the bot stops.
 log DO papyrus Actor SheatheWeapon 14
 wait 4
-log DO drop 12EB7 here
+log DO drop 5ACE4 here
 wait 7
 log DO grab dropped right
 wait 5

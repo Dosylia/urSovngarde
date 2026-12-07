@@ -2,7 +2,7 @@
 #
 #   python Tools\VR\live-check.py live-weapon-grip-left
 #
-# The rig's game must run left-handed: set bLeftHandedMode=1 under [VRInput] in the rig profile's SkyrimPrefs.ini before "headless.ps1 up", and put the old value back after "down".
+# The rig's game must run left-handed: start it with "headless.ps1 up -LeftHanded", which "down" undoes.
 # A left-handed player holds the main weapon (the right slot) in the physical left hand and the shield in the physical right hand.
 # The player's own nodes are checked first: each attach node follows the other side's hand, and the body's hands follow the first-person ones.
 # The wand nodes cannot be read here: they hang below PlayerWorldNode, outside the player's first- and third-person 3D.

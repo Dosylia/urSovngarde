@@ -1,11 +1,13 @@
 # A boss waiting in its ambush furniture, taken over by the party leader's game: does it come out of its idle and move, or stay stuck?
 #
 #   python Tools\VR\live-check.py live-boss-ambush-takeover
+# known red: T-291
 #
 # In play (2026-11-22, Bleak Falls Barrow) the giant spider 3A1E1 reached the host's game as another game's copy in its ceiling hole.
 # The server gave her to the party leader 10 s after the leader's arrival, and the leader's AI then had every action refused for minutes.
 # Here the bot registers the spider first, in her own cell (371DE) at her placed position, so this game, the party's leader, gets her as a copy and is handed her.
 # The bot sends no idle of its own, so whether this game's copy uses her furniture before the hand-over is part of what this shows (`ClaimDiag: ... furniture used here as a copy`).
+# A run counts only when (REQUIRE) she is alive here when the player arrives, and this game was handed her.
 # It leaves the player inside Bleak Falls Barrow: run it alone, then `headless.ps1 down`.
 log live boss ambush takeover
 waitfor connected 45
@@ -28,9 +30,16 @@ wait 5
 
 log -- this game goes to her, 400 units from her so that a spider free to move has to come to the player; its player is the party's leader
 log DO god on
+# The rig's save has her dead already: brought back first, or this game keeps her dead and nothing is handed over.
+log DO papyrus Actor Resurrect 3A1E1
+wait 2
 log DO papyrus ObjectReference MoveTo 14 3A1E1 f:0 f:400 f:0 b:false
 # Her copy is here about 5 s after the move, and this game is handed her about 18 s after it.
-wait 12
+# The move loads the barrow, and the game answers nothing until the load is done.
+wait 3
+log DO waitfor inworld 90
+wait 9
+log REQUIRE papyrus Actor IsDead 3A1E1 is false
 log DO mark spider ref 3A1E1
 wait 20
 log REQUIRE logged TakeoverDiag: NPC 3A1E1 as it is gained

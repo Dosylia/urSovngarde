@@ -1,4 +1,5 @@
 #include "Bot.h"
+#include <filesystem>
 #include "../common/BuildVersion.h"
 
 #include <steam/isteamnetworkingutils.h>
@@ -1207,6 +1208,12 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
             npc.OwnedByUs = message.Owner;
             npc.OwnershipEpoch = message.OwnershipEpoch;
             npc.Ref = pending->second; // so that "claim ref:<hex>" finds this bot's own NPC too
+            // Registered dead: it is dead here too, or `report` would call it alive while every game has it dead.
+            if (m_npcDeadCookies.erase(message.Cookie))
+            {
+                npc.Dead = true;
+                npc.Health = 0.f;
+            }
             m_lastNpcId = message.ServerId;
             m_npcCookies.erase(pending);
             npc.LastChange = Clock::now();
@@ -1248,6 +1255,7 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         {
             if (m_capturing && entry.first == m_captureId)
                 m_capture.push_back({static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - m_captureStart).count()), true, entry.second, {}});
+            m_sessionRecorder.OnUpdate(entry.first, entry.second, FindPlayerCharacter(entry.first) != nullptr, Clock::now());
 
             if (KnownActor* pActor = FindActor(entry.first))
             {
@@ -1284,6 +1292,8 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
     if (opcode == NotifyActionEvents::Opcode)
     {
         const auto& message = static_cast<const NotifyActionEvents&>(acMessage);
+        for (const auto& [cServerId, cActions] : message.Actions)
+            m_sessionRecorder.OnActions(cServerId, cActions, FindPlayerCharacter(cServerId) != nullptr, Clock::now());
         if (m_capturing)
             if (const auto it = message.Actions.find(m_captureId); it != message.Actions.end() && !it->second.empty())
                 m_capture.push_back({static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - m_captureStart).count()), false, {}, it->second});
@@ -2082,6 +2092,61 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "recordsession start [all]" records every player's stream at once (with "all", NPCs' too), for a whole play session.
+    // "recordsession stop <name>" stops and saves one capture file per character, captures/<name>-<server id>.cap, for "capturefile load".
+    if (name == "recordsession")
+    {
+        if (!args.empty() && args[0] == "start")
+        {
+            const bool cAll = args.size() > 1 && args[1] == "all";
+            m_sessionRecorder.Start(Clock::now(), !cAll);
+            spdlog::info("[script] recording the session: {}", cAll ? "every character" : "players only");
+        }
+        else if (args.size() >= 2 && args[0] == "stop")
+        {
+            m_sessionRecorder.Stop();
+            std::error_code error;
+            std::filesystem::create_directories("captures", error);
+            const size_t cWritten = m_sessionRecorder.Save("captures/" + args[1]);
+            spdlog::info("[script] session recording stopped: {} characters, {} entries, {} files written as captures/{}-<id>.cap", m_sessionRecorder.Characters(),
+                         m_sessionRecorder.Entries(), cWritten, args[1]);
+            // The first player's stream is also ready for "replay" at once.
+            if (const auto* pStream = m_sessionRecorder.FirstPlayerStream())
+                m_capture = *pStream;
+        }
+        else
+            spdlog::warn("Line {}: recordsession needs 'start [all]' or 'stop <name>'", acCommand.Line);
+        return true;
+    }
+
+    // "capturefile save <name>" keeps the last "capture" in captures/<name>.cap, and "capturefile load <name>" reads one back for "replay".
+    // A real player's movements recorded once can then be replayed by any later script.
+    if (name == "capturefile")
+    {
+        const bool cSave = !args.empty() && args[0] == "save";
+        const bool cLoad = !args.empty() && args[0] == "load";
+        if ((!cSave && !cLoad) || args.size() < 2)
+        {
+            spdlog::warn("Line {}: capturefile needs 'save <name>' or 'load <name>'", acCommand.Line);
+            return true;
+        }
+        std::error_code error;
+        std::filesystem::create_directories("captures", error);
+        const std::string cPath = "captures/" + args[1] + ".cap";
+        if (cSave)
+        {
+            if (CaptureFile::Save(cPath, m_capture))
+                spdlog::info("[script] capture of {} entries saved as {}", m_capture.size(), cPath);
+            else
+                spdlog::warn("Line {}: could not write {}", acCommand.Line, cPath);
+        }
+        else if (CaptureFile::Load(cPath, m_capture))
+            spdlog::info("[script] capture of {} entries loaded from {}", m_capture.size(), cPath);
+        else
+            spdlog::warn("Line {}: {} is missing or not a capture file", acCommand.Line, cPath);
+        return true;
+    }
+
     // "capture <who> <seconds> [keep]" records the movement stream the server relays for one character: "other" (the first
     // other player), "npc" (the first NPC this bot has a copy of) or a hex server id. Kept in memory for "replay".
     // With "keep" it adds to the recording before, on its clock, so one recording can span a command run in between.
@@ -2427,11 +2492,11 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             return true;
         }
 
-        // "atclash [<ms>]": stamped that long after the first clash relayed to this bot (negative: before it).
+        // "atclash [<ms>]": stamped that long after the first clash relayed to this bot since its last plain hit (negative: before it).
         // Without a number, at the clash's own tick: the defender saw the blades meet one playback delay after they
         // crossed here, so this is a hit that came that delay after the crossing, whatever the delay is.
-        // The first clash, because nothing of the player's touched this bot's weapons before it, while touches go on
-        // after it for as long as a hand rests there.
+        // The first clash, because touches go on after it for as long as a hand rests there.
+        // Since the last plain hit, because a hand brought to a weapon can brush it on the way, and a clash that old is past the defender's window.
         uint64_t tick = 0;
         if (args.size() > 2 && args[2] == "atclash")
         {
@@ -2454,6 +2519,9 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             return true;
         }
         SendHit(target, arg(1, -30.f), tick);
+        // A plain hit starts the count of clashes again, for the next "atclash".
+        if (tick == 0)
+            m_firstClashTick = 0;
         return true;
     }
 
@@ -3626,6 +3694,8 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.CurrentActorData.InitialActorValues.ActorValuesList[kHealth] = cDead ? 0.f : 100.f;
         request.CurrentActorData.InitialActorValues.ActorMaxValuesList[kHealth] = 100.f;
         request.CurrentActorData.IsDead = cDead;
+        if (cDead)
+            m_npcDeadCookies.insert(cookie);
         // "npc <reference> pick <hex base>": what a levelled spawn point rolled on this side. The other games then
         // conform their own actor at that point to it (live-levelled, 2026-10-03: a bear's point claimed as a goat).
         // "npc <reference> base <hex base>": the base this side reports, as a real game reports the template of its pick.

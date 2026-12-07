@@ -7,6 +7,8 @@
 # skips a line whose scene plays there too.
 # The bot plays no scenes, so this checks the sending side on VR: Whiterun's market scenes at midday must be sent with
 # their scene, and the speech hook's float result must leave the game's own lines working.
+# The scenes run at the server's hour: the console hour does not last while connected, so a run outside the market's hours finds no line.
+# At the end the player goes back to the rig's start by Papyrus MoveTo, as live-load does out of Whiterun.
 log live scene dialogue
 waitfor connected 45
 expect known me
@@ -20,6 +22,9 @@ log DO console cow WhiterunWorld 5 -3
 wait 90
 log CHECK logged Dialogue: \w+ \(server id \w+\) says .* in scene \w+ phase \d+; sent
 log CHECK game alive
+log -- back to the rig's start in Tamriel: a next script's bot finds no host in Whiterun
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
 log DO god off
 wait 3
 log done

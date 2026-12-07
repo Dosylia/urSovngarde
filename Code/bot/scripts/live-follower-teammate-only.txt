@@ -1,9 +1,12 @@
-# A story NPC a quest made a teammate is no follower: she stays on this game's own reference, for a quest of this player's that may need her.
+# A story NPC a quest made my teammate is no follower: she stays on my game's own reference, for a quest of mine that may need her.
 #
 #   python Tools\VR\live-check.py live-follower-teammate-only
 #
 # Quest scripts set the teammate flag alone. Taken for a follower, she would be hidden in the other player's game, where they could not talk to her.
-# Here Lydia gets the flag and not the follower faction, and the game must not report her as a follower.
+# The client counts a follower as a teammate in CurrentFollowerFaction (5C84E) at rank 0 or above.
+# Here Lydia, the save's follower, is taken out of that faction and given the flag, and the game must not report her as a follower.
+# At the end she is put back in the faction at rank 0, as the save has her.
+# A run counts only when (REQUIRE) she stands near the player, out of the follower faction, with the teammate flag on.
 log live follower teammate only
 waitfor connected 45
 collect ownership party
@@ -14,13 +17,21 @@ wait 5
 
 log DO god on
 log DO papyrus ObjectReference MoveTo A2C94 14 f:150 f:0 f:0 b:false
+log DO papyrus Actor RemoveFromFaction A2C94 5C84E
+wait 3
+# Only what the game says from here on counts: it may have reported her as a follower before she left the faction.
+log DO logmark
 log DO papyrus Actor SetPlayerTeammate A2C94 b:true b:false
 waitfor known ref:A2C94 40
 wait 6
 log REQUIRE ref A2C94 near player 1500
+log REQUIRE papyrus Actor IsInFaction A2C94 5C84E is false
+log REQUIRE papyrus Actor IsPlayerTeammate A2C94 is true
 log CHECK absent Follower: told the server that A2C94 \(server id \w+\) is this player's follower
 log CHECK ref A2C94 enabled
 log CHECK game alive
+wait 2
+log DO papyrus Actor SetFactionRank A2C94 5C84E n:0
 log DO god off
 wait 2
 log done

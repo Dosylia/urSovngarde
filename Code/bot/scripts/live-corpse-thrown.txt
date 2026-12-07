@@ -31,6 +31,8 @@ expect movedfrommark base:753CB >= 150
 
 wait 3
 log CHECK game alive
+# The thrown corpse switched off, so a later capture of the newest NPC cannot find it.
+log DO papyrus ObjectReference Disable placed b:false
 log DO god off
 wait 2
 log done

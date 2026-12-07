@@ -4,6 +4,8 @@
 #   python Tools\VR\live-check.py live-takeover-stand
 #
 # Run Tools\VR\takeover-probe.py beside it.
+# It starts at the rig's start, so the walk leaves Ralof within reach.
+# A run counts only when (REQUIRE) the bot leads, the player really walked and the recording holds actions, Ralof is near and in view, and this game gained him.
 party lead
 log live takeover stand
 waitfor connected 45
@@ -21,6 +23,9 @@ wait 5
 log REQUIRE bot logged info\] Leading the party
 stay
 log DO god on
+# From the rig's start, wherever an earlier walk left the player: Ralof stands by the bot's start, and the walk must leave him in reach.
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 10
 
 log -- the real player walks, and the bot records it to replay as its NPC
 log DO mark walked player
@@ -33,6 +38,8 @@ log REQUIRE bot logged Captured action names of \w+: \S
 log -- the bot's Ralof where the walk began: this game's own Ralof is the copy
 npc 2BF9E
 waitfor owned == 1 20
+# The game keeps a Ralof it gained in an earlier script of the same game, and then the bot's is only named, not owned: run this in a fresh game.
+log REQUIRE bot logged NPC registered as actor \w+ \(owner yes\)
 wait 6
 log REQUIRE ref 2BF9E near player 2500
 
@@ -46,6 +53,8 @@ log SHOT copy-stopped of npc
 
 log -- the game asks for him, standing
 log DO papyrus Actor SetPlayerTeammate npc b:true b:true
+# A follower is a teammate in the current-follower faction (Actor::IsPlayerFollower), and only a follower is asked for at once.
+log DO papyrus Actor SetFactionRank npc 5C84E n:0
 wait 3
 log SHOT gained-3s of npc
 wait 5
@@ -54,7 +63,6 @@ log SHOT gained-8s of npc
 log -- he stood as a copy, so nothing changes: no stop, and his legs stand
 log CHECK npc feet still 5 15
 log CHECK absent Takeover: NPC \w+ was moving
-wait 12
 log SHOT gained-20s of npc
 wait 2
 log CHECK game alive

@@ -1,6 +1,7 @@
 # The connection drops while the player is down: the player must get up where it lies, not die and load the last save.
 #
 #   python Tools\VR\live-check.py live-down-disconnect
+# ticket: T-287
 #
 # On disconnect PlayerService turns its death system off (Actor::SetPlayerRespawnMode(false)): the player is no longer
 # essential. At zero health the game then kills it and loads the last save by itself (seen in the rig: "SaveLoad: request

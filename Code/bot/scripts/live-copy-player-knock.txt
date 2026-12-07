@@ -22,6 +22,8 @@ log -- the player pushes this bot's character away
 log DO papyrus ObjectReference PushActorAway 14 copy f:8
 wait 4
 log CHECK logged KnockDown: player copy \w+ was knocked here
+# What the player sees: the copy on its feet again, not only the line the fix writes.
+log CHECK copy standing
 log CHECK game alive
 wait 2
 log done

@@ -1,4 +1,4 @@
-# A teleport this player cannot see loads nothing.
+# An actor the other player lets go far away from me is not moved here, so my game loads no far cell.
 #
 #   python Tools\VR\live-check.py live-teleport-far
 #   python Tools\VR\live-check.py --expect-fail live-teleport-far     on a build without the fix: must be RED
@@ -9,6 +9,8 @@
 # Here: Lydia (A2C94, the follower in the test save) is put next to the player, told to wait, and is no longer the player's teammate.
 # The bot, which leads the party, takes her as a plain NPC; the player travels far away; the bot lets her go as last seen in a third place, far from both.
 # The game must leave her where she is: neither she nor that place is loaded here.
+# The player travels by Papyrus MoveTo and comes back to the rig's start at the end.
+# A run counts only when (REQUIRE) the game was told to move her and either did or refused.
 party lead
 log live teleport far
 waitfor connected 45
@@ -35,9 +37,9 @@ expect owned == 1
 stay
 
 log -- the player travels far away; Lydia stays behind, unloaded here
-# Console travel, which can crash a game that has been up a while (VR_TODO): run this on a fresh headless.ps1 up.
-log DO console cow Tamriel 0 0
-wait 30
+# To Windhelm's docks (cell 34 8) by Papyrus, 13 cells from where she is let go (cell 21 9): neither is loaded there.
+log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
+wait 40
 
 log -- the bot lets her go as last seen far from both
 release ref:A2C94 at 90000 40000 0
@@ -47,5 +49,9 @@ log CHECK absent Successfully teleported actor, form id: A2C94,
 log CHECK logged Teleport of actor A2C94 not made: it is not loaded here, nor is the place it goes to
 log CHECK game alive
 log CHECK game inworld
+wait 2
+log -- back to the rig's start, for the scripts after this one
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
 log done
 stop

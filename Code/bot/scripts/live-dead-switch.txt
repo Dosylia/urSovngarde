@@ -28,7 +28,8 @@ log REQUIRE bot logged info\] Leading the party
 log -- Lydia dies here
 log DO papyrus Actor KillEssential A2C94 14
 wait 10
-log REQUIRE logged Death sync: local actor A2C94 is now dead
+# Dead in this game, whichever game runs her after the reconnect: the switch below is judged on a dead body here.
+log REQUIRE ref A2C94 dead
 
 log -- the leader's plugin switches her off
 refenable A2C94 off

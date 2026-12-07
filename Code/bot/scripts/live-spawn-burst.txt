@@ -1,14 +1,12 @@
-# Many copies to make at once: the player arrives where the other player has eight creatures of its own.
+# I arrive where the other player has eight creatures, and my game makes all eight copies at once and lives on.
 #
 #   python Tools\VR\live-check.py live-spawn-burst
 #
-# VR_TODO, "Spawn bursts on cell change". The client makes every copy that comes into range in the same frame
-# (CharacterService::RunSpawnUpdates); the logs since 2026-09-26 have that section as the slowest part of a frame
-# 86 times, up to 38.6 ms. This makes the burst on purpose and reads the cost from the client's own warnings
-# ("Mod update took ..., slowest section CharacterService::RunSpawnUpdates ...", and since 2026-10-03 "SpawnBurst: ...").
-#
-# One trip only: leaving eight copies behind on a second trip crashes the game when PLANCK is on (see "Crash within a
-# second of travelling away" in VR_TODO.md); that is live-copies-left-3's business, not this script's.
+# The client makes every copy that comes into range in the same frame (CharacterService::RunSpawnUpdates).
+# This makes the burst on purpose; the cost shows in the client's own warnings ("Mod update took ..., slowest section ...").
+# The player travels by Papyrus MoveTo, out to Windhelm's docks and back to the rig's start.
+# One trip only: leaving eight copies behind on a second trip is live-copies-left-3's business, not this script's.
+# A run counts only when (REQUIRE) the player really reached Windhelm's docks before the bears came.
 log live spawn burst
 waitfor connected 45
 collect spawn
@@ -37,10 +35,15 @@ waitfor owned == 8 30
 wait 5
 
 log -- the player comes back to all of them at once
-log DO papyrus ObjectReference MoveTo 14 4AFD9 f:60 f:0 f:0 b:false
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
 wait 40
+# Both games agree at the end: the bot's report against this game, for life, place and no second actor of this game's own.
+report
+wait 3
+log CHECK desync all
 log CHECK game alive
-log CHECK logged Spawn Actor: \w+, and NPC Bear
+# All eight bears made here, not only the first.
+log CHECK atleast 8 Spawn Actor: \w+, and NPC Bear
 wait 3
 
 log DO god off

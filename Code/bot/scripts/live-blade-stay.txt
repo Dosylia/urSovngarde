@@ -1,10 +1,10 @@
-# The blade stop (VR_TODO, "How your equipped sword meets his: (1)"): the player's EQUIPPED sword, moved by a scripted
-# controller swing (DevBench vrTrackedSet, "DO swing"), sweeps across the copy's drawn sword.
+# My sword stops on the other player's sword when they drew it standing by me, with no trip away and back.
 #
-#   python Tools\VR\live-check.py live-blade
+#   python Tools\VR\live-check.py live-blade-stay
 #
-# Step 1 (2026-10-10): the swing reaches the copy's blade and the game sees it ("Clash: our right ... met the ... weapon").
-# The steps after it measure how far the blade passes through his, then hold it against his.
+# live-blade's steps, but the copy draws while in range, which is how players usually draw.
+# The player's EQUIPPED sword, moved by a scripted controller swing (DevBench vrTrackedSet, "DO swing"), sweeps across the copy's drawn sword.
+# A run counts only when (REQUIRE) the copy is in the headset's view for the swing.
 log live blade without teleport
 waitfor connected 45
 log DO console set gamehour to 13
@@ -16,12 +16,14 @@ additem 12EB7
 equip 12EB7
 wait 1
 draw on
-wait 1
-wait 6
-wait 8
-log CHECK logged Player copy \w+ came with its weapon drawn
+wait 14
+# The copy came before the bot drew, so it drew in range here: its weapon must be out now.
+log CHECK copy weapon drawn
 # 70 units in front of the player, at its height (the bot's copy otherwise keeps the height it started at).
 infront 70
+wait 3
+# Sheathed first, so the copy's sword keeps its own grip instead of lying along the player's, whatever the save holds.
+log DO papyrus Actor SheatheWeapon 14
 wait 3
 capture other 12
 wait 1

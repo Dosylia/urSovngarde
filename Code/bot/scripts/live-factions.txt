@@ -47,5 +47,9 @@ log CHECK npc notinfaction DB1
 wait 3
 log DO god off
 wait 3
+# Both games agree at the end: the bot's report against this game, for life, place and no second actor of this game's own.
+report
+wait 3
+log CHECK desync all
 log done
 stop

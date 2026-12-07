@@ -57,3 +57,5 @@ log CHECK papyrus Quest IsObjectiveDisplayed 29940 n:102 is true
 
 wait 2
 log CHECK game alive
+log done
+stop

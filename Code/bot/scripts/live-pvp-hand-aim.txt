@@ -19,7 +19,7 @@ stay
 log -- hand cast now
 wait 30
 log REQUIRE logged PvP: spell \w+ hits on remote player
-log CHECK bot logged Spell aim of the player at
+log CHECK bot logged info\] Spell aim of the player at
 log CHECK bot logged Health change of our [0-9A-F]+ by player \d+: -
 log CHECK game alive
 log done
