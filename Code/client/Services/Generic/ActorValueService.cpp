@@ -9,6 +9,7 @@
 #include <Forms/TESNPC.h>
 #include <Games/References.h>
 #include <Components.h>
+#include <Copies/DeadAtOwner.h>
 #include <Systems/InterpolationSystem.h>
 #include <Copies/EpochMiss.h>
 
@@ -921,7 +922,7 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
 
     // Kept even when the copy is already in that state here: the corpse placement waits for this word.
     auto& remote = view.get<RemoteComponent>(*cActorEntity);
-    remote.DeadAtOwner = acMessage.IsDead;
+    DeadAtOwner::Set(remote, nullptr, acMessage.IsDead);
 
     // A life sent here is its owner's revive, which the server now marks (RevivedSinceDeath); a death clears that.
     // The copy is killed or brought back once it has its 3D, from its spawn request (CharacterService::RunRemoteUpdates).
@@ -956,6 +957,7 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
 
     // Kept here too, so that the mark goes with the character if this game announces it again.
     pExtension->RevivedSinceDeath = !acMessage.IsDead;
+    DeadAtOwner::SetOnActor(pActor, acMessage.IsDead);
 
     if (pActor->IsDead() != acMessage.IsDead)
     {

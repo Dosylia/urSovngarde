@@ -45,6 +45,9 @@ struct ActorExtension
     //! Its owner's game, this one or another, revived it since its last death, as this game last heard.
     //! An announcement from here carries it (CharacterService::BuildActorData).
     bool RevivedSinceDeath = false;
+    //! Its owner's game has said it is dead, as this game last heard: RemoteComponent::DeadAtOwner, kept here for code off the main thread (DeadAtOwner::Set).
+    //! A copy can be dead here while its owner has it alive; this says which.
+    bool DeadAtOwner = false;
     //! An NPC copy made from a spawn whose 3D step has not run yet (CharacterService::RunRemoteUpdates); a death in between is logged (SpawnDeathDiag).
     bool AwaitingFirst3D = false;
     //! A copy of another player's summon, marked here as commanded by this game's player so it turns on no one.
