@@ -226,6 +226,12 @@ private:
     uint32_t OtherPlayerIdOrLast() const noexcept;
     //! Move into the cell the host just entered, so a load door does not leave the bot outside.
     void FollowHostIntoCell(const GameId& acCell, const GameId& acWorldSpace) noexcept;
+    /**
+     * Follow the host into the cell it went into, once this movement of the host's is from that cell.
+     *
+     * @param acPlayer The player whose movement just arrived; only the host's counts.
+     */
+    void FollowHostOnceThere(const KnownPlayer& acPlayer) noexcept;
     KnownPlayer* FindPlayerCharacter(uint32_t aServerId) noexcept;
     std::optional<glm::vec2> GuessStart() const noexcept;
     GameId Skyrim(uint32_t aBaseId) const noexcept { return GameId(m_skyrimModId, aBaseId); }
@@ -283,6 +289,9 @@ private:
     std::optional<uint32_t> m_npcFightTarget;
     Clock::time_point m_lastPresence{};
     bool m_followHostCell{true}; // false after `stay`
+    //! The cell and worldspace the host went into, followed once the host's first position there arrives.
+    //! The cell change comes before that position, and following at once put the bot where the host had just been.
+    std::optional<std::pair<GameId, GameId>> m_hostCellToFollow;
     //! The NPCs this bot asked the server to register and has no answer for yet: cookie to reference. Kept apart from
     //! m_cookie so the response for its own character and the response for an NPC can be told apart. One per request:
     //! with a single cookie, a second "npc" sent before the first was answered overwrote it and the first answer was

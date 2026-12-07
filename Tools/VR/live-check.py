@@ -17,6 +17,7 @@ A test counts once it has been RED on a build without its fix and ok with it.
 Every new script names the ticket it proves in its header (`# ticket: T-n`); one that fails on purpose until a ticket is
 fixed says `# known red: T-n`, and its failure shows as KNOWN RED, never counted as a failure (script_tickets.py).
 Each history row carries those tickets, where they came from, and `code_hash`, a hash of the script without its comments.
+A script that needs more than the bot's 300 s says so in its header (`# max runtime: <seconds>`).
 
 The game must be up and connected (Tools/VR/headless.ps1 up; with --flat, Tools/Flat/flat-rig.ps1 up). A script marks a check with a line `log CHECK ...`;
 when the bot prints it, this asks the running game through DevBench (http://127.0.0.1:8921, 8922 with --flat) and prints PASS or FAIL
@@ -1978,6 +1979,9 @@ class Run:
                 cmd += ['--x', '%.0f' % where[0], '--y', '%.0f' % where[1]]
         except Exception:
             pass
+        max_runtime = script_max_runtime(self.script)
+        if max_runtime:
+            cmd += ['--max-runtime', str(max_runtime)]
         if self.script in OFFLINE_START:
             cmd += ['--standalone', '--host-timeout', '2', '--x', '0', '--y', '0']
             # The player's file would win, and the run would say nothing about a mod's.
@@ -2776,6 +2780,20 @@ def write_report(rows, setup):
     with io.open(path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(out))
     return path
+
+
+def script_max_runtime(script):
+    """The bot's time limit for a script, from its "# max runtime: <seconds>" line, or None for the bot's own 300 s.
+    A script with several save loads or long waits says how long it needs, so the bot does not stop it halfway."""
+    try:
+        with io.open(os.path.join(RELEASE, 'scripts', script + '.txt'), encoding='utf-8') as f:
+            for line in f:
+                m = re.match(r'#\s*max runtime:\s*(\d+)\s*$', line.strip())
+                if m:
+                    return int(m.group(1))
+    except OSError:
+        pass
+    return None
 
 
 def script_bot_env(script):

@@ -1,0 +1,24 @@
+# A save loaded from inside the game, not connected, does not freeze, even one holding leveled lists worn as items.
+#
+#   python Tools\VR\live-check.py live-load-offline
+# ticket: T-286
+#
+# The rig's start save holds leveled lists worn as items on NPC 41FB9, as builds before the leveled-list skip wrote them.
+# The game cannot remove such a list, and its outfit reset at an in-game load asked for it forever.
+# The player disconnects with F6, then loads that save from inside the game.
+# A run counts only when (REQUIRE) the game said it disconnected.
+log live load offline
+waitfor connected 45
+expect known me
+wait 6
+log -- disconnect, then load from inside the game
+log DO f6
+wait 8
+log REQUIRE logged (Disconnected|disconnected)
+log DO load last
+wait 60
+log CHECK game inworld
+log CHECK logged Inventory repair: 41FB9 held leveled list \w+ as an item
+log CHECK game alive
+log done
+stop

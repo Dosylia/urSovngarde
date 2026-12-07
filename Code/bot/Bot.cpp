@@ -791,6 +791,21 @@ void Bot::SendCellEntry() noexcept
 // The server already broadcasts NotifyPlayerCellChanged to everyone else, so the bot learns where the host went.
 // It then announces the same cell and puts itself at the host's coordinates.
 // That is a teleport, which is exactly what a load door is from the network's point of view.
+/**
+ * Follow the host into the cell it went into, once this movement of the host's is from that cell.
+ *
+ * @param acPlayer The player whose movement just arrived; only the host's counts.
+ */
+void Bot::FollowHostOnceThere(const KnownPlayer& acPlayer) noexcept
+{
+    const KnownPlayer* pHost = Host();
+    if (!m_hostCellToFollow || pHost != &acPlayer || acPlayer.MovedInCell != m_hostCellToFollow->first)
+        return;
+    const auto [cCell, cWorldSpace] = *m_hostCellToFollow;
+    m_hostCellToFollow.reset();
+    FollowHostIntoCell(cCell, cWorldSpace);
+}
+
 void Bot::FollowHostIntoCell(const GameId& acCell, const GameId& acWorldSpace) noexcept
 {
     if (!m_hasCharacter)
@@ -1190,7 +1205,7 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
 
         const KnownPlayer* pHost = Host();
         if (pHost && pHost->PlayerId == message.PlayerId && !m_options.Standalone && m_followHostCell)
-            FollowHostIntoCell(message.CellId, message.WorldSpaceId);
+            m_hostCellToFollow = std::make_pair(message.CellId, message.WorldSpaceId);
         return;
     }
 
@@ -1283,6 +1298,7 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
                 }
                 pPlayer->MovedInCell = entry.second.UpdatedMovement.CellId;
                 pPlayer->MovedInWorldSpace = entry.second.UpdatedMovement.WorldSpaceId;
+                FollowHostOnceThere(*pPlayer);
             }
         }
         return;
@@ -3605,6 +3621,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
     if (name == "stay")
     {
         m_followHostCell = false;
+        m_hostCellToFollow.reset();
         spdlog::info("[script] staying in this cell from here on, wherever the host goes");
         return true;
     }
