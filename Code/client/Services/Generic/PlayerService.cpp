@@ -290,6 +290,8 @@ void PlayerService::OnDisconnected(const DisconnectedEvent& acEvent) noexcept
     // Then the game's own bleedout recovery stands the player up where it lies; nothing here waits for a revive any more.
     if (m_downState != DownState::kUp)
     {
+        // The down ends here: its hold is lifted first, or the game's stand-up that the health below sets off is refused (DownedHold).
+        DownedHold::Set(false);
         PlayerCharacter* pPlayer = PlayerCharacter::Get();
         pPlayer->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, std::max(1.f, pPlayer->GetActorPermanentValue(ActorValueInfo::kHealth) * cRevivedHealthShare));
         if (m_downState == DownState::kRespawning)

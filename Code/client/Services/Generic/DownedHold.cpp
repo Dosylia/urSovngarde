@@ -54,7 +54,7 @@ namespace DownedHold
 {
 /**
  * Say whether the player's down holds now.
- * PlayerService sets it while the player is down and waiting, and clears it the moment a revive, a respawn or a loaded save ends the down.
+ * PlayerService sets it while the player is down and waiting, and clears it the moment a revive, a respawn, a loaded save or a lost connection ends the down.
  *
  * @param aHolds True while only a revive, giving up, the end of the wait or a fallen party may end the down.
  */
