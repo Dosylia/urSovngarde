@@ -1,0 +1,45 @@
+# An item the player picks up is gone from the world before the activation it made is handled, and that handling must not read it.
+#
+#   python Tools\VR\live-check.py live-activate-picked-up
+#   python Tools\VR\live-check.py --expect-fail live-activate-picked-up     on a build whose queued activation keeps a raw pointer: RED
+#
+# Picking up a dropped item deletes its temporary reference at once, while the activation event waits for the client's next update.
+# A build that kept the reference's address then read freed memory there: form id 0, no parent cell, and once a crash.
+# Here the player drops an iron sword and picks it up with the game's own Activate, three times.
+# The run needs the rig's bot connected, as live-game-drops does.
+log live activate picked up
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO console player.additem 12EB7 3
+wait 2
+
+log -- the player drops a sword and picks it up again, three times
+log DO papyrus ObjectReference DropObject 14 12EB7 n:1
+waitfor drops >= 1 20
+wait 2
+log DO pickup own
+waitfor dropremovals >= 1 20
+wait 2
+log DO papyrus ObjectReference DropObject 14 12EB7 n:1
+waitfor drops >= 2 20
+wait 2
+log DO pickup own
+waitfor dropremovals >= 2 20
+wait 2
+log DO papyrus ObjectReference DropObject 14 12EB7 n:1
+waitfor drops >= 3 20
+wait 2
+log DO pickup own
+waitfor dropremovals >= 3 20
+wait 3
+
+log -- each pickup reached the other player, and no handling read a reference that was gone
+expect dropremovals >= 3
+log CHECK absent Activated object has no parent cell
+log CHECK logged Activation of FF[0-9A-F]+ by 14 not handled: the game deleted the object
+log CHECK ref 14 count 12EB7 3
+log CHECK game alive
+log done
+stop

@@ -39,6 +39,7 @@ private:
     /**
      * An activation in this game: run it when it was held back to be run here, and send it when one of this game's own actors made it.
      * A copy's activation is not sent, as its owner's game reports its own.
+     * An activation whose object or user the game deleted before this update is dropped.
      *
      * @param acEvent The activation: the object, who used it, and a door's state before it.
      */
