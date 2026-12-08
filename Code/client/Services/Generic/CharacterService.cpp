@@ -165,13 +165,18 @@ TiltedPhoques::Map<uint32_t, FollowerReport> s_followerReports;
 // The server sends such an actor back as a character without a reference, so every client makes a copy of it.
 // The client that made it remembers it here, does not announce it again, and takes it back as that same actor.
 // Otherwise one creature becomes two, and an actor/copy pair crashes on travel (`live-copy-abandon`).
-// A record lasts until the server removes the character or the connection ends.
+// The actors this game still runs or shows at a disconnect are added, since the server gives their characters to another player meanwhile.
+// A record lasts until the server removes the character, or, after a reconnect, until the server has not sent it back in time (RunHandedAwayAfterConnect).
 struct HandedAway
 {
     uint32_t FormId{};
     uint32_t BaseFormId{}; // 0 when the actor was already gone from the game when it was let go
 };
 TiltedPhoques::Map<uint32_t, HandedAway> s_handedAway;
+
+// The records there were at the last connect, and when the ones the server has not sent back by then are dropped.
+TiltedPhoques::Vector<uint32_t> s_handedAwayAtConnect;
+std::chrono::steady_clock::time_point s_handedAwayDropAt;
 
 // Whether the phase waits on a package of an NPC remote here.
 // Packages only complete on the client running the NPC's AI, so this copy of the scene can't get past the phase on its own.
@@ -1537,6 +1542,69 @@ void CharacterService::RunNotAnnounced() const noexcept
     }
 }
 
+/**
+ * Remember this game's own temporary actors that have a server character, as the connection ends.
+ * The game keeps them, and the server gives their characters to another player.
+ * On the next connect, each is taken back as that same actor when the server sends its character, instead of being announced as a new one.
+ */
+void CharacterService::RememberOwnActorsAtDisconnect() const noexcept
+{
+    uint32_t remembered = 0;
+    const auto remember = [&remembered](const uint32_t aFormId, const uint32_t aServerId)
+    {
+        // A copy this client made is not the game's own: it goes on the next connect (s_lastConnectionCopies).
+        if (!TESForm::IsTemporaryId(aFormId) || CopyRegistry::IsOwnCopy(aFormId))
+            return;
+        const Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId));
+        if (!pActor || pActor->IsDeleted() || !pActor->baseForm)
+            return;
+        s_handedAway[aServerId] = HandedAway{aFormId, pActor->baseForm->formID};
+        ++remembered;
+    };
+
+    const auto localView = m_world.view<FormIdComponent, LocalComponent>();
+    for (const entt::entity cEntity : localView)
+        remember(localView.get<FormIdComponent>(cEntity).Id, localView.get<LocalComponent>(cEntity).Id);
+
+    const auto remoteView = m_world.view<FormIdComponent, RemoteComponent>();
+    for (const entt::entity cEntity : remoteView)
+        remember(remoteView.get<FormIdComponent>(cEntity).Id, remoteView.get<RemoteComponent>(cEntity).Id);
+
+    if (remembered)
+        spdlog::info("HandedAway: {} temporary actor(s) of this game's own remembered at the disconnect, to be taken back as the same actors after the next connect", remembered);
+}
+
+/**
+ * Announce this game's own actors whose characters the server has not sent back since the connect.
+ * A restarted server, or a character removed while this game was away, sends nothing, and the actor would never be in sync again.
+ */
+void CharacterService::RunHandedAwayAfterConnect() const noexcept
+{
+    if (s_handedAwayAtConnect.empty() || std::chrono::steady_clock::now() < s_handedAwayDropAt || !m_transport.IsOnline())
+        return;
+
+    TiltedPhoques::Vector<uint32_t> serverIds;
+    serverIds.swap(s_handedAwayAtConnect);
+
+    const auto view = m_world.view<FormIdComponent>();
+    for (const uint32_t cServerId : serverIds)
+    {
+        // Gone from the map: the server sent it back, or removed it.
+        const auto handed = s_handedAway.find(cServerId);
+        if (handed == s_handedAway.end())
+            continue;
+        const uint32_t cOwnId = handed->second.FormId;
+        s_handedAway.erase(handed);
+
+        const auto cOwnEntity = Utils::FindByFormId(view, cOwnId);
+        if (!cOwnEntity || m_world.any_of<RemoteComponent, LocalComponent, WaitingForAssignmentComponent>(*cOwnEntity))
+            continue;
+
+        spdlog::info("HandedAway: server character {:X} was not sent back since the connect; actor {:X} is announced as a new character", cServerId, cOwnId);
+        ProcessNewEntity(*cOwnEntity);
+    }
+}
+
 void CharacterService::OnActorAdded(const ActorAddedEvent& acEvent) noexcept
 {
     Actor* pActor = Cast<Actor>(TESForm::GetById(acEvent.FormId));
@@ -1647,6 +1715,7 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     }
     RunWaitingCopies();
     RunNotAnnounced();
+    RunHandedAwayAfterConnect();
     RunRevivalsOnSwitchOn();
     RunGhostChecks();
     SpawnReveal::Tick();
@@ -1683,6 +1752,13 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
 
 void CharacterService::OnConnected(const ConnectedEvent& acConnectedEvent) const noexcept
 {
+    // A restarted server, or a character removed while this game was away, never comes back: those records are dropped in a while.
+    constexpr auto cSendBackTime = 15s;
+    s_handedAwayAtConnect.clear();
+    for (const auto& [serverId, entry] : s_handedAway)
+        s_handedAwayAtConnect.push_back(serverId);
+    s_handedAwayDropAt = std::chrono::steady_clock::now() + cSendBackTime;
+
     // Go through all the forms that were previously detected
     auto view = m_world.view<FormIdComponent>(entt::exclude<ObjectComponent>);
     Vector<entt::entity> entities(view.begin(), view.end());
@@ -1721,6 +1797,7 @@ void CharacterService::OnConnected(const ConnectedEvent& acConnectedEvent) const
 
         // Only this client's own copies are deleted; a temporary actor the game made itself is kept and announced.
         // Deleting a game actor while its AI still runs crashes the game (SkyrimVR.exe+0x683850). See CopyRegistry.
+        // One the server still has from before is not announced: ProcessNewEntity holds it back until the server sends it (s_handedAway).
         if (TESForm::IsTemporaryId(formIdComponent.Id) && !CopyRegistry::IsOwnCopy(formIdComponent.Id))
         {
             spdlog::info("Temporary actor {:X} was made by the game, not by this client; kept on connect", formIdComponent.Id);
@@ -1786,6 +1863,9 @@ void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEve
             pExtension->SetRemote(false);
     }
 
+    // Read before the copy registry and the components are emptied below.
+    RememberOwnActorsAtDisconnect();
+
     // A copy of another player's follower does not stay on as a second one, even one not loaded yet: this game's own comes back with the ghosts below.
     TiltedPhoques::Vector<uint32_t> followerCopies;
     for (const uint32_t cFormId : CopyRegistry::OwnCopies())
@@ -1808,7 +1888,6 @@ void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEve
             s_lastConnectionCopies[cFormId] = pActor->baseForm->formID;
     }
     CopyRegistry::ForgetAllOwnCopies();
-    s_handedAway.clear();
     s_pendingLines.clear();
     s_sceneLines.clear();
     s_silentScenes.clear();
