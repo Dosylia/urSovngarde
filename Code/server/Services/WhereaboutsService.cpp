@@ -18,6 +18,11 @@ WhereaboutsService::WhereaboutsService(World& aWorld, entt::dispatcher& aDispatc
 {
 }
 
+/**
+ * Every two seconds, tell every connected player where each player with a character is.
+ *
+ * @param acEvent The server's update tick.
+ */
 void WhereaboutsService::OnUpdate(const UpdateEvent&) noexcept
 {
     const auto cNow = std::chrono::steady_clock::now();
@@ -50,7 +55,9 @@ void WhereaboutsService::OnUpdate(const UpdateEvent&) noexcept
         notify.Players.push_back(std::move(entry));
     }
 
-    if (notify.Players.size() < 2)
+    // One player in the world is enough: another connected player with no character yet (loading, or the session recorder) needs to know where they are.
+    // A game skips its own entry, so a list of itself alone shows it nothing.
+    if (notify.Players.empty())
         return;
 
     // Unreliable: the next one is two seconds away, and a lost one is only a marker two seconds late.

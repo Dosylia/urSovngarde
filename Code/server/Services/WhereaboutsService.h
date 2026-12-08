@@ -15,6 +15,11 @@ struct WhereaboutsService
     TP_NOCOPYMOVE(WhereaboutsService);
 
 protected:
+    /**
+     * Every two seconds, tell every connected player where each player with a character is.
+     *
+     * @param acEvent The server's update tick.
+     */
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
 
 private:

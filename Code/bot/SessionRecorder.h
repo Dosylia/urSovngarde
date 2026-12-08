@@ -37,6 +37,13 @@ public:
     [[nodiscard]] bool IsRecording() const noexcept;
 
     /**
+     * Check if the recording keeps players only.
+     *
+     * @return True unless the last Start asked for NPCs too.
+     */
+    [[nodiscard]] bool PlayersOnly() const noexcept;
+
+    /**
      * Note a movement update the server relayed.
      *
      * @param aServerId The character it is for.

@@ -36,6 +36,16 @@ bool SessionRecorder::IsRecording() const noexcept
 }
 
 /**
+ * Check if the recording keeps players only.
+ *
+ * @return True unless the last Start asked for NPCs too.
+ */
+bool SessionRecorder::PlayersOnly() const noexcept
+{
+    return m_playersOnly;
+}
+
+/**
  * Note a movement update the server relayed.
  *
  * @param aServerId The character it is for.

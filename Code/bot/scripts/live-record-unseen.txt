@@ -1,0 +1,56 @@
+# The session recorder finds a player who is already indoors, watches without a copy anybody sees, and never holds a sleep up.
+#
+#   python Tools\VR\live-check.py live-record-unseen
+#   python Tools\VR\live-check.py --expect-fail live-record-unseen     on a bot without the change: must be RED
+# ticket: T-304
+# max runtime: 300
+#
+# On 2026-12-07 the recorder waited at its start position while the players were inside Whiterun, stood half in the
+# ground on their screens, and kept a sleep waiting for it.
+# Here it watches unseen and votes along (as record-session.txt does), leaves, the player goes indoors, and it comes back:
+# it must find the player where the server's whereabouts say, record what moves there, and confirm the player's wait at once.
+# No game can draw a player's copy the server never had: the bot must never ask for a character.
+# The bot prints each check line itself, so each pattern has a bracket or class that its own echo cannot match.
+# Console travel can crash a long-running rig game: run this on a fresh headless.ps1 up. There is no travel back out.
+# The rig server must share the time: Gameplay:bEnableSleep=true in build\windows\x64\release\config\STServer.ini, set while it is stopped.
+unseen
+votealong
+log live record unseen
+waitfor connected 45
+waitfor known other 40
+wait 3
+log CHECK bot logged Watching unseen, with[ ]no character
+log CHECK bot absent Asked[ ]for a character
+
+log -- the recorder leaves, the player goes into the Bannered Mare, the recorder comes back
+disconnect
+wait 2
+log DO console coc WhiterunBanneredMare
+# The server must know the player is indoors before the bot is back: the load takes the rig 10 to 20 s.
+wait 30
+log DO waitfor inworld 90
+wait 3
+reconnect
+waitfor connected 60
+log REQUIRE game inworld
+log CHECK bot logged Whereabouts put player \d+ in '.*' \(worldspace 0:0, cell [0-9A-F]+:[0-9A-F]+\); looking there
+log CHECK bot logged Looking for a player character in interior cell [0-9A-F]+:[0-9A-F]+
+log CHECK bot absent Asked[ ]for a character
+
+log -- it records the inn, NPCs too, in pieces
+recordsession start all every 10
+wait 25
+log CHECK bot logged recording piece saved: [1-9]\d* characters, [1-9]\d* entries, [1-9]\d* files written as captures/session-\d{4}-\d\d-\d\d-\d{6}-<id>\.cap
+
+log -- the player waits an hour: the recorder confirms at once as the last one missing, and the time moves
+log DO menu open Sleep/Wait Menu
+log DO sleep 2
+log DO key e 200
+wait 8
+log REQUIRE absent SleepVote: this server does not share the time
+log CHECK bot logged Time skip: the last one missing; confirmed [\d.]+ h
+log CHECK logged SleepVote: everyone confirmed, skipping [\d.]+ h
+log CHECK bot logged Time skip: agreed; told the server this bot is[ ]awake
+log CHECK game alive
+log done
+stop

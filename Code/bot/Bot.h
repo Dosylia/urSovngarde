@@ -17,6 +17,11 @@
 #include "CaptureFile.h"
 #include "SessionRecorder.h"
 
+#include <Messages/NotifyPlayerWhereabouts.h>
+#include <Messages/NotifyTimeSkip.h>
+
+#include <atomic>
+
 #include <Messages/AssignCharacterResponse.h>
 #include <Messages/CharacterSpawnRequest.h>
 #include <Structs/GameId.h>
@@ -70,6 +75,10 @@ struct BotOptions
     //! Hard ceiling on a whole run. A bot that cannot connect retries for ever and its script never advances, so
     //! no waitfor timeout can rescue it; unattended, that is a hang rather than a failed test. 0 disables it.
     float MaxRuntime = 300.f;
+    //! Watch without a character (`unseen` in a script): the server relays everyone in range all the same, and no game draws a copy of the bot.
+    bool Unseen = false;
+    //! Confirm the shared time skip when this bot is the last player missing (`votealong` in a script), so a watching bot never holds a sleep up.
+    bool VoteAlong = false;
 };
 
 //! Any character the server told us about, player or NPC. The bot cannot see a game, so this is the whole of
@@ -150,12 +159,26 @@ public:
     Bot(BotOptions aOptions, std::vector<Command> aScript) noexcept;
     ~Bot() override = default;
 
-    //! Pumps the network and the script until the script says stop or the process is interrupted.
+    /**
+     * Pump the network and the script until the script says stop, the run limit passes or a stop is asked for; save what is being recorded.
+     *
+     * @return The verdict: 0 when every check passed, 1 when one failed, 2 when none ran.
+     */
     int Run() noexcept;
+
+    /**
+     * Ask every bot in this process to end its run as soon as it can, saving what it was recording (Ctrl+C, the console closing).
+     */
+    static void RequestStop() noexcept;
 
     // TiltedPhoques::Client
     void OnConsume(const void* apData, uint32_t aSize) override;
     void OnConnected() override;
+    /**
+     * Forget what the lost connection said, keep what was being recorded, and connect again unless the script disconnected on purpose.
+     *
+     * @param aReason Why the connection ended.
+     */
     void OnDisconnected(EDisconnectReason aReason) override;
     void OnUpdate() override {}
 
@@ -176,10 +199,46 @@ private:
 
     template <class T> bool SendMsg(const T& acMessage, TiltedPhoques::EPacketFlags aFlags = TiltedPhoques::kReliable) noexcept;
 
+    /**
+     * One step of the bot: a recording piece when due, then what its phase does (connect, look for the host, move, run the script).
+     */
     void Tick() noexcept;
     void ApplyFakeNetwork() noexcept;
     void SendAuthentication() noexcept;
+    /**
+     * Ask the server for the players around where the host is thought to be: a grid shift outdoors, or the host's interior.
+     */
     void Scout() noexcept;
+    /**
+     * Look for the host where the server's whereabouts put them, instead of at the guessed start: a town's own worldspace or an interior.
+     *
+     * @param acHost The host's whereabouts entry.
+     */
+    void ScoutWhereThePlayerIs(const NotifyPlayerWhereabouts::Entry& acHost) noexcept;
+    /**
+     * Keep an unseen bot where the host is, by their whereabouts: look for them there while scouting, and follow them there once in.
+     *
+     * @param acHost The host's whereabouts entry.
+     */
+    void WatchWhereThePlayerIs(const NotifyPlayerWhereabouts::Entry& acHost) noexcept;
+    /**
+     * Enter the world without a character, in the host's cell, for a bot that only watches (`unseen`).
+     */
+    void GoInUnseen() noexcept;
+    /**
+     * Take part in the shared time skip vote as `votealong` says: confirm when last, end the rest after an agreed skip.
+     *
+     * @param acNotice Where the vote stands, as the server just sent it.
+     */
+    void AnswerTimeSkip(const NotifyTimeSkip& acNotice) noexcept;
+    /**
+     * Save what the session recorder holds as one piece named by when it started, then go on recording the same way.
+     */
+    void SaveRecordingPiece() noexcept;
+    /**
+     * Save a recording piece once `recordsession start ... every <seconds>` has run that long.
+     */
+    void SaveRecordingPieceWhenDue() noexcept;
     //! Fills in what a host would have provided, so Assign can run with nobody else in the world.
     void UseEmptyBody() noexcept;
     void Assign() noexcept;
@@ -199,6 +258,11 @@ private:
     void SendHit(uint32_t aTargetId, float aDelta, uint64_t aTick = 0) noexcept;
     void SendEquip(uint32_t aBaseId, uint32_t aSlot, bool aUnequip, bool aSpell) noexcept;
 
+    /**
+     * Take in one message from the server: what it says of players, actors, the world and the vote.
+     *
+     * @param acMessage The decoded message.
+     */
     void HandleMessage(const ServerMessage& acMessage) noexcept;
 
     bool RunScript() noexcept;
@@ -211,6 +275,13 @@ private:
     std::optional<bool> Evaluate(const std::vector<std::string>& acArgs, std::string& aOutWhy) const noexcept;
     void WriteReport(const std::string& acPath) const noexcept;
     bool ReadListenFile() noexcept;
+    /**
+     * Run one tick of a script command.
+     *
+     * @param acCommand The command.
+     * @param aFirstTick True on the command's first tick.
+     * @return True when the command is done and the script moves on.
+     */
     bool StepCommand(const Command& acCommand, bool aFirstTick) noexcept;
     bool MoveTowards(const glm::vec3& acTarget, float aSpeed, float aDt) noexcept;
 
@@ -224,8 +295,21 @@ private:
     const KnownActor* ActorOfRef(const std::string& acWord) const noexcept;
     //! The same, or the last one found once it has gone: what the server said about a player that left is still about that player.
     uint32_t OtherPlayerIdOrLast() const noexcept;
-    //! Move into the cell the host just entered, so a load door does not leave the bot outside.
+    /**
+     * Move into the cell the host just entered, so a load door does not leave the bot outside.
+     *
+     * @param acCell The cell the host entered.
+     * @param acWorldSpace Its worldspace, empty for an interior.
+     */
     void FollowHostIntoCell(const GameId& acCell, const GameId& acWorldSpace) noexcept;
+    /**
+     * Tell the server this bot is now in a cell at a position, as a load door would: the cell entry, the grid outdoors, and the move.
+     *
+     * @param acCell The cell.
+     * @param acWorldSpace Its worldspace, empty for an interior.
+     * @param acPosition Where in it the bot stands.
+     */
+    void EnterCellAt(const GameId& acCell, const GameId& acWorldSpace, const glm::vec3& acPosition) noexcept;
     /**
      * Follow the host into the cell it went into, once this movement of the host's is from that cell.
      *
@@ -404,6 +488,18 @@ private:
     std::vector<CapturedUpdate> m_capture;
     //! `recordsession`: every player's stream at once, for a whole play session, saved as one capture file each.
     SessionRecorder m_sessionRecorder;
+    //! `every <seconds>` on `recordsession start`: how often a piece is saved; 0 saves only on `stop`.
+    float m_pieceEvery{};
+    //! When the piece being recorded started, by the wall clock: its file name.
+    std::chrono::system_clock::time_point m_pieceStartedAt{};
+    //! The piece's start by the steady clock, for when it is due.
+    Clock::time_point m_pieceStart{};
+    //! Where the host was last looked for from their whereabouts, so a lookup is sent once per place.
+    std::optional<NotifyPlayerWhereabouts::Entry> m_scoutedPlace;
+    //! The interior to look for the host in, when their whereabouts put them indoors.
+    GameId m_scoutCell{};
+    //! Set by RequestStop.
+    static std::atomic<bool> s_stopRequested;
     uint32_t m_captureId{};
     bool m_capturing{false};
     Clock::time_point m_captureStart{};
