@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <ctime>
 #include <string>
 
@@ -16,4 +17,12 @@ namespace RecordingChunks
  * @return "session-YYYY-MM-DD-HHMMSS".
  */
 std::string ChunkName(const std::tm& acStart);
+
+/**
+ * A moment as this PC's local calendar time, the same on Windows and Linux.
+ *
+ * @param aWhen The moment.
+ * @return Its local date and time.
+ */
+std::tm ToLocalTime(std::chrono::system_clock::time_point aWhen) noexcept;
 } // namespace RecordingChunks

@@ -767,10 +767,7 @@ void Bot::SaveRecordingPiece() noexcept
     const bool cPlayersOnly = m_sessionRecorder.PlayersOnly();
     m_sessionRecorder.Stop();
 
-    const std::time_t cStartedAt = std::chrono::system_clock::to_time_t(m_pieceStartedAt);
-    std::tm local{};
-    localtime_s(&local, &cStartedAt);
-    const std::string cName = RecordingChunks::ChunkName(local);
+    const std::string cName = RecordingChunks::ChunkName(RecordingChunks::ToLocalTime(m_pieceStartedAt));
 
     std::error_code error;
     std::filesystem::create_directories("captures", error);

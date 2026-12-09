@@ -17,4 +17,22 @@ std::string ChunkName(const std::tm& acStart)
                   acStart.tm_sec);
     return name;
 }
+
+/**
+ * A moment as this PC's local calendar time, the same on Windows and Linux.
+ *
+ * @param aWhen The moment.
+ * @return Its local date and time.
+ */
+std::tm ToLocalTime(const std::chrono::system_clock::time_point aWhen) noexcept
+{
+    const std::time_t cWhen = std::chrono::system_clock::to_time_t(aWhen);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &cWhen);
+#else
+    localtime_r(&cWhen, &local);
+#endif
+    return local;
+}
 } // namespace RecordingChunks
