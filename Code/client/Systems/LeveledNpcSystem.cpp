@@ -29,6 +29,13 @@ TESNPC* LeveledNpcSystem::GetOriginalBase(const Actor* apActor) noexcept
     return IsLeveledNpcBase(pBase) ? pBase : nullptr;
 }
 
+// Builds the base the game makes for a leveled NPC: a temporary copy of its original NPC with the pick applied by its template flags.
+// Returns null when the game builds none.
+TESNPC* LeveledNpcSystem::BuildBase(TESNPC* apOriginalBase, TESNPC* apPick) noexcept
+{
+    return Cast<TESNPC>(TESActorBaseData::CreateTemplateActorBase(apOriginalBase, apPick));
+}
+
 bool LeveledNpcSystem::ApplyPick(Actor* apActor, TESNPC* apPick) noexcept
 {
     if (!apPick)
@@ -39,7 +46,7 @@ bool LeveledNpcSystem::ApplyPick(Actor* apActor, TESNPC* apPick) noexcept
     // Skyrim resolves a leveled NPC by copying the original base, then applying the pick according to its template flags.
     // Using the pick itself would discard data such as a hold guard's name and outfit.
     auto* pOriginalBase = GetOriginalBase(apActor);
-    auto* pResolvedBase = pOriginalBase ? TESActorBaseData::CreateTemplateActorBase(pOriginalBase, apPick) : nullptr;
+    auto* pResolvedBase = pOriginalBase ? BuildBase(pOriginalBase, apPick) : nullptr;
     if (!pResolvedBase)
         return false;
 

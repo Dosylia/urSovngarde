@@ -507,6 +507,10 @@ BaseMatch CompareBase(World& aWorld, Actor* apActor, const GameId& acRemoteBaseI
 
     const uint32_t cRemoteBaseId = aWorld.GetModSystem().GetGameId(acRemoteBaseId);
 
+    // The owner sends a temporary levelled actor as its original NPC: the same original here is the same NPC.
+    if (const TESNPC* pOriginal = LeveledNpcSystem::GetOriginalBase(apActor); pOriginal && pOriginal->formID == cRemoteBaseId)
+        return match;
+
     const TESNPC* pLocalBase = Cast<TESNPC>(apActor->baseForm);
     if (pLocalBase && pLocalBase->IsTemporary())
         pLocalBase = pLocalBase->GetTemplateBase();
@@ -564,18 +568,36 @@ void MarkForeignGraph(World& aWorld, const entt::entity aEntity, Actor* apActor,
         pInterpolation->ForeignGraph = true;
 }
 
+// The NPC record the owner's game sent by its server id, or null when this game has none.
+TESNPC* SentNpc(World& aWorld, const GameId& acId) noexcept
+{
+    return Cast<TESNPC>(TESForm::GetById(aWorld.GetModSystem().GetGameId(acId)));
+}
+
 // The base a copy of the owner's temporary actor is made from: the owner's leveled pick, else the template base.
+// A leveled base with a pick is built the game's way, so the copy keeps what the pick does not give it.
+// Example: a cart passenger "Miner" takes only its looks from a list that picked a Dawnguard soldier, and keeps its own name and outfit.
 // A named base whose name differs from the pick's is kept: the pick is only where its stats come from.
 // Example: Boethiah Cultist B0E87 takes its stats from Bandit Marauder 39D25 and must not appear as a bandit.
 TESNPC* BaseForCopy(World& aWorld, const CharacterSpawnRequest& acMessage) noexcept
 {
-    TESNPC* pBase = Cast<TESNPC>(TESForm::GetById(aWorld.GetModSystem().GetGameId(acMessage.BaseId)));
+    TESNPC* pBase = SentNpc(aWorld, acMessage.BaseId);
     if (acMessage.LeveledNpcPickId == GameId{})
         return pBase;
 
-    TESNPC* pPick = Cast<TESNPC>(TESForm::GetById(aWorld.GetModSystem().GetGameId(acMessage.LeveledNpcPickId)));
+    TESNPC* pPick = SentNpc(aWorld, acMessage.LeveledNpcPickId);
     const char* pBaseName = pBase ? pBase->fullName.value.AsAscii() : nullptr;
     const char* pPickName = pPick ? pPick->fullName.value.AsAscii() : nullptr;
+    if (pPick && LeveledNpcSystem::IsLeveledNpcBase(pBase))
+    {
+        if (TESNPC* pBuilt = LeveledNpcSystem::BuildBase(pBase, pPick))
+        {
+            spdlog::info("Copy for server id {:X} built from its levelled base {:X} ({}) and the levelled pick {:X} ({})", acMessage.ServerId, pBase->formID,
+                         pBaseName ? pBaseName : "?", pPick->formID, pPickName ? pPickName : "?");
+            return pBuilt;
+        }
+    }
+
     if (pPick && pBase && pPick != pBase && pBaseName && *pBaseName && std::strcmp(pBaseName, pPickName ? pPickName : "") != 0)
     {
         spdlog::info("Copy for server id {:X} made from its own base {:X} ({}), not the levelled pick {:X} ({}) it takes its stats from", acMessage.ServerId, pBase->formID, pBaseName,
@@ -583,6 +605,19 @@ TESNPC* BaseForCopy(World& aWorld, const CharacterSpawnRequest& acMessage) noexc
         return pBase;
     }
     return pPick ? pPick : pBase;
+}
+
+// A copy built from a levelled base keeps the owner's original NPC and pick, as the game's own levelled actors do.
+// This game then sends both on when it runs the copy itself.
+void KeepLeveledSource(World& aWorld, Actor* apCopy, const CharacterSpawnRequest& acMessage) noexcept
+{
+    if (!apCopy || !apCopy->baseForm || !apCopy->baseForm->IsTemporary() || acMessage.LeveledNpcPickId == GameId{})
+        return;
+
+    TESNPC* pBase = SentNpc(aWorld, acMessage.BaseId);
+    TESNPC* pPick = SentNpc(aWorld, acMessage.LeveledNpcPickId);
+    if (pPick && LeveledNpcSystem::IsLeveledNpcBase(pBase))
+        apCopy->SetLeveledCreature(pBase, pPick);
 }
 
 // Bodies asked to be revived while switched off, by form id.
@@ -2394,6 +2429,7 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
         }
 
         pActor = RememberOwnCopy(Actor::Create(pNpc));
+        KeepLeveledSource(m_world, pActor, acMessage);
     }
     else
     {
@@ -3889,7 +3925,11 @@ void CharacterService::RequestServerAssignment(const entt::entity aEntity) const
         spdlog::info("No leveled pick recoverable for temp base {:X} (actor {:X}), identity sync unavailable", pNpc->formID, pActor->formID);
     }
 
-    if (pNpc->IsTemporary())
+    // A temporary levelled actor is sent as its original NPC, which holds its name, outfit and all its template does not give; the pick gives the rest.
+    // Its template base would be the pick itself when only the looks come from the list, and the copy would lose the rest.
+    if (TESNPC* pOriginal = LeveledNpcSystem::GetOriginalBase(pActor); isTemporary && message.LeveledNpcPickId != GameId{} && LeveledNpcSystem::IsLeveledNpcBase(pOriginal))
+        pNpc = pOriginal;
+    else if (pNpc->IsTemporary())
         pNpc = pNpc->GetTemplateBase();
 
     // The base form is sent for every actor but the player (the server rejects it there), not only temporary ones.
@@ -4193,6 +4233,7 @@ Actor* CharacterService::CreateCharacterForEntity(entt::entity aEntity) const no
         }
 
         pActor = RememberOwnCopy(Actor::Create(pNpc));
+        KeepLeveledSource(m_world, pActor, acMessage);
     }
     else
     {

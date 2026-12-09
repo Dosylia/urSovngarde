@@ -1,0 +1,56 @@
+# A spawned NPC whose own record gives its name, and only its looks come from a levelled list, keeps that name on a copy.
+#
+#   python Tools\VR\live-check.py live-leveled-temp-name
+#
+# Such an NPC (a cart passenger "Miner" whose looks the list took from a Dawnguard soldier) was shown in the other game
+# as the NPC the list picked, with that NPC's name, outfit and voice: the owner's game sent only where the looks come from.
+# Unbound Dremora (099F2F) has that shape in Skyrim.esm: its own name, Use Traits from a list of Dremora Churl, Caitiff,
+# Kynreeve, Kynval, Markynaz and Valkynaz.
+#
+#   1. the game spawns one, and the player leaves; the bot stays and is given it;
+#   2. the player comes back, and the server sends it back as the bot's: the game makes a copy of it from what the
+#      server holds, which is what the other player's game would make.
+#
+# The copy must be an Unbound Dremora, never one of the list's dremora.
+# Needs: nothing beyond the rig; it travels between the places live-copy-abandon uses.
+log live leveled temp name
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+
+# Keep what the server hands over, and do not follow the player out.
+ownership accept
+stay
+
+# Combat AI is off for the whole run (live-check.py sees to it), so the dremora stands there instead of attacking.
+log -- an Unbound Dremora the game spawns itself, next to the player
+log DO console player.placeatme 099F2F 1
+wait 10
+log REQUIRE logged Spawn Actor: \w+, and NPC Unbound Dremora
+
+log DO god on
+wait 3
+log -- 1. the player leaves; this bot stays and is given the dremora
+log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
+waitfor owned >= 1 60
+wait 25
+log CHECK game alive
+wait 3
+
+log -- 2. the player comes back and is sent the dremora, which is this bot's now
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 45
+log CHECK game alive
+log REQUIRE logged HandedAway: server character \w+ came back
+log CHECK logged CharacterSpawnRequest, server id: \w+, form id: \w+, local base \w+ \(Unbound Dremora\)
+# The copy animates as its owner's dremora: it is not taken for another kind of creature.
+log CHECK absent Base form differs on reference \w+: owner has 99F2F
+log CHECK absent Spawn Actor: \w+, and NPC Dremora (Churl|Caitiff|Kynreeve|Kynval|Markynaz|Valkynaz)
+wait 3
+
+log DO god off
+wait 3
+log done
+stop
