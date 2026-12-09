@@ -59,6 +59,18 @@ IMenu* UI::FindMenuByName(const BSFixedString& acName)
     return nullptr;
 }
 
+/**
+ * Find a menu that is open now.
+ *
+ * @param acName The menu's name, as the game knows it ("ContainerMenu", "Sleep/Wait Menu").
+ * @return The menu; null when it is not open or the game's UI does not exist yet.
+ */
+IMenu* UI::FindOpenMenu(const BSFixedString& acName) noexcept
+{
+    UI* pUI = UI::Get();
+    return pUI && pUI->GetMenuOpen(acName) ? pUI->FindMenuByName(acName) : nullptr;
+}
+
 void UI::DebugLogAllMenus()
 {
     for (auto& e : menuStack)

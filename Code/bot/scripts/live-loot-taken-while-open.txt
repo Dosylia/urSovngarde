@@ -1,0 +1,274 @@
+# Another player taking several stacks at once from a corpse this game owns and has open in its container menu does not crash the menu's item preview.
+# ticket: T-228
+#
+#   python Tools\VR\live-check.py live-loot-taken-while-open
+#   python Tools\VR\live-check.py --expect-fail live-loot-taken-while-open     on a build without the fix: must be RED
+#
+# Online the container menu runs unpaused, so another player's looting reaches the open container (TESObjectREFR::AddOrRemoveItem).
+# The removal frees the item's extra data list while the menu's list may still point at it.
+# The game's preview of the highlighted item (Inventory3DManager::LoadInventoryItem) copies that list, and walks freed memory.
+# Only an item with its own extra data list reaches that copy, so the stacks here are tempered weapons and armour, beside plain gold, arrows and lockpicks.
+# The bot runs a bear and lets it go; this game takes it over and kills it, so the corpse is this game's own.
+# The bot stocks the corpse, the player opens it, and 20 times the bot takes five or all eight stacks in one tick while the highlight moves, then gives them back.
+# The highlight moves with the arrow keys, each held 120 ms: DevBench refuses holds of 80 ms and under.
+# Every second round takes every stack, the highlighted one included; rounds 10 and 20 first move the highlight to the bottom row.
+# A run counts only when (REQUIRE): this game owns the dead bear, the stacks reached it, and the container menu is open on it.
+log live loot taken while open
+waitfor connected 45
+collect spawn death ownership
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership accept
+log DO god on
+wait 2
+
+log -- the bot runs a bear and lets it go; this game takes it over and kills it
+npc temp 23A8A
+waitfor owned == 1 20
+wait 6
+log REQUIRE npc exists
+log DO logmark
+release any
+wait 8
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log DO papyrus Actor Kill npc 14
+wait 6
+log REQUIRE npc dead
+
+log -- the bot stocks the corpse
+loot put 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+wait 4
+log REQUIRE npc count 12EB7 1
+log REQUIRE npc count EE5C0 1
+log REQUIRE npc count F 40
+log REQUIRE npc count A 6
+
+log -- the player opens the corpse
+log DO papyrus ObjectReference Activate npc 14 b:false
+wait 3
+log REQUIRE menu open ContainerMenu
+log DO logmark
+
+log -- round 1: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 2: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 3: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 4: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 5: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 6: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 7: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 8: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 9: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 10: all eight stacks taken in one tick
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+log SHOT taken
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+log CHECK game alive
+
+log -- round 11: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 12: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 13: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 14: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 15: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 16: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 17: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 18: all eight stacks taken in one tick
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- round 19: five stacks taken in one tick
+log DO key down 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12
+log DO key up 120
+wait 1
+
+log -- round 20: all eight stacks taken in one tick
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key down 120
+log DO key up 120
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 1
+loot give 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key up 120
+wait 1
+
+log -- last: everything taken; the corpse is empty of the stacks and the bot's copy holds them
+loot take 12EB7:1:tempered 1397E:1:tempered EE5C0:1:tempered F:40 1397D:12 13989:1:tempered 12E4D:1:tempered A:6
+log DO key down 120
+wait 3
+log CHECK game alive
+log CHECK menu open ContainerMenu
+log CHECK npc count 12EB7 0
+log CHECK npc count EE5C0 0
+log CHECK npc count F 0
+log CHECK copy has EE5C0
+log CHECK copy has 1397D
+log SHOT after
+log DO key escape 200
+wait 3
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

@@ -12,6 +12,7 @@
 #include <Events/InventoryChangeEvent.h>
 #include <Events/DroppedItemEvents.h>
 #include <PlayerCharacter.h>
+#include <Interface/Menus/ContainerMenuRefresh.h>
 #include <Copies/RecentModelChanges.h>
 #include <Events/ScriptAnimationEvent.h>
 #include <Events/LockChangeEvent.h>
@@ -1303,6 +1304,9 @@ void TESObjectREFR::SetInventory(const Inventory& aInventory) noexcept
         if (entry.Count != 0)
             AddOrRemoveItem(entry, true);
     }
+
+    // Once for the whole set: RemoveAllItems freed every entry an open container menu's list shows.
+    ContainerMenuRefresh::RefreshIfShowing(this);
 }
 
 Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory) noexcept
@@ -1353,6 +1357,9 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
                 AddOrRemoveItem(entry, true);
         }
     }
+
+    // Once for the whole set: the removals above freed entries an open container menu's list may show.
+    ContainerMenuRefresh::RefreshIfShowing(this);
 }
 
 void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory, bool aPickedUp) noexcept
@@ -1430,6 +1437,10 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
         }
     }
 
+    // The queued update below reaches an open container menu frames later, and a removal may have freed an entry its list still shows.
+    // A whole inventory set refreshes the menu once, at its end.
+    if (!aIsSettingInventory)
+        ContainerMenuRefresh::RefreshIfShowing(this);
     UpdateItemList(nullptr);
 }
 

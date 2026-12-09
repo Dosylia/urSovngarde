@@ -129,6 +129,14 @@ enum class Collect : uint32_t
     All = 0xFFFFFFFF
 };
 
+/** Which way the script line "loot" moves stacks between this bot and another game's NPC. */
+enum class LootMove
+{
+    Take, // from the NPC to this bot
+    Give, // from this bot to the NPC
+    Put   // into the NPC only, to stock it before this bot holds anything
+};
+
 //! A character the server told us about; players only.
 struct KnownPlayer
 {
@@ -257,6 +265,15 @@ private:
     void SendNpcLife(KnownActor& aNpc, bool aDead, float aHealth) noexcept;
     void SendHit(uint32_t aTargetId, float aDelta, uint64_t aTick = 0) noexcept;
     void SendEquip(uint32_t aBaseId, uint32_t aSlot, bool aUnequip, bool aSpell) noexcept;
+
+    /**
+     * Send the item changes of one stack moved between this bot and another game's NPC, the NPC's change first.
+     *
+     * @param aMove Which way the stack goes: taken from the NPC, given to it, or only put in it.
+     * @param acNpc The NPC, with the ownership epoch its owner's game holds it at.
+     * @param acItem The stack, its count positive.
+     */
+    void SendLootChanges(LootMove aMove, const KnownActor& acNpc, const Inventory::Entry& acItem) noexcept;
 
     /**
      * Take in one message from the server: what it says of players, actors, the world and the vote.

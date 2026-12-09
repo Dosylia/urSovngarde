@@ -232,6 +232,58 @@ bool ParseHex(const std::string& acText, uint32_t& aOut) noexcept
     }
 }
 
+// The temper the script line "loot" gives an item it marks "tempered": the game's "Fine" grade.
+constexpr float kLootTemper = 1.1f;
+
+/**
+ * Read the arguments of the script line "loot": which way the stacks go, then each stack as <base>:<count>[:tempered].
+ *
+ * @param acArgs The line's words after "loot".
+ * @param aSkyrimModId The id the server gave Skyrim.esm, which every base form id here belongs to.
+ * @param aMove Receives which way the stacks go.
+ * @param aItems Receives the stacks, each count positive.
+ * @return False when a word cannot be read, a count is not positive or no stack is named.
+ */
+bool ParseLootMove(const std::vector<std::string>& acArgs, const uint32_t aSkyrimModId, LootMove& aMove, std::vector<Inventory::Entry>& aItems) noexcept
+{
+    if (acArgs.size() < 2)
+        return false;
+    if (acArgs[0] == "take")
+        aMove = LootMove::Take;
+    else if (acArgs[0] == "give")
+        aMove = LootMove::Give;
+    else if (acArgs[0] == "put")
+        aMove = LootMove::Put;
+    else
+        return false;
+
+    for (size_t i = 1; i < acArgs.size(); ++i)
+    {
+        const std::string& cWord = acArgs[i];
+        const size_t cFirstColon = cWord.find(':');
+        if (cFirstColon == std::string::npos)
+            return false;
+        const size_t cSecondColon = cWord.find(':', cFirstColon + 1);
+        const std::string cCount = cWord.substr(cFirstColon + 1, cSecondColon == std::string::npos ? std::string::npos : cSecondColon - cFirstColon - 1);
+        const bool cTempered = cSecondColon != std::string::npos && cWord.substr(cSecondColon + 1) == "tempered";
+        if (cSecondColon != std::string::npos && !cTempered)
+            return false;
+
+        uint32_t baseId = 0;
+        if (!ParseHex(cWord.substr(0, cFirstColon), baseId))
+            return false;
+        Inventory::Entry item{};
+        item.BaseId = GameId(aSkyrimModId, baseId);
+        item.Count = std::atoi(cCount.c_str());
+        if (item.Count <= 0)
+            return false;
+        if (cTempered)
+            item.ExtraHealth = kLootTemper;
+        aItems.push_back(item);
+    }
+    return true;
+}
+
 /**
  * Describe a brew's effects for the log: the magic effect, magnitude and duration of each.
  *
@@ -1226,6 +1278,36 @@ void Bot::SendEquip(const uint32_t aBaseId, const uint32_t aSlot, const bool aUn
     SendMsg(request);
 
     spdlog::info("{} {:X} in slot {:X}{} sent", aUnequip ? "Unequip" : "Equip", aBaseId, aSlot, aSpell ? " (spell)" : "");
+}
+
+/**
+ * Send the item changes of one stack moved between this bot and another game's NPC, the NPC's change first.
+ *
+ * @param aMove Which way the stack goes: taken from the NPC, given to it, or only put in it.
+ * @param acNpc The NPC, with the ownership epoch its owner's game holds it at.
+ * @param acItem The stack, its count positive.
+ */
+void Bot::SendLootChanges(const LootMove aMove, const KnownActor& acNpc, const Inventory::Entry& acItem) noexcept
+{
+    // The server takes a non-owner's change to an NPC near it, as looting, and forwards it to the owner's game.
+    RequestInventoryChanges npcChange{};
+    npcChange.ServerId = acNpc.ServerId;
+    npcChange.OwnershipEpoch = acNpc.OwnershipEpoch;
+    npcChange.Item = acItem;
+    npcChange.Item.Count = aMove == LootMove::Take ? -acItem.Count : acItem.Count;
+    npcChange.UpdateClients = true;
+    SendMsg(npcChange);
+
+    if (aMove == LootMove::Put)
+        return;
+
+    RequestInventoryChanges botChange{};
+    botChange.ServerId = m_serverId;
+    botChange.OwnershipEpoch = m_ownershipEpoch;
+    botChange.Item = acItem;
+    botChange.Item.Count = aMove == LootMove::Take ? acItem.Count : -acItem.Count;
+    botChange.UpdateClients = true;
+    SendMsg(botChange);
 }
 
 /**
@@ -3423,6 +3505,35 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.UpdateClients = true;
         SendMsg(request);
         spdlog::info("[script] {} of {:X} added to the inventory of server character {:X}{}", request.Item.Count, baseId, request.ServerId, request.PickedUp ? " (picked up)" : "");
+        return true;
+    }
+
+    // "loot take|give|put <base>:<count>[:tempered] ...": moves stacks between this bot and the NPC it registered last,
+    // which another game owns by now, all in this one tick, as a player taking several items from a corpse at once.
+    // A tempered item keeps its own extra data list in the owner's game (live-loot-taken-while-open).
+    if (name == "loot")
+    {
+        LootMove move = LootMove::Take;
+        std::vector<Inventory::Entry> items;
+        if (!ParseLootMove(args, m_skyrimModId, move, items))
+        {
+            spdlog::error("[script] loot needs take|give|put and items as <base>:<count>[:tempered], e.g. 'loot take 12EB7:1:tempered F:25'");
+            return true;
+        }
+
+        const KnownActor* pNpc = nullptr;
+        for (const auto& actor : m_actors)
+            if (actor.ServerId == m_lastNpcId && !actor.OwnedByUs)
+                pNpc = &actor;
+        if (!pNpc)
+        {
+            spdlog::warn("[script] loot: the NPC this bot registered is not another game's");
+            return true;
+        }
+
+        for (const Inventory::Entry& item : items)
+            SendLootChanges(move, *pNpc, item);
+        spdlog::info("[script] loot {}: {} stacks moved with server character {:X} at epoch {}", args[0], items.size(), pNpc->ServerId, pNpc->OwnershipEpoch);
         return true;
     }
 
