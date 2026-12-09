@@ -1,0 +1,134 @@
+#include <TiltedOnlinePCH.h>
+
+#include <Games/Skyrim/VR/PoseReplay.h>
+
+#include <Actor.h>
+#include <Helpers/PatchCheck.h>
+
+#include <atomic>
+#include <shared_mutex>
+#include <unordered_map>
+
+namespace PoseReplay
+{
+namespace
+{
+/**
+ * One copy's transforms, as the last frame end left them.
+ */
+struct Kept
+{
+    //! The copy's 3D root at that frame end.
+    void* pRoot = nullptr;
+    //! Its transforms, each with its check.
+    Writes Transforms;
+    //! Kept again at the current frame end.
+    bool Fresh = false;
+};
+
+// Written at the frame end, read by the game's update jobs while the frame is drawn.
+std::shared_mutex s_lock;
+std::unordered_map<uint32_t, Kept> s_kept;
+// How many copies are kept, read without the lock so the game's update of every other actor costs one load.
+std::atomic<size_t> s_keptCount{0};
+
+/**
+ * Write a copy's kept transforms again, if it still has the 3D they were taken from; a transform whose owner changed is left alone.
+ *
+ * @param apActor The actor the game just updated.
+ */
+void WriteAgain(Actor* apActor) noexcept
+{
+    std::shared_lock lock(s_lock);
+    const auto cIt = s_kept.find(apActor->formID);
+    if (cIt == s_kept.end())
+        return;
+    // A copy whose 3D was replaced since the frame end has none of those bones any more.
+    if (apActor->GetNiNode() != cIt->second.pRoot)
+        return;
+    for (const Write& write : cIt->second.Transforms)
+        if (*write.pCheck == write.Expected)
+            *write.pTarget = write.Value;
+}
+
+using TUpdate3D = bool(Actor*);
+TUpdate3D* RealUpdate3D = nullptr;
+
+/**
+ * The game's update of an actor's 3D after it was moved, from its update jobs: a copy's pose is written again right after it.
+ *
+ * @param apActor The actor.
+ * @return Whether the game updated the 3D.
+ */
+bool HookUpdate3D(Actor* apActor)
+{
+    const bool cUpdated = RealUpdate3D(apActor);
+    if (cUpdated && apActor && s_keptCount.load(std::memory_order_acquire) > 0)
+        WriteAgain(apActor);
+    return cUpdated;
+}
+} // namespace
+
+/**
+ * At the start of the frame end: every copy kept so far is forgotten at FinishFrameEnd unless Keep keeps it again.
+ */
+void StartFrameEnd() noexcept
+{
+    std::unique_lock lock(s_lock);
+    for (auto& [formId, kept] : s_kept)
+        kept.Fresh = false;
+}
+
+/**
+ * Keep a posed copy's transforms for the game's next update of it.
+ *
+ * @param aFormId The copy's form id.
+ * @param apRoot The copy's 3D root, which must still be its own when the transforms are written again.
+ * @param aWrites The transforms, each with its check.
+ */
+void Keep(const uint32_t aFormId, void* apRoot, Writes aWrites) noexcept
+{
+    std::unique_lock lock(s_lock);
+    Kept& kept = s_kept[aFormId];
+    kept.pRoot = apRoot;
+    kept.Transforms = std::move(aWrites);
+    kept.Fresh = true;
+    s_keptCount.store(s_kept.size(), std::memory_order_release);
+}
+
+/**
+ * At the end of the frame end, whichever way it returns: forget the copies not posed in it (gone, out of view, down).
+ */
+void FinishFrameEnd() noexcept
+{
+    std::unique_lock lock(s_lock);
+    std::erase_if(s_kept, [](const auto& acEntry) { return !acEntry.second.Fresh; });
+    s_keptCount.store(s_kept.size(), std::memory_order_release);
+}
+} // namespace PoseReplay
+
+#ifdef SKYRIMVR
+namespace
+{
+// The game's update of an actor's 3D after a move, read on the VR game at 0x1405E26A0, and its first bytes as read.
+constexpr uintptr_t kUpdate3DOffset = 0x5E26A0;
+constexpr std::initializer_list<uint8_t> kUpdate3DBytes{0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xF6, 0x81, 0xE0, 0x00, 0x00, 0x00, 0x01};
+} // namespace
+
+static TiltedPhoques::Initializer s_poseReplayHooks(
+    []()
+    {
+        // The game's update of an actor's 3D after a move (SE address unknown), read on the VR game at 0x1405E26A0:
+        // it rebuilds the 3D when the actor's "3D update pending" bit (0x1 at +0xE0) is set, then clears it.
+        // Its call from the actor update job (0x14070399F) runs while Main::Render draws the frame.
+        auto* pUpdate3D = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + kUpdate3DOffset;
+        if (!PatchCheck::Is(pUpdate3D, kUpdate3DBytes))
+        {
+            spdlog::error("PoseReplay: the game's 3D update after a move is not where it was read ({}); a copy's pose can still flicker",
+                          PatchCheck::Bytes(pUpdate3D, kUpdate3DBytes.size()));
+            return;
+        }
+        PoseReplay::RealUpdate3D = reinterpret_cast<PoseReplay::TUpdate3D*>(pUpdate3D);
+        TP_HOOK(&PoseReplay::RealUpdate3D, PoseReplay::HookUpdate3D);
+    });
+#endif

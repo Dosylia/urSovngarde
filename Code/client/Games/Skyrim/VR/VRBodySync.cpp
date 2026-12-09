@@ -4,6 +4,7 @@
 #include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
+#include <Games/Skyrim/VR/PoseReplay.h>
 #include <Games/Skyrim/VR/VRHaptics.h>
 #include <Games/Skyrim/VR/VRControllers.h>
 #include <Games/Skyrim/VR/FingerChains.h>
@@ -399,6 +400,7 @@ uint8_t* FindBoneEntry(uint8_t* apArray, uint32_t aCount, void* apNode) noexcept
 // The flattened bone array of a skeleton and which of an entry's four indices is its parent.
 struct BoneArrayInfo
 {
+    void* pTree = nullptr;
     uint8_t* pArray = nullptr;
     uint32_t Count = 0;
     int ParentField = -1;
@@ -427,7 +429,8 @@ bool LeadsUpTo(const BoneArrayInfo& acInfo, const uint8_t* apEntry, const int16_
 BoneArrayInfo ResolveBoneArray(void* apRoot, const BoneNodes& acNodes, bool aLog) noexcept
 {
     BoneArrayInfo info;
-    info.pArray = GetBoneArray(FindByRtti(apRoot, "BSFlattenedBoneTree"), info.Count);
+    info.pTree = FindByRtti(apRoot, "BSFlattenedBoneTree");
+    info.pArray = GetBoneArray(info.pTree, info.Count);
 
     // The parent index is the one that maps the left forearm to the upper arm and the hand to the forearm.
     // Some skeletons put twist bones between them, so a longer way up is tried only when no field does it directly.
@@ -692,6 +695,27 @@ struct RigBone
             *reinterpret_cast<NiTransform*>(pEntry + kBoneEntryWorld) = acWorld;
     }
 
+    /**
+     * Add this bone's world transforms, as they are now, to what is written again after the game's next update of the copy.
+     *
+     * @param aWrites Where they go: the node's, checked against its vtable, and the flattened bone's, checked against its tree's array.
+     * @param apArraySlot Where the flattened bone tree keeps its array.
+     * @param apArray The array the tree held when the pose was written.
+     */
+    void KeepWorld(PoseReplay::Writes& aWrites, void* const* apArraySlot, void* apArray) const noexcept
+    {
+        if (pNode)
+        {
+            NiTransform& world = At<NiTransform>(pNode, kWorldOffset);
+            aWrites.push_back({&world, world, static_cast<void* const*>(pNode), NodeVTable});
+        }
+        if (pEntry && apArraySlot)
+        {
+            auto* pWorld = reinterpret_cast<NiTransform*>(pEntry + kBoneEntryWorld);
+            aWrites.push_back({pWorld, *pWorld, apArraySlot, apArray});
+        }
+    }
+
     void WriteLocal(const NiTransform& acLocal) const noexcept
     {
         if (pNode)
@@ -741,6 +765,9 @@ struct Rig
     std::array<bool, 2> FingersFound{};
     // "NPC Root [Root]": its local scale is set to the sender's body size.
     RigBone SkeletonRoot{};
+    // The flattened bone tree and its array, so a kept pose writes a flattened bone again only while the tree still holds that array.
+    void* pBoneTree = nullptr;
+    uint8_t* pBoneArray = nullptr;
     std::chrono::steady_clock::time_point RetryAt{};
     // Re-resolving after an attach is rate limited.
     // Otherwise an effect that attaches every frame would rebuild the skeleton every frame.
@@ -863,6 +890,8 @@ bool ResolveRig(void* apRoot, Rig& aRig, bool aLog = true) noexcept
         return false;
 
     const BoneArrayInfo arrayInfo = ResolveBoneArray(apRoot, nodes, aLog);
+    aRig.pBoneTree = arrayInfo.pTree;
+    aRig.pBoneArray = arrayInfo.pArray;
     uint8_t* pArray = arrayInfo.pArray;
     const uint32_t count = arrayInfo.Count;
     const int parentField = arrayInfo.ParentField;
@@ -3754,27 +3783,90 @@ bool HasCopyArrow(uint32_t aFormId) noexcept
     return s_nocked.contains(aFormId);
 }
 
+#ifdef SKYRIMVR
+namespace
+{
+/**
+ * A posed copy's transforms as the frame end leaves them: the 3D root, every bone of the skeleton and the weapons below their attach nodes, each once.
+ *
+ * @param acRig The copy's rig.
+ * @param apRoot The copy's 3D root.
+ * @return The transforms, each with the check that its memory is still the same bone's.
+ */
+PoseReplay::Writes KeepPosedTransforms(const Rig& acRig, void* apRoot) noexcept
+{
+    PoseReplay::Writes writes;
+    writes.reserve(2 * acRig.Body.size() + 16);
+    std::unordered_set<const void*> seen;
+    seen.reserve(acRig.Body.size() + 16);
+    void* const* pArraySlot = acRig.pBoneTree && acRig.pBoneArray ? &At<void*>(acRig.pBoneTree, kTreeBoneArray) : nullptr;
+    const auto keep = [&writes, &seen, pArraySlot, &acRig](const RigBone& acBone)
+    {
+        if (seen.insert(acBone.pNode ? acBone.pNode : static_cast<const void*>(acBone.pEntry)).second)
+            acBone.KeepWorld(writes, pArraySlot, acRig.pBoneArray);
+    };
+    keep(MakeRigBone(apRoot, nullptr));
+    for (const RigBone& bone : acRig.Body)
+        keep(bone);
+    for (const RigBone& bone : acRig.Bones)
+        keep(bone);
+    for (size_t side = 0; side < acRig.Attach.size(); ++side)
+    {
+        keep(acRig.Attach[side]);
+        for (const RigBone& below : acRig.AttachBelow[side])
+            keep(below);
+    }
+    return writes;
+}
+} // namespace
+#endif
+
 void OnFrameEnd() noexcept
 {
     // The places the interpolation kept so far are this frame end's; one kept while it runs waits for the next (PosedCopyPlacement).
     PosedCopyPlacement::StartFrameEnd();
+    // The poses written below are kept for the game's update that would otherwise undo them while the next frame is drawn.
+    PoseReplay::StartFrameEnd();
 #ifdef SKYRIMVR
     // PlaceCorpse's asks for the land under a corpse, read here on the main thread, where cells load and unload.
     AnswerLandHeightAsks();
 #endif
 
     /**
-     * Gives, on the way out whichever way this returns, the places taken for copies not posed in this frame.
+     * On the way out whichever way this returns: gives the places taken for copies not posed in this frame, and forgets their kept poses.
      */
-    struct PlacesLast
+    struct FrameEndLast
     {
         /**
-         * Give the places left (PosedCopyPlacement::FinishFrameEnd).
+         * Give the places left (PosedCopyPlacement::FinishFrameEnd) and forget the poses not kept again (PoseReplay::FinishFrameEnd).
          */
-        ~PlacesLast() { PosedCopyPlacement::FinishFrameEnd(); }
-    } placesLast;
+        ~FrameEndLast()
+        {
+            PosedCopyPlacement::FinishFrameEnd();
+            PoseReplay::FinishFrameEnd();
+        }
+    } frameEndLast;
 
 #ifdef SKYRIMVR
+    /**
+     * Keeps, on the way out after the nocked arrows, the transforms of every copy posed in this frame, bow strings drawn.
+     */
+    struct PosesKeptLast
+    {
+        //! The copies posed in this frame, with the 3D root each was posed on.
+        std::vector<std::pair<uint32_t, void*>> Posed;
+
+        /**
+         * Keep each posed copy's transforms as drawn (PoseReplay::Keep).
+         */
+        ~PosesKeptLast()
+        {
+            for (const auto& [formId, pRoot] : Posed)
+                if (const auto cIt = s_rigs.find(formId); cIt != s_rigs.end())
+                    PoseReplay::Keep(formId, pRoot, KeepPosedTransforms(cIt->second, pRoot));
+        }
+    } posesKeptLast;
+
     // The nocked arrows go last, once every hand is where it ends up this frame, whichever way this returns.
     struct ArrowsLast
     {
@@ -4129,6 +4221,10 @@ void OnFrameEnd() noexcept
         switchCount.Posed = true;
         ReachHands(rig, pose);
         PlaceWeapons(rig, pose);
+#ifdef SKYRIMVR
+        // The pose as drawn, kept once the arrows are placed, for the game's update that would otherwise undo it while the next frame is drawn.
+        posesKeptLast.Posed.emplace_back(formId, pRoot);
+#endif
         LogWeaponHandsOnce(formId, rig, pose);
         // The weapons' physics bodies, blade contact and the drawn pose for the hit rule exist only in VR builds.
 #ifdef SKYRIMVR
