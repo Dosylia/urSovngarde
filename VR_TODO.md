@@ -1334,7 +1334,9 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       that refused would have NPCs it cannot see attacking its player. A design question, not a bug in that line.
 - [ ] **A load door locked here stays shut when the other player opened theirs** (the owner's call, 2026-10-21). A door that does not lead elsewhere
       now opens and unlocks here.
-- [ ] **A flying dragon whose owner goes silent or out of range is still handed over and falls** (older code). Freezing it instead needs a decision.
+- [!] **A flying dragon whose owner goes silent is kept with that owner and hangs in the air** instead of being handed over and falling (server, `HandOffAbandonedActors`, 2026-12-10).
+      Bot pair `dragonquiet` green, red without the change; not yet seen in play. Server log: `Handoff: dragon X flying in silent player Y's game stays theirs until they are back`.
+      Still open: an owner whose game unloads a flying dragon (gone far away) gives it up, and it falls in the next owner's game; keeping it flying there needs flight carried with the hand-over.
 - [!] **Handling a living NPC the other game runs: send the pull** (decided 2026-10-10: the grabber's game sends the
       pull to the game that runs the NPC, which applies it). Needs a safe way to tell when a HIGGS hand holds a copy:
       the `HandHold` diagnostic read Havok constraints under the world lock from a game thread, corrupted contacts

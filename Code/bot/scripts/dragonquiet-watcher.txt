@@ -1,0 +1,19 @@
+# The other half of the dragonquiet pair (see dragonquiet-actor.txt).
+# It stays in range and keeps sending, so it is the one the server would hand the dragon to.
+# It must not get the dragon while it flies in the silent owner's game, and gets it once it has landed.
+log dragonquiet watcher
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+ownership accept
+waitfor known ref:A2C94 40
+wait 24
+log the owner is silent and its dragon flies: not handed over
+expect owned == 0
+log the dragon lands and its owner goes silent again
+waitfor owned == 1 45
+expect owned == 1
+log staying until the owner's silence is over and it has seen the dragon go
+wait 15
+log done
+stop

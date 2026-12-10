@@ -172,11 +172,12 @@ void CharacterService::Serialize(World& aRegistry, entt::entity aEntity, Charact
 // The next owner is first a game that reports the actor loaded, then one whose range takes it in (PresenceService::NextOwners).
 // Silent means no movement snapshot for a while, as in a paused game; a silent player is never a candidate.
 // Two sweeps in a row are needed, so a player crossing a cell edge does not bounce actors back and forth.
-// Players' characters, summons and dead actors stay where they are.
+// Players' characters, summons and dead actors stay where they are, and so does a dragon flying in a silent owner's game.
 void CharacterService::HandOffAbandonedActors() const noexcept
 {
     static std::chrono::steady_clock::time_point s_nextSweep;
     static TiltedPhoques::Map<uint32_t, uint32_t> s_outOfRangeSweeps; // entity -> consecutive sweeps out of range
+    static TiltedPhoques::Set<uint32_t> s_heldFlyingDragons;           // dragons kept with a silent owner, logged once per hold
 
     const auto now = std::chrono::steady_clock::now();
     if (now < s_nextSweep)
@@ -203,6 +204,7 @@ void CharacterService::HandOffAbandonedActors() const noexcept
         if (!pOwner || playerCharacters.count(cId) || characterComponent.IsPlayerSummon() || characterComponent.IsDead())
         {
             s_outOfRangeSweeps.erase(cId);
+            s_heldFlyingDragons.erase(cId);
             continue;
         }
 
@@ -221,8 +223,21 @@ void CharacterService::HandOffAbandonedActors() const noexcept
         if (!ownerSilent && (cOwnerHasIt || pOwner->GetCellComponent().IsInRange(cellIdComponent, characterComponent.IsDragon())))
         {
             s_outOfRangeSweeps.erase(cId);
+            s_heldFlyingDragons.erase(cId);
             continue;
         }
+
+        // A dragon flying in a silent owner's game stays with it and hangs in the air for the others until that game runs again.
+        // Handed over, it would fall: flight is not carried to the new owner's game.
+        const auto* pMovement = m_world.try_get<MovementComponent>(entity);
+        if (ownerSilent && characterComponent.IsDragon() && pMovement && pMovement->Flying)
+        {
+            s_outOfRangeSweeps.erase(cId);
+            if (s_heldFlyingDragons.insert(cId).second)
+                spdlog::info("Handoff: dragon {:X} flying in silent player {:X}'s game stays theirs until they are back", cId, pOwner->GetConnectionId());
+            continue;
+        }
+        s_heldFlyingDragons.erase(cId);
 
         const auto cCandidates = presence.NextOwners(entity, ownerComponent, cellIdComponent, characterComponent.IsDragon(), now);
         Player* pCandidate = cCandidates.empty() || isSilent(cCandidates.front()) ? nullptr : cCandidates.front();
