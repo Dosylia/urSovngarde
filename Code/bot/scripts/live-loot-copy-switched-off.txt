@@ -1,0 +1,78 @@
+# Taking a weapon from a body whose copy was switched off while its container menu is open does not leave the player holding broken item data.
+# ticket: T-282
+#
+#   python Tools\VR\live-check.py live-loot-copy-switched-off
+#   python Tools\VR\live-check.py --expect-fail live-loot-copy-switched-off     on a build without the fix: must be RED
+#
+# In play the player had another player's dead vampire open, and this game switched its copy off (FallStop) with the menu still open.
+# The player took the vampire's worn weapon 0.16 s later, and the game crashed 0.6 s after that reading the weapon's extra data in the player's inventory (SkyrimVR.exe+0x1239B8).
+# Here the bot's man, registered as its summon, wears a hunting bow (13985) and dies; the player opens his body.
+# The bot lets him go, so the server removes him and this game switches the copy off with the menu open.
+# The player tries to take the bow through the menu's own transfer, then the top row's item, and the game reads the player's items: a count by keyword.
+# A run counts only when (REQUIRE): the body held the bow, the container menu was open on it, the copy was switched off, and the player held no hunting bow.
+# Without the fix the take runs on the switched-off copy and the game crashes about 2 ms later (red 2 of 2 on 2026-12-10).
+# With it, the menu is closed as the copy is switched off, so the take finds no menu, and the game lives on.
+log live loot copy switched off
+waitfor connected 45
+collect spawn death
+expect known me
+waitfor known other 40
+wait 5
+stay
+log DO god on
+wait 2
+
+log -- the player holds no hunting bow
+log DO console player.removeitem 13985 100
+wait 2
+log REQUIRE ref 14 count 13985 0
+
+log -- a man of this bot's, registered as its summon, wearing a hunting bow, killed
+npc temp 753CB summon
+waitfor owned == 1 20
+wait 8
+log REQUIRE npc exists
+additem 13985 1 npc
+equip 13985 npc
+wait 3
+npclife dead 0
+wait 8
+log REQUIRE npc dead
+log REQUIRE npc has 13985
+
+log -- the player opens the body
+log DO papyrus ObjectReference Activate npc 14 b:false
+wait 3
+log REQUIRE menu open ContainerMenu
+log DO logmark
+
+log -- the bot lets him go: the server removes him and this game switches the copy off, the menu still open
+release any
+wait 3
+log REQUIRE logged Temporary Remote Held \w+: .* the server removed it
+log REQUIRE logged CopyOff: \w+ switched off at the start of a frame
+
+log -- the copy's menu is closed as it is switched off, so the player cannot take from it
+log CHECK logged CopyOff: \w+ closed the container menu showing it before switching it off
+log CHECK menu closed ContainerMenu
+
+log -- the player tries the take through the menu's own transfer anyway; the game reads the player's items at once: a count by keyword (ArmorDarkBrotherhood, as in play)
+log DO menu take 13985 if open
+wait 0.5
+log DO papyrus ObjectReference GetItemCount 14 10FD62
+log CHECK logged ContainerMenuTake: no container menu with an item list is open
+log CHECK game alive
+log DO menu take if open
+wait 0.5
+log DO papyrus ObjectReference GetItemCount 14 10FD62
+wait 1
+log CHECK game alive
+
+log -- nothing was taken from the switched-off body, and the game lives on
+wait 2
+log CHECK ref 14 count 13985 0
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

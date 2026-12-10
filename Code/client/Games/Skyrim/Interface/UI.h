@@ -68,6 +68,13 @@ public:
      */
     static IMenu* FindOpenMenu(const BSFixedString& acName) noexcept;
 
+    /**
+     * Find the game's UI message queue, where menus are asked to show, hide and update.
+     *
+     * @return The queue; null before the game made it.
+     */
+    static void* MessageQueue() noexcept;
+
     BSFixedString* LookupMenuNameByInstance(IMenu* apMenu);
 
 public:

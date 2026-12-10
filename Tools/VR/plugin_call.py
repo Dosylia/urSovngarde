@@ -4,10 +4,11 @@
 
 A small piece of code runs in the game on a thread of its own: GetModuleHandleW(nullptr), GetProcAddress, then the call.
 So a run also proves that a plugin can find the call. It prints 0 or 1, or `missing` when the export is not found.
-Importable: call(pid, name, first, second).
+Importable: call(pid, name, first, second), and game_pid(image) to find the game.
 """
 import ctypes
 import struct
+import subprocess
 import sys
 from ctypes import wintypes
 
@@ -54,6 +55,16 @@ def shim(aNameAddress, aFirst, aSecond):
     code += b'\xB8' + struct.pack('<I', MISSING)              # missing: mov eax, 0xFF
     code += b'\x48\x83\xC4\x28\xC3'                           # add rsp, 0x28; ret
     return code
+
+
+def game_pid(aImage):
+    """The process id of the running game whose program is aImage (urSovngarde.exe), or None when it does not run."""
+    listing = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {aImage}', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout
+    for line in listing.splitlines():
+        fields = [field.strip('"') for field in line.split('","')]
+        if len(fields) > 1 and fields[0].lower() == aImage.lower():
+            return int(fields[1])
+    return None
 
 
 def call(aPid, aName, aFirst=0, aSecond=0):

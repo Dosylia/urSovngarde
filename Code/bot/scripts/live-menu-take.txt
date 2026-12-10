@@ -1,0 +1,64 @@
+# The rig's take through the open container menu ("DO menu take") moves the item it names to the player the way a VR controller's take does.
+# ticket: T-282
+#
+#   python Tools\VR\live-check.py live-menu-take
+#
+# DevBench's keys take nothing in the VR container menu, so the take goes through the client's export, which runs the menu's own transfer.
+# The bot runs a bear and lets it go; this game takes it over and kills it, so the corpse is this game's own and both sides of the take are sent.
+# The bot puts a hunting bow (13985) in the corpse; the player, holding no hunting bow, opens it and takes the bow.
+# The VR menu highlights nothing until a controller points at a row, so the take highlights the bow's row first.
+# A run counts only when (REQUIRE): this game owns the dead bear, the bow reached it, and the container menu is open on it.
+log live menu take
+waitfor connected 45
+collect spawn death ownership
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership accept
+log DO god on
+wait 2
+
+log -- the player holds no hunting bow
+log DO console player.removeitem 13985 100
+wait 2
+log REQUIRE ref 14 count 13985 0
+
+log -- the bot runs a bear and lets it go; this game takes it over and kills it
+npc temp 23A8A
+waitfor owned == 1 20
+wait 6
+log REQUIRE npc exists
+log DO logmark
+release any
+wait 8
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log DO papyrus Actor Kill npc 14
+wait 6
+log REQUIRE npc dead
+
+log -- the bot puts the bow in the corpse
+loot put 13985:1
+wait 4
+log REQUIRE npc count 13985 1
+
+log -- the player opens the corpse and takes the highlighted item through the menu
+log DO papyrus ObjectReference Activate npc 14 b:false
+wait 3
+log REQUIRE menu open ContainerMenu
+log DO logmark
+log DO menu take 13985
+wait 2
+log CHECK logged ContainerMenuTake: the menu's transfer ran for item 13985 at row \d+
+log CHECK logged Sending item request, item: 13985, count: -1, target object: FF[0-9A-F]+, drop: false
+log CHECK logged Sending item request, item: 13985, count: 1, target object: 14, drop: false
+log CHECK ref 14 count 13985 1
+log CHECK npc count 13985 0
+log CHECK game alive
+
+log DO key escape 200
+wait 2
+log DO god off
+wait 2
+log done
+stop

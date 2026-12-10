@@ -7,6 +7,7 @@ namespace
 // Both games call them with this argument pattern: the interface, the value's object, then the rest.
 using TObjectRelease = void(void* apInterface, GFxValue* apValue, void* apData);
 using TGetMember = bool(void* apInterface, void* apData, const char* acpName, GFxValue* apOut, bool aIsDisplayObject);
+using TSetMember = bool(void* apInterface, void* apData, const char* acpName, const GFxValue* apValue, bool aIsDisplayObject);
 using TSetText = bool(void* apInterface, void* apData, const char* acpText, bool aIsHtml);
 } // namespace
 
@@ -60,6 +61,19 @@ void GFxValue::SetNumber(const double aNumber) noexcept
 }
 
 /**
+ * Make an empty value hold a boolean; a boolean holds no reference into the movie.
+ *
+ * @param aValue The boolean.
+ */
+void GFxValue::SetBool(const bool aValue) noexcept
+{
+    m_pObjectInterface = nullptr;
+    m_type = static_cast<uint32_t>(Type::kBoolean);
+    m_pData = nullptr;
+    m_boolean = aValue;
+}
+
+/**
  * Give the string the value holds.
  *
  * @return The text; null when the value is no string.
@@ -87,6 +101,22 @@ bool GFxValue::GetMember(const char* acpName, GFxValue& aOut) const noexcept
         return false;
 
     return s_getMember.Get()(m_pObjectInterface, m_pData, acpName, &aOut, Holds(Type::kDisplayObject));
+}
+
+/**
+ * Write one member of the object this value holds, through its setter when the movie's class has one.
+ *
+ * @param acpName The member's name.
+ * @param acValue The value to write.
+ * @return False when the value holds no object, or the movie refused the write.
+ */
+bool GFxValue::SetMember(const char* acpName, const GFxValue& acValue) noexcept
+{
+    POINTER_SKYRIMSE(TSetMember, s_setMember, 82292, 80268);
+    if (!IsObject() || !m_pObjectInterface || !m_pData || !s_setMember.Get())
+        return false;
+
+    return s_setMember.Get()(m_pObjectInterface, m_pData, acpName, &acValue, Holds(Type::kDisplayObject));
 }
 
 /**

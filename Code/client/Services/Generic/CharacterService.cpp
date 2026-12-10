@@ -1,4 +1,5 @@
 #include "Forms/TESObjectCELL.h"
+#include <Interface/Menus/ContainerMenuRefresh.h>
 #include <Helpers/Throttle.h>
 #include <Helpers/PerfScope.h>
 #include <Copies/CopyRegistry.h>
@@ -1428,6 +1429,9 @@ void CharacterService::DisableQueuedCopies() noexcept
             spdlog::info("CopyOff: {:X} left as it is: it has no 3D, so the game may be disposing of it", pActor->formID);
             continue;
         }
+        // A loot window still open on it would let the player take items whose data the game frees with the copy.
+        if (ContainerMenuRefresh::CloseIfShowing(pActor))
+            spdlog::info("CopyOff: {:X} closed the container menu showing it before switching it off", pActor->formID);
         pActor->Disable();
 #ifdef SKYRIMVR
         const char* cpLanded = pActor->IsDisabled() ? "disabled at once" : "the disable not landed yet";

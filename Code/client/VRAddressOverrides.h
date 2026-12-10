@@ -3071,7 +3071,9 @@ static constexpr VRAddressOverrideEntry kVRAddressOverrides[] = {
     { 39181u, 0x069c710u }, // Actor::DoReset3D
     { 39413u, 0x06c30b0u }, // PlayerCharacter::AddSkillExperience
     { 42928u, 0x0776440u }, // Projectile::Launch
+    { 50086u, 0x08807c0u }, // ItemList::GetSelectedItem (SE 0x856400)
     { 50164u, 0x08864d0u }, // Console::SetSelectedRef
+    { 50203u, 0x0889120u }, // ContainerMenu's ItemTransfer callback (SE 0x85e150)
     { 50214u, 0x088a730u }, // ContainerMenu item card and bottom bar update (SE 0x85f530)
     { 50215u, 0x088a7f0u }, // ContainerMenu item list update (SE 0x85f5f0)
     { 51638u, 0x08ec3e0u }, // StatsMenu::ProcessMessage

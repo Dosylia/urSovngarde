@@ -86,6 +86,7 @@ The bot's script does not stop while the driver is busy with that, so its own `w
 `log DO server restart after console <command>` runs that command while the server is down (the game offline).
 `log DO menu <seconds> <menu name> [shot <name>]` keeps a menu open that long (the driver waits; the bot's script does not), with `shot` taking a SHOT picture of it halfway.
 `log DO menu open|close <menu name>` does one half only, so a key (`DO key escape 200`, the game's Cancel) can close it.
+`log DO menu take [<item hex>]` highlights the open ContainerMenu's row of that item (without one, the top row), as a VR controller pointing at it does, and moves one of it to the player through the menu's own transfer, as the controller's take does (VR only; the client logs `ContainerMenuTake:`). With `if open` at the end, finding no open menu is no failure: the take a player would try is simply not there.
 `log CHECK menu open|closed <name>` asks whether that menu is open now, its name written without spaces (DialogueMenu).
 `log DO pickup own` has the player pick up the newest item this game dropped itself.
 `log DO papyrus <Script> <Function> <self>|global [form ...]` calls a native function on a reference, or a global one (ids in hex; a number as n:<value>,
@@ -161,6 +162,7 @@ import hashlib, io, json, math, os, queue, re, shutil, subprocess, sys, threadin
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcfolders import client_dir, fus_root  # noqa: E402
+from plugin_call import call, game_pid  # noqa: E402
 from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, wait_for_save_load_end  # noqa: E402
 from script_tickets import code_hash, merge_tickets, read_ticket_header  # noqa: E402
 
@@ -178,6 +180,8 @@ else:
     GAME_ROOT = fus_root()
     CLIENT_LOG = os.path.join(client_dir(GAME_ROOT), 'logs', 'tp_client.log')
     DEVBENCH = 'http://127.0.0.1:8921/api/tool/'
+# The VR game's program, whose exports "DO menu take" calls.
+GAME_IMAGE = 'urSovngarde.exe'
 HEALTH = DEVBENCH[:-len('tool/')] + 'health'
 # Script lines that drive or read what only the VR rig has: the headset's view, the controllers, HIGGS, F6 at the Windows
 # level (it reaches whichever game is in front), and the save headless.ps1 started from.
@@ -587,6 +591,16 @@ def client_build(lines):
     return '?'
 
 
+def crash_in(lines):
+    """The client's description of a crash in these lines ("exception code is ..."), or None when it logged none.
+    Only lines written while a script ran are given: the game quits after the scripts, so a crash block here is no normal quit."""
+    for l in lines:
+        m = re.search(r'VectoredExceptionHandler: (exception code is .*)$', l.rstrip())
+        if m:
+            return m.group(1)
+    return None
+
+
 def health_problems(lines):
     """What the client could not find on this setup in these lines: hooks, address ids, Papyrus natives, each named once."""
     problems = []
@@ -990,6 +1004,46 @@ class Run:
         if word == 'dropbase':
             return dropped_base(session_lines()[self.log_start:])
         return word
+
+    def take_through_container_menu(self, line):
+        """"DO menu take [<item hex>]": the client's export highlights the open ContainerMenu's row of that item (the top row
+        without one) and has the menu transfer it to the player; the client's ContainerMenuTake line says whether the transfer ran.
+        VR only: the flat game has no address for it."""
+        if FLAT:
+            why = 'the flat game has no address for the container menu transfer'
+            self.invalid.append('%s (%s)' % (line, why))
+            print('   INVALID  %s: %s' % (line, why), flush=True)
+            return
+        pid = game_pid(GAME_IMAGE)
+        if pid is None:
+            self.results.append((False, line, '%s is not running' % GAME_IMAGE))
+            print('   FAIL  %s: %s is not running' % (line, GAME_IMAGE), flush=True)
+            return
+        seen = len(session_lines())
+        words = line.split()
+        # "if open": a take that finds no open menu is expected (a fix closed it), and is no failure.
+        only_if_open = words[-2:] == ['if', 'open']
+        if only_if_open:
+            words = words[:-2]
+        item = int(words[3], 16) if len(words) > 3 else 0
+        if call(pid, 'urSovngarde_TakeContainerMenuItem', item) is None:
+            self.results.append((False, line, 'this build has no urSovngarde_TakeContainerMenuItem'))
+            print('   FAIL  %s: this build has no urSovngarde_TakeContainerMenuItem' % line, flush=True)
+            return
+        # The take runs on the client's next frame and logs one ContainerMenuTake line.
+        answer = None
+        deadline = time.time() + 5
+        while answer is None and time.time() < deadline:
+            time.sleep(0.2)
+            answer = next((l.strip() for l in session_lines()[seen:] if 'ContainerMenuTake: ' in l), None)
+        if answer and 'transfer ran' in answer:
+            print('   (%s)' % answer, flush=True)
+        elif answer and only_if_open and 'no container menu' in answer:
+            print('   (%s: no menu open, as allowed)' % line, flush=True)
+        else:
+            detail = answer or 'the client logged no ContainerMenuTake line in 5 s'
+            self.results.append((False, line, detail))
+            print('   FAIL  %s: %s' % (line, detail), flush=True)
 
     def report(self):
         """The bot's last "report": actors (server id -> (Skyrim.esm reference or None, dead, "ours" or "theirs", position or None)),
@@ -2231,6 +2285,10 @@ class Run:
                         print('   FAIL  %s: the player was not in the world after %.0f s' % (text.strip(), limit), flush=True)
                     else:
                         print('   (in the world after %.0f s)' % waited, flush=True)
+                elif text.strip() == 'DO menu take' or text.startswith('DO menu take '):
+                    # The container menu's own transfer of one item to the player, through the client's export.
+                    # DevBench's keys neither highlight nor take in the VR container menu, and Papyrus RemoveItem skips the menu.
+                    self.take_through_container_menu(text.strip())
                 elif text.startswith('DO menu open ') or text.startswith('DO menu close '):
                     # "DO menu open|close <menu name>": only that half, so something else can close it (a key: the game's Cancel).
                     words = text.split(None, 3)
@@ -2677,6 +2735,11 @@ class Run:
                     print('   ' + text, flush=True)
         proc.wait()
         log.close()
+        # A crash while this script ran fails it, and the lines after it that could not reach the game add nothing.
+        self.crash = crash_in(session_lines()[self.log_start:])
+        if self.crash:
+            self.results.append((False, 'game crashed', self.crash))
+            print('   FAIL  game crashed: %s' % self.crash, flush=True)
         # Anything the client could not find while this script ran fails it: it does nothing on this setup.
         for problem in health_problems(session_lines()[self.log_start:]):
             self.results.append((False, 'health: ' + problem, 'logged during this script'))
@@ -2722,7 +2785,7 @@ def verdict(run, results, expect_fail):
 
     INVALID when a precondition did not hold or the bot could not do its part: the run proves nothing either way.
     INCONCLUSIVE when nothing failed but a check found nothing to judge (SKIP).
-    With --expect-fail (a build without the fix): RED when a check failed, which shows the test catches the bug;
+    With --expect-fail (a build without the fix): RED when a check failed or the game crashed, which shows the test catches the bug;
     NOT RED when it passed anyway, which shows it does not; INVALID when one of its actions failed.
     A game stuck in a save load fails the run as the build's fault, and makes a --expect-fail run INVALID: it says nothing about the bug."""
     bad = [text for ok, text, _ in results if ok is False]
@@ -2739,6 +2802,9 @@ def verdict(run, results, expect_fail):
     if run.invalid:
         return 'invalid', 'INVALID: ' + '; '.join(run.invalid)
     if expect_fail:
+        # A crash is the bug itself showing, even though every action after it then failed.
+        if getattr(run, 'crash', None):
+            return 'red', 'RED as expected: the game crashed (%s)' % run.crash
         # Only a failed check shows the bug.
         # A failed action means the script could not do its part, and a health problem is not what the fix is about.
         actions = [text for text in bad if text.startswith(ACTION_ROWS)]

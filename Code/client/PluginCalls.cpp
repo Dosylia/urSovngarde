@@ -4,6 +4,7 @@
 
 #include <World.h>
 #include <Games/ActorExtension.h>
+#include <Interface/Menus/ContainerMenuTake.h>
 #include <UI/Banner/VRBanner.h>
 #include <Services/ActorValueService.h>
 #include <Services/CalendarService.h>
@@ -343,6 +344,20 @@ __declspec(dllexport) bool urSovngarde_ReviveActor(uint32_t aFormId) noexcept
         return false;
 
     AddCall([aFormId] { World::Get().GetCharacterService().ReviveActor(aFormId); });
+    return true;
+}
+
+/**
+ * Highlight the open container menu's row of one item and take one of it, through the menu's own transfer, as a VR controller does.
+ * Only the test rig calls it (live-check's "DO menu take"): its keys can neither highlight nor take in the VR menu.
+ * The take runs on the next frame and logs its outcome under "ContainerMenuTake:".
+ *
+ * @param aBaseId The item's base form id; 0 takes the top row's item.
+ * @return True, once the take is queued.
+ */
+__declspec(dllexport) bool urSovngarde_TakeContainerMenuItem(uint32_t aBaseId) noexcept
+{
+    AddCall([aBaseId] { ContainerMenuTake::TakeItem(aBaseId); });
     return true;
 }
 }
