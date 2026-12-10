@@ -124,8 +124,7 @@ const void* SleepWaitOk::FindOpenMenu() noexcept
 {
     // Interned once: the name is looked up every frame.
     static const BSFixedString s_name("Sleep/Wait Menu");
-    UI* pUI = UI::Get();
-    return pUI && pUI->GetMenuOpen(s_name) ? pUI->FindMenuByName(s_name) : nullptr;
+    return UI::FindOpenMenu(s_name);
 }
 
 /**

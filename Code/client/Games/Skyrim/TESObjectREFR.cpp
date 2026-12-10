@@ -4,6 +4,7 @@
 
 #include <Games/References.h>
 #include <Games/Overrides.h>
+#include <LeveledListRepair.h>
 
 #include <World.h>
 #include <Services/PapyrusService.h>
@@ -11,6 +12,7 @@
 #include <Events/InventoryChangeEvent.h>
 #include <Events/DroppedItemEvents.h>
 #include <PlayerCharacter.h>
+#include <Interface/Menus/ContainerMenuRefresh.h>
 #include <Copies/RecentModelChanges.h>
 #include <Events/ScriptAnimationEvent.h>
 #include <Events/LockChangeEvent.h>
@@ -595,17 +597,6 @@ int32_t ListCount(const ExtraDataList* apList) noexcept
     return pCount ? pCount->count : 1;
 }
 
-// The first change entry of an item, the one the game's RemoveItem works on.
-const ExtraContainerChanges::Entry* FindEntry(const ExtraContainerChanges::Data* apChanges, const TESForm* apItem) noexcept
-{
-    if (!apChanges || !apChanges->entries)
-        return nullptr;
-    for (const ExtraContainerChanges::Entry* pEntry : *apChanges->entries)
-        if (pEntry && pEntry->form == apItem)
-            return pEntry;
-    return nullptr;
-}
-
 bool HoldsList(const ExtraContainerChanges::Entry* apEntry, const ExtraDataList* apList) noexcept
 {
     if (!apEntry || !apEntry->dataList)
@@ -848,7 +839,7 @@ void TESObjectREFR::RemoveAllItems() noexcept
             for (const ExtraContainerChanges::Entry* pEntry : *pChanges->entries)
             {
                 TESBoundObject* pCandidate = pEntry ? Cast<TESBoundObject>(pEntry->form) : nullptr;
-                if (!pCandidate || isStuckItem(pCandidate) || FindEntry(pChanges, pCandidate) != pEntry)
+                if (!pCandidate || isStuckItem(pCandidate) || ExtraContainerChanges::FindEntry(pChanges, pCandidate) != pEntry)
                     continue;
 
                 const int32_t cTotal = BaseCount(pBaseContainer, pCandidate) + pEntry->count;
@@ -891,7 +882,7 @@ void TESObjectREFR::RemoveAllItems() noexcept
                 if (!pForm || pForm->formType == FormType::LeveledItem)
                     continue;
                 TESBoundObject* pCandidate = Cast<TESBoundObject>(pForm);
-                if (!pCandidate || isStuckItem(pCandidate) || FindEntry(pChanges, pCandidate))
+                if (!pCandidate || isStuckItem(pCandidate) || ExtraContainerChanges::FindEntry(pChanges, pCandidate))
                     continue;
                 if (const int32_t cCount = BaseCount(pBaseContainer, pCandidate); cCount > 0)
                 {
@@ -917,11 +908,12 @@ void TESObjectREFR::RemoveAllItems() noexcept
         RemoveItem(pItem, count, ITEM_REMOVE_REASON::kRemove, pList, nullptr);
         hands.EmptyRemovedHands();
 
-        // Progress: the list is gone, or the item's count went down.
-        const ExtraContainerChanges::Entry* pAfter = FindEntry(GetContainerChanges(), pItem);
+        // Progress: the list is gone, the item's count went down, or a leveled list's stack was taken out whole (LeveledListRepair).
+        const ExtraContainerChanges::Entry* pAfter = ExtraContainerChanges::FindEntry(GetContainerChanges(), pItem);
         const int32_t cCountAfter = BaseCount(pBaseContainer, pItem) + (pAfter ? pAfter->count : 0);
         const bool cListGone = pList && !HoldsList(pAfter, pList);
-        if (!cListGone && cCountAfter >= countBefore)
+        const bool cLeveledListTakenOut = pItem->formType == FormType::LeveledItem && !pAfter;
+        if (!cListGone && !cLeveledListTakenOut && cCountAfter >= countBefore)
         {
             spdlog::warn("RemoveAllItems: {:X} kept item {:X} (count {}) after removing {} {}; it stays, the other items still go", formID, pItem->formID, cCountAfter, count,
                          pList ? "with one of its lists" : "loose");
@@ -1312,6 +1304,9 @@ void TESObjectREFR::SetInventory(const Inventory& aInventory) noexcept
         if (entry.Count != 0)
             AddOrRemoveItem(entry, true);
     }
+
+    // Once for the whole set: RemoveAllItems freed every entry an open container menu's list shows.
+    ContainerMenuRefresh::RefreshIfShowing(this);
 }
 
 Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory) noexcept
@@ -1362,6 +1357,9 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
                 AddOrRemoveItem(entry, true);
         }
     }
+
+    // Once for the whole set: the removals above freed entries an open container menu's list may show.
+    ContainerMenuRefresh::RefreshIfShowing(this);
 }
 
 void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory, bool aPickedUp) noexcept
@@ -1439,6 +1437,10 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
         }
     }
 
+    // The queued update below reaches an open container menu frames later, and a removal may have freed an entry its list still shows.
+    // A whole inventory set refreshes the menu once, at its end.
+    if (!aIsSettingInventory)
+        ContainerMenuRefresh::RefreshIfShowing(this);
     UpdateItemList(nullptr);
 }
 
@@ -1579,8 +1581,11 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
             blocked = apThis->IsActivationBlocked();
         }
 
+        // Held by handles: the activation can delete the reference, as a pickup does, before the event is handled.
+        const ActivateEventRef cObject{apThis->formID, apThis->GetHandle().handle.iBits};
+        const ActivateEventRef cActivator{pActivator->formID, pActivator->GetHandle().handle.iBits};
         World::Get().GetRunner().Trigger(
-            ActivateEvent(apThis, pActivator, apObjectToGet, aCount, aDefaultProcessing, aUnk1, openState, false, blocked)
+            ActivateEvent(cObject, cActivator, apObjectToGet, aCount, aDefaultProcessing, aUnk1, openState, false, blocked)
         );
     }
 
@@ -1614,6 +1619,13 @@ TP_MAKE_THISCALL(HookRemoveInventoryItem, TESObjectREFR, BSPointerHandle<TESObje
     const bool cOwnDrop = aReason == ITEM_REMOVE_REASON::kDropping && !ScopedInventoryOverride::IsOverriden() && apThis == PlayerCharacter::Get();
     bool takenOffBody = false;
     Inventory::Entry dropped{};
+
+    // A leveled list held as an item is no item: the game cannot remove it, and a load resetting the holder's outfit would ask forever.
+    if (LeveledListRepair::TakeOut(apThis, apItem))
+    {
+        apResult->handle.iBits = 0;
+        return apResult;
+    }
 
     if (!ScopedInventoryOverride::IsOverriden())
     {
@@ -1717,11 +1729,14 @@ void TP_MAKE_THISCALL(HookRotateZ, TESObjectREFR, float aAngle)
 void TP_MAKE_THISCALL(HookLockChange, TESObjectREFR)
 {
     TiltedPhoques::ThisCall(RealLockChange, apThis);
+    // Read now: a key that unlocks a load door also takes the player through it, and its cell is gone by the time the event is handled.
+    const TESObjectCELL* pCell = apThis->GetParentCellEx();
+    const bool cCellLoaded = pCell && pCell->IsAttached();
     const auto* pLock = apThis->GetLock();
     if(pLock)
-        World::Get().GetRunner().Trigger(LockChangeEvent(apThis->formID, pLock->IsLocked(), pLock->lockLevel));
+        World::Get().GetRunner().Trigger(LockChangeEvent(apThis->formID, pLock->IsLocked(), pLock->lockLevel, cCellLoaded));
     else
-        World::Get().GetRunner().Trigger(LockChangeEvent(apThis->formID, false, 0));
+        World::Get().GetRunner().Trigger(LockChangeEvent(apThis->formID, false, 0, cCellLoaded));
 }
 
 #ifdef SKYRIMVR

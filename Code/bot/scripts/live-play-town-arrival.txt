@@ -1,0 +1,73 @@
+# Arriving where the other player's game runs a town's crowd: people, an armed one, chickens, horses, a beast and a body, all made at once.
+#
+#   python Tools\VR\live-check.py live-play-town-arrival
+# ticket: T-295
+#
+# scenario: MGO player 1 tp_client.log, 2026-11-21 16:09-16:56 (Riverwood, Whiterun, Dragonsreach) and 2026-11-22 21:32-22:39 (Markarth, Whiterun's Plains District)
+# In play 106 of 181 "Grid change: reporting centre" lines were followed within 15 s by 8 or more "Spawn Actor: <id>, and NPC <name>" lines, up to 130 in 10 s.
+# The kinds copied most were soldiers and guards (Stormcloak Soldier 747, Whiterun Guard 551), then Frog 318, Chicken 263, Horse 257.
+# live-spawn-burst makes eight bears of one kind; this makes the mix a town has, one of them armed and one already dead.
+# The player leaves for Windhelm's docks, the bot brings twelve NPCs where the player was, and the player comes back to all of them.
+# The chicken base A91A0 comes from play's "local base A91A0 (Chicken)" lines and has not run on the rig yet: its REQUIRE makes a wrong base INVALID.
+# A run counts only when (REQUIRE) the player reached Windhelm's docks, the bot registered all twelve, and the chickens were made as chickens.
+log live play town arrival
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 5
+stay
+log DO god on
+wait 3
+
+log -- the player leaves
+log DO papyrus ObjectReference MoveTo 14 35E6E f:60 f:0 f:0 b:false
+wait 40
+log REQUIRE logged Grid change: reporting centre \(34, 8\)
+
+log -- the other player's game runs a crowd where the player was
+npc temp 753CB
+npc temp 753CB
+npc temp A2C8E
+npc temp A91A0
+npc temp A91A0
+npc temp A91A0
+npc temp 68D5B
+npc temp 68D5B
+npc temp 23A8A
+npc temp 753CB dead
+npc temp 753CB
+# Last, so "npc" here and the bot's equip are both Anoriath, who carries a sword; the mages keep their own outfit.
+npc temp 13B97
+waitfor owned == 12 30
+# A real owner game equips what its NPC carries: the sword is given first, as live-handoff-gear does.
+additem 12EB7 1 npc
+wait 2
+equip 12EB7 npc
+wait 5
+log REQUIRE bot logged info\] \[script\] ok: owned == 12
+
+log -- the player comes back to all of them at once
+log DO logmark
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 40
+log REQUIRE game inworld
+log REQUIRE atleast 3 Spawn Actor: \w+, and NPC Chicken
+log CHECK atleast 4 Spawn Actor: \w+, and NPC Aspiring Mage
+log CHECK atleast 2 Spawn Actor: \w+, and NPC Horse
+log CHECK logged Spawn Actor: \w+, and NPC Anoriath
+log CHECK logged Spawn Actor: \w+, and NPC Lydia
+log CHECK logged Spawn Actor: \w+, and NPC Bear
+log CHECK npc 3d
+# Its sword, equipped while the player was away, is T-296 (live-equip-while-away, known red), so not checked here.
+report
+wait 3
+# Life and place of every one, the dead one too, and no actor of this game's own beside a copy.
+log CHECK desync all
+log CHECK smooth copy-lost-3d died-early refused
+log CHECK game alive
+wait 3
+log DO god off
+wait 2
+log done
+stop

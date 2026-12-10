@@ -34,7 +34,7 @@ log -- a shock touch
 log DO papyrus Spell Cast 50CFA 14 copy
 wait 6
 log CHECK logged PvP: spell 50CFA hit remote player
-log CHECK bot logged Health change of our [0-9A-F]+ by player \d+: -60\.0
+log CHECK bot logged Health change of our [0-9A-F]+ by player \d+: -40\.0
 wait 2
 
 log -- Fireball

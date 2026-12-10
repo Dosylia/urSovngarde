@@ -1,0 +1,45 @@
+# A lock set to the state it already has is not sent again; a real change still is.
+#
+#   python Tools\VR\live-check.py live-lock-same-state
+#   python Tools\VR\live-check.py --expect-fail live-lock-same-state     on a build without the fix: must be RED
+# ticket: T-288
+#
+# Games re-lock some doors every few seconds without changing anything, and each such call was sent.
+# Two games doing it to one door sent "locked" back and forth for as long as the players played.
+# Here the player's game locks a door near Mistwatch (3F558), locks it twice more, then unlocks it.
+# Only the first lock and the unlock may be sent, and the bot must know the door's last state.
+# A run counts only when (REQUIRE) the first lock was really a change, and was sent.
+log live lock same state
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 5
+
+log -- unlocked first, so the lock below is a real change
+log DO papyrus ObjectReference Lock 3F558 b:false b:false
+wait 3
+log DO logmark
+log DO papyrus ObjectReference Lock 3F558 b:true b:false
+wait 3
+log REQUIRE logged Lock: 3F558 locked here
+log DO logmark
+
+log -- locked twice more: nothing changes, so nothing goes
+log DO papyrus ObjectReference Lock 3F558 b:true b:false
+wait 1
+log DO papyrus ObjectReference Lock 3F558 b:true b:false
+wait 3
+log CHECK absent Lock: 3F558 locked here
+report
+wait 3
+log CHECK told lock 3F558 locked
+
+log -- unlocked: a real change goes
+log DO papyrus ObjectReference Lock 3F558 b:false b:false
+wait 3
+log CHECK logged Lock: 3F558 unlocked here
+log CHECK game alive
+wait 2
+log done
+stop

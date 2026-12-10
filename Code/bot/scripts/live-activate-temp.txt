@@ -26,5 +26,7 @@ expect activations == 1
 
 wait 2
 log CHECK game alive
+# The placed door switched off, for the scripts after this one.
+log DO papyrus ObjectReference Disable placed b:false
 log done
 stop

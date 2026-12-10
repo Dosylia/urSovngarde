@@ -1,0 +1,75 @@
+# A copy gained by this game must not stay wanting to sheathe a sword: a reproduction of an open bug, red until it is fixed.
+# In the suite as known red: its failure is never counted, and its turning green is news.
+# The copy takes its owner's weapon state with each replayed action, so it can be gained wanting to sheathe.
+# This game's graph then refuses the sheathe every frame: the game asks again sixty times a second and the sword stays out.
+# The graph reads drawn (iState 6, bEquipOk true), and Papyrus SheatheWeapon is refused too.
+# Setting the weapon state to sheathed does not hold: the game puts it back within a second.
+#
+#   python Tools\VR\live-check.py live-takeover-sheathe
+# known red: T-291
+#
+# The set-up of live-takeover-aiwalk: the bot's Ralof walks a recording of the player, and this game takes him over mid-walk.
+# It starts at the rig's start, so the walk leaves Ralof within reach.
+# A run counts only when (REQUIRE) the bot leads, the player really walked and the recording holds actions, Ralof is near, and this game gained him.
+party lead
+log live takeover sheathe
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+
+log -- the game drops its connection (F6), so the party passes to the bot; then it connects again, as a member
+log DO f6
+wait 10
+log DO f6
+wait 15
+waitfor known other 60
+wait 5
+log REQUIRE bot logged info\] Leading the party
+stay
+log DO god on
+# From the rig's start, wherever an earlier walk left the player: Ralof stands by the bot's start, and the walk must leave him in reach.
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 10
+
+log -- the real player walks, and the bot records it to replay as its NPC
+log DO mark walked player
+log DO key w 10000
+capture other 12
+wait 2
+log REQUIRE moved walked atleast 100
+log REQUIRE bot logged Captured action names of \w+: \S
+
+log -- the bot's Ralof where the walk began: this game's own Ralof is the copy
+npc 2BF9E
+waitfor owned == 1 20
+# The game keeps a Ralof it gained in an earlier script of the same game, and then the bot's is only named, not owned: run this in a fresh game.
+log REQUIRE bot logged NPC registered as actor \w+ \(owner yes\)
+wait 6
+log REQUIRE ref 2BF9E near player 3600
+
+log -- he walks towards the player; his AI gets an order, and the game asks for him mid-walk
+log DO sleep 5
+log DO papyrus Actor KeepOffsetFromActor npc 14 f:0 f:0 f:0 f:0 f:0 f:0 f:150 f:75
+log DO papyrus Actor SetPlayerTeammate npc b:true b:true
+# A follower is a teammate in the current-follower faction (Actor::IsPlayerFollower), and only a follower is asked for at once.
+log DO papyrus Actor SetFactionRank npc 5C84E n:0
+log DO sleep 1
+log DO mark ran npc
+log CHECK npc feet moving 3
+log CHECK moved ran atleast 300
+replay npc 1
+log REQUIRE logged Gained ownership of actor \w+ \(form 2BF9E\)
+log CHECK absent Takeover: NPC \w+ .* stopped
+log DO papyrus Actor ClearKeepOffsetFromActor npc
+# His weapon: this game's AI asks to sheathe it, and the game must not refuse that for good.
+# He was gained wanting to sheathe a sword his graph never drew, as his owner's actions told the copy.
+log DO logmark
+wait 12
+log CHECK npc weapon sheathed
+log CHECK absent ActionFlood: actor 2BF9E performed action 46BAF
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

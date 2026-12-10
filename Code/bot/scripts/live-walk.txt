@@ -17,12 +17,13 @@ wait 6
 log CHECK copy exists
 wait 2
 
-# Two measurements each time. "gait" asks the copy itself: while it travels, does its animation graph hold a speed?
-# "slide" is the game's own SlideDiag line, which is what a session log has. They have to agree.
+# The baseline is read from the stream alone, by the game's own SlideDiag line, which is what a session log has.
+# The copy's graph is not asked there: fed no variables at all, it holds a walking speed of the game's own in about half its moves.
+# No real player or NPC sends no variables, so that says nothing of what players see.
+# The recording played back below is asked both ways: does the copy's graph hold a speed while it travels, and does SlideDiag agree?
 log -- baseline: walking the way a bot always has, with no animation data
 log CHECK slide mark
 wait 1
-log CHECK copy gait sliding 7
 walk rel 500 0 140
 walk rel -500 0 140
 wait 12

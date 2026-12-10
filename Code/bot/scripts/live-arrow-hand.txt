@@ -1,4 +1,4 @@
-# The arrow in the other player's hand, before it goes on the string.
+# The other player sees the arrow in my hand, then nocked on my bow's string, and taken off again.
 #
 #   python Tools\VR\live-check.py live-arrow-hand
 #
@@ -7,8 +7,11 @@
 # ArrowNockedRequest, with where the arrow sits against the hand; the other game attaches the arrow on its copy and keeps
 # it there. Before this, nothing was sent for an arrow in the hand, and the other player saw an empty hand.
 #
-# First the bot is the archer: its copy here must hold the arrow where the bot says, then lay it on the string.
+# The arrow on the string is the game's own attachment: the other game calls Actor::AttachArrow / DetachArrow on its copy by vtable slot (0xCF and 0xD0 on VR).
+# A wrong slot is a crash in the receiving game.
+# First the bot is the archer: its copy here must hold the arrow where the bot says, then lay it on the string, drawn back.
 # Then the game's player draws a bow, and the bot must hear of the arrow in that player's hand.
+# A run counts only when (REQUIRE) the copy holds the bow and arrows, and stands in the headset's view.
 log live arrow hand
 waitfor connected 45
 expect known me
@@ -25,7 +28,7 @@ wait 5
 log REQUIRE copy equipped 13985
 log REQUIRE copy equipped 1397D
 
-log -- the copy draws in front of the headset, in an archer's pose (as live-arrow-nock)
+log -- the copy draws in front of the headset, in an archer's pose: the bow hand out in front, the string hand back at the chest
 draw on
 wait 1
 teleport away
@@ -58,8 +61,10 @@ log -- from the hand to the string: the same arrow, laid along the bow
 nock on
 wait 3
 log CHECK logged ArrowNocked: \w+ \(server \w+\): arrow put on the string
-wait 2
+# The game makes the nocked arrow a moment after AttachArrow; it is laid along the bow once it exists.
+wait 4
 log CHECK logged ArrowNocked: \w+ arrow laid from the
+log CHECK logged ArrowNocked: \w+ arrow laid .* string drawn back
 log SHOT arrow-on-string of copy
 nock off
 wait 3

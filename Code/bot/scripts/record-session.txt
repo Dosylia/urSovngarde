@@ -1,0 +1,18 @@
+# Records a real play session for the rig: this bot joins as an unseen third player and keeps every character's stream in capture files.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\record-session.ps1 [-Server 127.0.0.1:10578]
+#
+# It has no character, so no game draws it; the server relays everyone in range to it all the same.
+# It finds the host where the server's whereabouts put them, in a town or indoors, and follows them between cells.
+# It confirms a sleep or wait the moment it is the last one missing, so it never holds the players up.
+# It keeps NPCs too, and saves a piece every minute as captures/session-<date>-<time>-<server id>.cap.
+# What it holds is also saved when it loses the connection or is stopped with Ctrl+C.
+# `capturefile load session-<date>-<time>-<id>` then `replay` plays one on the rig.
+# Not a test (not named live-): it has no checks.
+unseen
+votealong
+waitfor connected 600
+waitfor known other 600
+log recording the session
+recordsession start all every 60
+wait 86400

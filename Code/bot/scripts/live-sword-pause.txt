@@ -8,7 +8,6 @@
 # This bot sends no draw animation at all, only the message, so on a build without the fix its copy never draws.
 # A bot cannot hold the copy drawn afterwards: a player's game keeps sending the drawn state with its animation data, this bot sends none,
 # so the copy sheathes again a moment later. What it checks is that the draw is asked for once the game runs again, and that it starts.
-# Red on fd3f66c (the copy never drew), the draw started on fcaa5d2 (2026-11-15).
 log live sword pause
 waitfor connected 45
 collect ownership
@@ -35,9 +34,8 @@ log CHECK logged PlayerCopyWeapon: copy \w+'s owner drew while this game was pau
 log CHECK logged Weapon of player copy \w+ set drawn \(first pass\); the game went from sheathed to drawing
 wait 3
 
-log -- put away again, with the game running
+# Not checked: putting it away again with the game running. A player's game sheathes the copy with its animation data, which this bot does not send.
 draw off
-wait 5
-log CHECK copy weapon sheathed
+wait 3
 log done
 stop

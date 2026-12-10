@@ -31,6 +31,7 @@
 
 #include <BranchInfo.h>
 #include <Components.h>
+#include <Copies/DeadAtOwner.h>
 
 #include <Systems/InterpolationSystem.h>
 #include <Systems/AnimationSystem.h>
@@ -1667,8 +1668,12 @@ void CharacterService::OnActorAdded(const ActorAddedEvent& acEvent) noexcept
 
     if (it != std::end(view))
     {
+        // An actor the game made again for a known copy starts with a fresh extension: the owner's word on its death is copied over.
         if (Actor* pActor = Cast<Actor>(TESForm::GetById(acEvent.FormId)))
+        {
             pActor->GetExtension()->SetRemote(true);
+            DeadAtOwner::SetOnActor(pActor, view.get<RemoteComponent>(*it).DeadAtOwner);
+        }
 
         entity = *it;
     }
@@ -2126,7 +2131,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
 
             const entt::entity copyEntity = m_world.create();
             auto& copyRemote = m_world.emplace<RemoteComponent>(copyEntity, acMessage.ServerId, pCopy->formID, acMessage.OwnershipEpoch);
-            copyRemote.DeadAtOwner = acMessage.IsDead;
+            DeadAtOwner::Set(copyRemote, pCopy, acMessage.IsDead);
             if (pCopy->baseForm)
                 copyRemote.CachedBaseId = pCopy->baseForm->formID;
             ClaimCopyId(copyEntity, pCopy->formID);
@@ -2139,7 +2144,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
             return;
         }
 
-        m_world.emplace_or_replace<RemoteComponent>(cEntity, acMessage.ServerId, formIdComponent->Id, acMessage.OwnershipEpoch).DeadAtOwner = acMessage.IsDead;
+        DeadAtOwner::Set(m_world.emplace_or_replace<RemoteComponent>(cEntity, acMessage.ServerId, formIdComponent->Id, acMessage.OwnershipEpoch), pActor, acMessage.IsDead);
 
         pActor->GetExtension()->SetRemote(true);
 
@@ -2265,11 +2270,14 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
                 spdlog::debug("Character with remote id {:X} is already spawned.", acMessage.ServerId);
 
             // The server's word on whether the owner's actor is dead; the copy itself is only changed below, when stale.
-            remoteComponent.DeadAtOwner = acMessage.IsDead;
-            // Its mark too, kept for an announcement from here (BuildActorData).
+            DeadAtOwner::Set(remoteComponent, nullptr, acMessage.IsDead);
+            // Its marks too, kept for an announcement from here (BuildActorData) and for the hit hooks.
             if (pFormIdComponent)
                 if (Actor* pActor = Cast<Actor>(TESForm::GetById(pFormIdComponent->Id)); pActor && pActor->GetExtension())
+                {
                     pActor->GetExtension()->RevivedSinceDeath = acMessage.RevivedSinceDeath;
+                    DeadAtOwner::SetOnActor(pActor, acMessage.IsDead);
+                }
 
             // Position, cell and death state normally arrive through the movement and death paths, and are left alone.
             // The server withholds updates for characters outside the loaded grid, and re-sends the spawn on return.
@@ -2564,7 +2572,7 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
         ApplyLeveledNpcPick(pActor, acMessage.LeveledNpcPickId, &acMessage.InventoryContent);
 
     auto& newRemote = m_world.emplace_or_replace<RemoteComponent>(*entity, acMessage.ServerId, pActor->formID, acMessage.OwnershipEpoch);
-    newRemote.DeadAtOwner = acMessage.IsDead;
+    DeadAtOwner::Set(newRemote, pActor, acMessage.IsDead);
     // Kept now too: a reference handed back to this game before its 3D comes keeps the mark.
     if (ActorExtension* pExtension = pActor->GetExtension())
         pExtension->RevivedSinceDeath = acMessage.RevivedSinceDeath;
@@ -2787,7 +2795,7 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
             else if (cachedRefId != 0)
                 m_world.emplace<RemoteComponent>(cEntity, acMessage.ServerId, cachedRefId, acMessage.OwnershipEpoch);
             if (auto* pRemoteComponent = m_world.try_get<RemoteComponent>(cEntity))
-                pRemoteComponent->DeadAtOwner = acMessage.CurrentActorData.IsDead;
+                DeadAtOwner::Set(*pRemoteComponent, pActor, acMessage.CurrentActorData.IsDead);
 
             spdlog::warn("Declined ownership of actor {:X} at epoch {} because the actor is not ready", acMessage.ServerId, acMessage.OwnershipEpoch);
             DeclineOwnership(acMessage.ServerId, acMessage.OwnershipEpoch);
@@ -2878,7 +2886,7 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
         pRemoteComponent->OwnershipEpoch = acMessage.OwnershipEpoch;
     }
     if (auto* pRemoteComponent = m_world.try_get<RemoteComponent>(cEntity))
-        pRemoteComponent->DeadAtOwner = acMessage.CurrentActorData.IsDead;
+        DeadAtOwner::Set(*pRemoteComponent, pActor, acMessage.CurrentActorData.IsDead);
 
     // This player's own follower given to somebody else (the server does that during a loading screen): her gear here is kept.
     const bool cMyFollower = pActor && pActor->IsPlayerFollower();
@@ -4284,7 +4292,7 @@ Actor* CharacterService::CreateCharacterForEntity(entt::entity aEntity) const no
 
     SetUpCopyFromSpawn(m_world, aEntity, pActor, acMessage, pInterpolationComponent->Position);
     MatchOwnersLife(pActor, acMessage.IsDead);
-    remoteComponent.DeadAtOwner = acMessage.IsDead;
+    DeadAtOwner::Set(remoteComponent, pActor, acMessage.IsDead);
 
     spdlog::info("Spawned character for entity, server id: {:X}", remoteComponent.Id);
 

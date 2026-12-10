@@ -3,6 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up        # SteamVR (null headset), server, game, last save, connected
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -NoConnect   # the same without a server: the game alone
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -ListServer  # the server in a mod's connect file, not connected yet: live-connect-default
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -LeftHanded  # the game runs left-handed for this run: live-weapon-grip-left
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 status
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 down      # quit the game, stop what 'up' started, headset setting off
 #
@@ -29,6 +30,7 @@ param(
     [switch]$Twin,                      # the game starts through two-games-anchor.py, which can start a second one (two-games.py)
     [switch]$AutoConnect,               # the launcher's "connect automatically" setting on: the game connects by itself, F6 is not pressed
     [switch]$ListServer,                # the player has no connect file: the test server is in a mod's, and the script connects
+    [switch]$LeftHanded,                # the game runs left-handed (bLeftHandedMode in the profile's skyrimprefs.ini); "down" puts the file back
     [int]$LoadTimeout = 180,
     # Seconds the game has to reach the main menu: MGO takes about five and a half minutes, FUS under three.
     [int]$MenuTimeout = 600,
@@ -105,6 +107,8 @@ function Set-ProfilePaths([string]$dir) {
     $script:savesCopyDone = Join-Path $dir 'saves-before-rig.complete'
     $script:rigSaves = Join-Path $dir 'saves-made-by-rig'
     $script:ownRigSaves = Join-Path $dir 'saves-rig'
+    $script:prefsFile = Join-Path $dir 'skyrimprefs.ini'
+    $script:prefsCopy = Join-Path $dir 'skyrimprefs.ini.before-rig'
 }
 # "up" writes the protected profile's folder into the state file before it copies a save, and every later call takes it from there.
 # Read anew from MO2, a profile switched after a run died would hide where that run put its saves aside.
@@ -447,6 +451,27 @@ function Copy-SavesAside {
     Write-Host "Saves of profile '$profileName' copied aside ($($files.Count) files); they are put back when the game is closed."
 }
 
+# "up -LeftHanded" keeps the profile's own skyrimprefs.ini beside it and sets left-handed mode; any "down" puts the copy back.
+# A run cut short (the PC switched off) is put right by the next "down", as the saves are.
+function Set-LeftHandedMode {
+    if (-not (Test-Path -LiteralPath $prefsFile)) { throw "No skyrimprefs.ini in profile '$profileName'; cannot run left-handed." }
+    if (-not (Test-Path -LiteralPath $prefsCopy)) { Copy-Item -LiteralPath $prefsFile -Destination $prefsCopy -Force }
+    $text = [IO.File]::ReadAllText($prefsFile)
+    if ($text -match '(?m)^bLeftHandedMode=') { $text = [regex]::Replace($text, '(?m)^bLeftHandedMode=[^\r\n]*', 'bLeftHandedMode=1') }
+    elseif ($text -match '(?m)^\[VRInput\]') { $text = [regex]::Replace($text, '(?m)^\[VRInput\][^\r\n]*', "`$0`r`nbLeftHandedMode=1") }
+    else { $text += "`r`n[VRInput]`r`nbLeftHandedMode=1`r`n" }
+    [IO.File]::WriteAllText($prefsFile, $text)
+    Write-Host "Left-handed mode on in profile '$profileName' for this run; ""down"" puts its skyrimprefs.ini back."
+}
+
+function Restore-Prefs {
+    if (-not (Test-Path -LiteralPath $prefsCopy)) { return }
+    if (Test-Running '^(urSovngarde|SkyrimTogetherVR|SkyrimVR)$') { Write-Host 'The game is still running; skyrimprefs.ini NOT put back yet.' -ForegroundColor Red; return }
+    Copy-Item -LiteralPath $prefsCopy -Destination $prefsFile -Force
+    Remove-Item -LiteralPath $prefsCopy -Force
+    Write-Host 'skyrimprefs.ini put back as it was (left-handed mode off again).'
+}
+
 function Restore-Saves {
     if (-not (Test-Path -LiteralPath $savesCopy)) { return }
     if (Test-Running '^(urSovngarde|SkyrimTogetherVR|SkyrimVR)$') { Write-Host 'The game is still running; saves NOT put back yet.' -ForegroundColor Red; return }
@@ -580,6 +605,7 @@ function Stop-Everything {
 
     Restore-Saves
     if (-not (Test-Running $gamePattern)) { Restore-Connect }
+    Restore-Prefs
 
     # More than once if need be. SteamVR's parts restart one another: on 2026-10-02 a single pass left all five
     # running, the setting could not be removed, and the fake headset stayed switched on until somebody noticed.
@@ -653,6 +679,7 @@ if (-not $Save -and (Test-Path -LiteralPath (Join-Path $savesDir "$rigSave.ess")
 try {
     @{ startedServer = $false; save = $Save; profileDir = $profileDir } | ConvertTo-Json | Set-Content $stateFile
     Copy-SavesAside
+    if ($LeftHanded) { Set-LeftHandedMode }
     if ($ownRigSave) {
         # The save and its script extender file, which share its name.
         Get-ChildItem -LiteralPath $ownRigSaves -File | Where-Object { $_.BaseName -eq $ownRigSave.BaseName } |

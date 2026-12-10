@@ -37,6 +37,21 @@ log CHECK logged CorpseDiag: \w+'s ragdoll lay \d+ units from where its owner's 
 log CHECK logged CorpseDiag: \w+'s ragdoll now lies ([0-9]|[1-5][0-9]) units from where its owner's corpse is
 log SHOT after of npc
 wait 4
+# A real owner's game keeps sending where its NPC is; this bot's NPC sends nothing unless told to, so it sends its place a few times first.
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 3
+# Both games agree at the end: the bot's report against this game, for life, place and no second actor of this game's own.
+report
+wait 3
+log CHECK desync all
 log CHECK game alive
 wait 3
 log done

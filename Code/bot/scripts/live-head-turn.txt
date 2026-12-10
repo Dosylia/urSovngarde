@@ -23,9 +23,11 @@ log -- the recording, played twice as this bot's own character: the copy's headi
 infront 120
 wait 3
 log DO sleep 1
+# Measured once the replay runs: the copy's first step, from where this bot stood to the recording's heading, is no head turn.
+replay me 2
+wait 1
 log SHOT turned of copy
 log CHECK copy turned below 15 8
-replay me 2
 wait 2
 
 # HeadingDiag reports every 30 s: the heading sent is the body's facing, not the headset's.

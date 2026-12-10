@@ -1,11 +1,13 @@
-# Loading a save while connected: twice in a row, and once more after dying and coming back.
+# Loading a save while connected does not crash: twice in a row, once while I am down, and once after dying and coming back.
 #
 #   python Tools\VR\live-check.py live-load
+# ticket: T-286
+# max runtime: 480
 #
-# A load after death crashed: a save/load request built while connected, the Loading Menu up, and an access violation 68 ms later.
-# `log DO load last` loads the most recent save through DevBench at a chosen moment.
+# `log DO load last` loads the session's start save through DevBench at a chosen moment.
 # This bot stands by throughout, so there is a copy to tear down each time.
-# The load in the middle of dying is its own script (live-load-dead), because that one takes the game down in the no-headset rig.
+# At the end the player goes back to the rig's start.
+# A run counts only when (REQUIRE) the player was down, waiting for a revive, before the load in the middle.
 log live load
 waitfor connected 45
 collect spawn
@@ -23,6 +25,24 @@ log CHECK player alive
 wait 3
 
 log -- and again
+log DO load last
+wait 45
+log CHECK game inworld
+log CHECK player alive
+wait 3
+
+# A load puts the player where the save lies, far from this bot: a party member that far cannot revive, so the server says died, not down.
+log -- back beside this bot, which stands at the rig's start
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+log REQUIRE game inworld
+
+log -- down in the party (this bot is in it, so the player waits for a revive), then a load two seconds later
+log DO console player.damageav health 100000
+waitfor downstate other down 20
+# The client's info lines reach the file a moment later: the line is read after a short wait.
+wait 2
+log REQUIRE logged PlayerService: player is down, waiting for a revive
 log DO load last
 wait 45
 log CHECK game inworld

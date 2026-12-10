@@ -1,0 +1,38 @@
+# A VR player's copy keeps its pose until it is drawn: the game's update of its 3D no longer undoes it between two frame ends.
+#
+#   python Tools\VR\live-check.py live-pose-kept
+#   python Tools\VR\live-check.py --expect-fail live-pose-kept     on a build without the change: must be RED
+# ticket: T-9
+#
+# Placing the copy at the frame end marks its 3D for an update, and the game carries it out in a job while the next frame is drawn,
+# rebuilding the bones from the animation: at some frames the draw shows the game's own stance, 15 to 50 units away (the flicker).
+# PoseKeepDiag counts, every 10 s, at how many frame ends the pelvis was still where the last one put it.
+# Before the change it was moved at every frame end on the rig (599 of 599); now the pose is written again after that update.
+# The setup is live-hands': the bot replays the player's own stream as its character, 50 units in front of the headset.
+log live pose kept
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+# A copy outside the headset's view is not posed at all (and not measured), and the rig's headset does not turn with
+# the player ("out of view" in every frame, 2026-10-04). Anything within 100 units of the headset counts as in view,
+# so the player is put 50 units from the copy.
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+log -- this bot plays it back as its own character, hands within reach of where the pose rests them
+handtargets -2 -18 38 8 -16 40
+log DO logmark
+replay me 3
+wait 3
+# Two whole 10 s windows of the copy posed.
+wait 22
+log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at \d{1,2} \(
+log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at \d{3,} \(
+log CHECK game alive
+wait 3
+log done
+stop

@@ -1,6 +1,7 @@
 # What a game does with an NPC it loses while that NPC walks: does its copy hold a stride?
 #
 #   python Tools\VR\live-check.py live-takeover-lost
+# known red: T-293
 #
 # On c382599 it did not: she stood, her feet moving 9 units in 5 s, where an NPC gained mid-walk moved its by 46.
 # The game's own Lydia (A2C94, a reference of Skyrim.esm) follows the walking player by her AI, and the bot claims her mid-walk.
@@ -26,7 +27,10 @@ log DO god on
 
 log -- the game's Lydia, beside the player
 log DO papyrus ObjectReference MoveTo A2C94 14 f:120 f:0 f:-10 b:false
-log DO papyrus DialogueFollowerScript SetFollower 750BA A2C94
+# Her follower as the client counts one: a teammate in the current-follower faction (Actor::IsPlayerFollower).
+# Set directly: the modlist's follower script on quest 750BA has no SetFollower.
+log DO papyrus Actor SetPlayerTeammate A2C94 b:true b:true
+log DO papyrus Actor SetFactionRank A2C94 5C84E n:0
 waitfor known ref:A2C94 40
 wait 6
 log REQUIRE ref A2C94 near player 400
@@ -47,7 +51,8 @@ log -- the player walks up the road, and her AI follows
 log DO mark went ref A2C94
 log DO key w 10000
 wait 3.5
-log REQUIRE moved went atleast 300
+# A follower walks about 80 units a second behind the player: 200 in 3.5 s is a walk, not a step.
+log REQUIRE moved went atleast 200
 log REQUIRE ref A2C94 feet moving 1
 log DO papyrus Actor SetPlayerTeammate A2C94 b:false b:false
 # Her player's game reports the change after two checks a second apart.

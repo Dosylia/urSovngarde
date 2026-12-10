@@ -56,7 +56,20 @@ wait 1
 log REQUIRE view npc
 log DO watch npc 34
 replay npc
-wait 3
+# The owner keeps reporting where its NPC stands for 6 s more, as a real owner's game does.
+# The client measures the copy's first seconds up only while reports come in, and the copy may stand after the replay ends.
+npcmove 0 0 0
+wait 1
+npcmove 0 0 0
+wait 1
+npcmove 0 0 0
+wait 1
+npcmove 0 0 0
+wait 1
+npcmove 0 0 0
+wait 1
+npcmove 0 0 0
+wait 1
 log DO papyrus Actor IsBleedingOut npc
 log SHOT after of npc
 log REQUIRE absent Base form differs
@@ -66,8 +79,27 @@ log CHECK npc standing
 # Once up, the copy must walk on to where its owner has the NPC, not jump there.
 # An NPC runs at about 400 units a second; a jump of even 20 units in one frame is over 1000.
 # Measured each frame by the client: the "DO watch npc" samples are too far apart to see a jump.
-log CHECK logged KnockDown: NPC copy \w+ moved at most [0-9]{1,3} units a second in its first \d+ ms up
+# Within 512 units it walks back (InterpolationSystem's cGetUpCatchUpDistance); farther than that it is put there at once, by design.
+# So either it got up farther than 512 units away, or it moved under 1000 units a second.
+log CHECK logged KnockDown: NPC copy \w+ (moved at most [0-9]{1,3} units a second in its first \d+ ms up|is up again after \d+ ms, (51[3-9]|5[2-9]\d|[6-9]\d\d|\d{4,}) units from where its owner has it)
+# A real owner's game keeps sending where its NPC is; this bot's NPC sends nothing unless told to, so it sends its place a few times first.
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 3
+# Both games agree at the end: the bot's report against this game, for life, place and no second actor of this game's own.
+report
+wait 3
+log CHECK desync all
 log CHECK game alive
+# The placed actor switched off, so a later capture of the newest NPC cannot find it.
+log DO papyrus ObjectReference Disable placed b:false
 log DO papyrus ActorBase SetEssential A2C8E b:false
 log DO god off
 wait 3

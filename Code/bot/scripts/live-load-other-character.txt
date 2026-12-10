@@ -21,5 +21,11 @@ log DO key e 200
 wait 40
 log CHECK logged VRConnectService: the character is now 'Prisoner', was '.+' when connecting; connecting again
 log CHECK game alive
+wait 3
+log -- the session's start save again, and the rig's start, for the scripts after this one
+log DO load last
+wait 45
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
 log done
 stop

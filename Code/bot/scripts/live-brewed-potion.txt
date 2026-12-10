@@ -8,7 +8,8 @@
 # The player picks up the potions, drinks one and drops the other, then picks up the dagger.
 # This bot must see the same effects come back, in the player's pick-ups and drop: what a third player would be given.
 #
-# Needs the rig up and connected at its usual start; the player's own iron daggers and earlier copies of the brew are taken away first.
+# Needs the rig up and connected at its usual start; the player's own iron daggers are taken away first.
+# A run counts only when (REQUIRE) this game has the three magic effects the brews carry.
 log live brewed potion
 waitfor connected 45
 collect spawn
@@ -33,10 +34,8 @@ log CHECK papyrus Potion GetNthEffectMagnitude dropbase n:0 is 25
 log CHECK papyrus Potion GetNthEffectMagicEffect dropbase n:1 is 3EAF3
 log CHECK papyrus Potion GetNthEffectDuration dropbase n:1 is 60
 log CHECK papyrus Potion IsPoison dropbase is false
-# The same brew from an earlier run may still be in the player's inventory.
-log DO papyrus ObjectReference RemoveItem 14 dropbase n:100 b:true none
-wait 1
-log CHECK papyrus ObjectReference GetItemCount 14 dropbase is 0
+# None of this brew in the player's inventory yet: the rig loads its fixed save each game.
+log REQUIRE papyrus ObjectReference GetItemCount 14 dropbase is 0
 log DO papyrus ObjectReference Activate drop 14 b:false
 wait 3
 log CHECK papyrus ObjectReference GetItemCount 14 dropbase is 1
@@ -57,11 +56,13 @@ log DO papyrus Actor EquipItem 14 dropbase b:false b:true
 wait 3
 log CHECK papyrus Actor HasMagicEffect 14 3EAF3 is true
 log CHECK papyrus ObjectReference GetItemCount 14 dropbase is 1
+# From here on the checks count only new lines, so the only drop the server registers is the player's.
+log DO logmark
 log DO papyrus ObjectReference DropObject 14 dropbase n:1
 wait 5
 # The server keeps drops of earlier runs and sends them to this bot with the same text, so the server confirms this run's drop.
-# The game connects to the rig's server first, so it is player 1; FFFFFFFF:0 is sent only with the brew's effects.
-log CHECK server logged Dropped item \d+ registered: FFFFFFFF:0 x1 by player 1,
+# The game's player id depends on how often it connected to this server (the server writes it in hex); FFFFFFFF:0 is sent only with the brew's effects.
+log CHECK server logged Dropped item \d+ registered: FFFFFFFF:0 x1 by player [0-9A-F]+,
 log CHECK bot logged Dropped item \d+ is FFFFFFFF:0 x1 .*, a brewed potion: 3EB15 25\.0 for 0 s, 3EAF3 30\.0 for 60 s
 
 log -- this bot drops an iron dagger coated with a poison it brewed: Damage Health 15, two uses
@@ -69,7 +70,7 @@ dropitem 1397E poisoned
 waitfor mydrop 15
 wait 6
 log CHECK drop exists
-log CHECK absent its poison FFFFFFFF:0 was not found or made here
+log CHECK absent was not found or made here
 
 log -- the player picks it up: the pick-up is read from the dagger itself, so the poison must be on it
 # Not dropped again: a scripted DropObject of the dagger reached this bot without its poison, cause unknown.

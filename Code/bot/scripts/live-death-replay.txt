@@ -7,9 +7,9 @@
 #    and while the bot records what this game sends of it (movement, actions and the moment of death).
 # 2. The bot brings a mage of its own and plays that recording on it, death included ("replay npc"). This game shows it
 #    as a copy, which is what the other player saw of the original; its body is sampled too ("DO record copy").
-# The copy must fall as soon after its death as the original did, lie laid out alike, come to rest as far from where it
-# stood, and lie still once down. Both die by Kill() here, so they should match; live-death-replay-blast kills the
-# original with a blast, as in a fight, and shows how far the copy then is from it.
+# The copy must fall as soon after its death as the original did, come to rest as far from where it
+# stood, and lie still once down. Both die by Kill() here, so they should match.
+# A run counts only when (REQUIRE) the bot recorded the original's death, and the copy stood in the headset's view before it.
 log live death replay
 waitfor connected 45
 expect known me
@@ -48,14 +48,15 @@ log SHOT copy of npc
 log CHECK npc dead
 log CHECK fall copy within 400
 log CHECK fall copy like original 300
-# Three runs in view on bd2adc0: down at 63, -69 and -71 ms, 15 to 50 from the original; two ragdolls land 19 to 33 apart.
-log CHECK pose copy like original 40
+# No pose comparison: two separate ragdoll falls lie 0 to 33 units apart run to run, so it judges noise.
 log CHECK place copy like original 100
 log CHECK still copy 30
 log CHECK still original 30
 log CHECK smooth all
 wait 4
 log CHECK game alive
+# The original's corpse switched off, so a later capture of the newest NPC cannot find it.
+log DO papyrus ObjectReference Disable placed b:false
 log DO god off
 log done
 stop

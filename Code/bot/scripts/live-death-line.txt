@@ -1,4 +1,4 @@
-# The death card says how the player died, as Minecraft's death messages do.
+# The death card says how I died: "killed by Netch", or only "died" when nothing hit me.
 #
 #   python Tools\VR\live-check.py live-death-line
 #
@@ -7,7 +7,8 @@
 # Then a Netch, with combat AI on and the player's health forced low, downs the player with its first blow.
 # The game's hit event must carry the attacker (TESHitEvent's layout on VR), and the card must name it.
 # The card's text is in the "shown" line; TPTests' [.banner-preview] case draws a card to a picture.
-# Run it last: the Netch stays in the world, and goes on downing the player after each respawn.
+# The Netch is switched off at the end, so it does not go on downing the player in later scripts.
+# A run counts only when (REQUIRE) the console death downed the player alone, and the Netch's blow was the last before going down.
 log live death line
 waitfor connected 45
 expect known me
@@ -30,13 +31,15 @@ log -- a Netch downs the player
 log DO combat on
 wait 2
 log DO console player.forceav health 5
-log DO console player.placeatme 0202173B 1
-wait 25
-log REQUIRE logged DeathCause: the game's hits on the player arrive
-log CHECK logged PlayerService: the last blow before going down: attacker [0-9A-F]+, player 0
+# The Netch is set on the player at once: left to its own AI, a placed Netch can take over a minute to strike.
+log DO place 0202173B
+log DO papyrus Actor StartCombat placed 14
+wait 60
+log REQUIRE logged PlayerService: the last blow before going down: attacker [0-9A-F]+, player 0
 log CHECK logged PlayerService: death card: .+ was (slain|killed) by Netch
 log CHECK logged VRBanner: 'YOU DIED / .+ WAS (SLAIN|KILLED) BY NETCH( USING [^']+)?' shown
 wait 12
+log DO papyrus ObjectReference Disable placed b:false
 log DO combat off
 wait 2
 log CHECK player alive

@@ -41,6 +41,9 @@ log CHECK logged Activation of .* came back from another game; not done again
 log CHECK absent Papyrus: \S+ not found among
 wait 3
 log CHECK game alive
+log -- back to the rig's start, for the scripts after this one
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
 log DO god off
 wait 3
 log done

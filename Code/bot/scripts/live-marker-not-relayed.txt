@@ -8,12 +8,13 @@
 # So a member's marker for the leader went off whenever the leader's marker for that member moved.
 # Here: this game leads, the bot is a member. The bot walks out of sight, so this game's marker follows it, and back.
 # The bot must never get a switch of 5040.
+# A run counts only when (REQUIRE) the bot is a member of this game's party.
 log live marker not relayed
 waitfor connected 45
 expect known me
 waitfor known other 40
 wait 5
-log REQUIRE bot logged as a member
+log REQUIRE bot logged info\] In the party of player \d+ as a member
 stay
 
 log -- the bot walks 4000 units east, out of sight: this game's marker is moved to it

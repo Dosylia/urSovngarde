@@ -94,3 +94,9 @@ new_addresses.txt
 
 packaged/*
 /.claude
+
+# CSS compiled from the UI's .scss by an editor extension (Live Sass Compiler); the Angular build makes its own.
+Code/one_ui/**/*.css
+Code/one_ui/**/*.css.map
+Code/skyrim_ui/src/**/*.css
+Code/skyrim_ui/src/**/*.css.map

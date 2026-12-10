@@ -1,0 +1,50 @@
+# Joining with the clock hours away from the server's does not send the locks of every house in Skyrim.
+#
+#   python Tools\VR\live-check.py live-lock-connect-burst
+#   python Tools\VR\live-check.py --expect-fail live-lock-connect-burst     on a build without the fix: must be RED
+#
+# A game that joins sweeps its clock to the server's hour over 5 s, and the game locks and unlocks house doors with the hour,
+# in cells nobody has loaded. Each of those was sent: hundreds of locks at a join, which the other game then set on its own doors.
+# Here the game goes offline, its hour is set to 3 and it joins again, then the same from 15.
+# The sweep runs forward, so one of the two passes at least 12 hours: every house's lock or unlock time.
+# A run counts only when (REQUIRE) the game really went offline and came back.
+log live lock connect burst
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 5
+stay
+
+log -- offline, the hour set to 3, then back online: the clock sweeps forward to the server's hour
+log DO f6
+wait 8
+log REQUIRE logged Disconnected from server
+log DO console set gamehour to 3
+wait 2
+log DO logmark
+log DO f6
+wait 35
+log REQUIRE logged Connected: the server accepted
+# A few locks in the cells loaded here may change with the hour; hundreds would be the houses of all Skyrim.
+log CHECK fewer 20 Lock: \w+ (un)?locked here; sent
+wait 2
+
+log -- offline, the hour set to 15, then back online: the clock sweeps forward to the server's hour
+log DO f6
+wait 8
+log REQUIRE logged Disconnected from server
+log DO console set gamehour to 15
+wait 2
+log DO logmark
+log DO f6
+wait 35
+log REQUIRE logged Connected: the server accepted
+# A few locks in the cells loaded here may change with the hour; hundreds would be the houses of all Skyrim.
+log CHECK fewer 20 Lock: \w+ (un)?locked here; sent
+wait 2
+
+log CHECK game alive
+wait 2
+log done
+stop

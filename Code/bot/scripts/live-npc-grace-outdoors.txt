@@ -36,7 +36,8 @@ log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
 waitfor nearby other 60
 wait 5
 expect ownedby ref:A2C94 me
-waitfor ownedby ref:A2C94 other 20
+# The 10 s count from the game's arrival, which comes only after its loading screen: the wait leaves room for a slow load.
+waitfor ownedby ref:A2C94 other 45
 expect ownedby ref:A2C94 other
 wait 3
 

@@ -7,6 +7,8 @@
 # The receiving side does not look at what kind of object it is.
 # So the wooden plate by Mistwatch (reference 92D04, the one live-world-object moves) stands in for the book.
 # The bot says it took it, and the game must take it off the floor.
+# At the end the plate is switched on again and the player goes back to the rig's start, for the scripts after it.
+# Run it after live-world-object and live-world-object-grab in one game: they use the same plate.
 log live book taken
 waitfor connected 45
 expect known me
@@ -25,7 +27,12 @@ log -- the bot takes the plate: the game removes it
 takeobject 92D04 139200 -33349 -9679
 wait 3
 log CHECK logged WorldObject: 92D04 was taken by another player; removed here
+log CHECK ref 92D04 disabled
 log CHECK game alive
+wait 2
+log DO papyrus ObjectReference Enable 92D04 b:false
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
 log DO god off
 wait 3
 log done

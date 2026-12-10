@@ -1,5 +1,9 @@
 #include "Bot.h"
+#include <filesystem>
 #include "../common/BuildVersion.h"
+#include "HostWhereabouts.h"
+#include "RecordingChunks.h"
+#include "VoteAlong.h"
 
 #include <steam/isteamnetworkingutils.h>
 
@@ -29,6 +33,7 @@
 #include <Messages/VoiceStateRequest.h>
 #include <Messages/NotifyVoiceData.h>
 #include <Messages/NotifyPlayerWhereabouts.h>
+#include <Messages/RequestTimeSkip.h>
 #include <Messages/RequestOwnershipClaim.h>
 #include <Messages/RequestActorPresence.h>
 #include <Messages/RequestFollowerState.h>
@@ -98,6 +103,7 @@
 #include <base/VectorFormat.h>
 
 #include <algorithm>
+#include <ctime>
 #include <cctype>
 #include <cmath>
 #include <fstream>
@@ -230,6 +236,58 @@ bool ParseHex(const std::string& acText, uint32_t& aOut) noexcept
     }
 }
 
+// The temper the script line "loot" gives an item it marks "tempered": the game's "Fine" grade.
+constexpr float kLootTemper = 1.1f;
+
+/**
+ * Read the arguments of the script line "loot": which way the stacks go, then each stack as <base>:<count>[:tempered].
+ *
+ * @param acArgs The line's words after "loot".
+ * @param aSkyrimModId The id the server gave Skyrim.esm, which every base form id here belongs to.
+ * @param aMove Receives which way the stacks go.
+ * @param aItems Receives the stacks, each count positive.
+ * @return False when a word cannot be read, a count is not positive or no stack is named.
+ */
+bool ParseLootMove(const std::vector<std::string>& acArgs, const uint32_t aSkyrimModId, LootMove& aMove, std::vector<Inventory::Entry>& aItems) noexcept
+{
+    if (acArgs.size() < 2)
+        return false;
+    if (acArgs[0] == "take")
+        aMove = LootMove::Take;
+    else if (acArgs[0] == "give")
+        aMove = LootMove::Give;
+    else if (acArgs[0] == "put")
+        aMove = LootMove::Put;
+    else
+        return false;
+
+    for (size_t i = 1; i < acArgs.size(); ++i)
+    {
+        const std::string& cWord = acArgs[i];
+        const size_t cFirstColon = cWord.find(':');
+        if (cFirstColon == std::string::npos)
+            return false;
+        const size_t cSecondColon = cWord.find(':', cFirstColon + 1);
+        const std::string cCount = cWord.substr(cFirstColon + 1, cSecondColon == std::string::npos ? std::string::npos : cSecondColon - cFirstColon - 1);
+        const bool cTempered = cSecondColon != std::string::npos && cWord.substr(cSecondColon + 1) == "tempered";
+        if (cSecondColon != std::string::npos && !cTempered)
+            return false;
+
+        uint32_t baseId = 0;
+        if (!ParseHex(cWord.substr(0, cFirstColon), baseId))
+            return false;
+        Inventory::Entry item{};
+        item.BaseId = GameId(aSkyrimModId, baseId);
+        item.Count = std::atoi(cCount.c_str());
+        if (item.Count <= 0)
+            return false;
+        if (cTempered)
+            item.ExtraHealth = kLootTemper;
+        aItems.push_back(item);
+    }
+    return true;
+}
+
 /**
  * Describe a brew's effects for the log: the magic effect, magnitude and duration of each.
  *
@@ -283,6 +341,16 @@ Inventory::EffectItem MakeScriptEffect(const uint32_t aSkyrimModId, const uint32
 }
 } // namespace
 
+std::atomic<bool> Bot::s_stopRequested{false};
+
+/**
+ * Ask every bot in this process to end its run as soon as it can, saving what it was recording (Ctrl+C, the console closing).
+ */
+void Bot::RequestStop() noexcept
+{
+    s_stopRequested = true;
+}
+
 Bot::Bot(BotOptions aOptions, std::vector<Command> aScript) noexcept
     : m_options(std::move(aOptions))
     , m_script(std::move(aScript))
@@ -295,6 +363,11 @@ Bot::Bot(BotOptions aOptions, std::vector<Command> aScript) noexcept
             m_keepLeadership = true;
 }
 
+/**
+ * Pump the network and the script until the script says stop, the run limit passes or a stop is asked for; save what is being recorded.
+ *
+ * @return The verdict: 0 when every check passed, 1 when one failed, 2 when none ran.
+ */
 int Bot::Run() noexcept
 {
     m_lastTick = Clock::now();
@@ -305,7 +378,7 @@ int Bot::Run() noexcept
     const auto runStart = Clock::now();
 
     bool ranOutOfTime = false;
-    while (m_phase != Phase::Stopped)
+    while (m_phase != Phase::Stopped && !s_stopRequested)
     {
         Update(); // network: OnConnected, OnConsume and OnDisconnected fire from here
         Tick();
@@ -321,6 +394,10 @@ int Bot::Run() noexcept
         std::this_thread::sleep_for(10ms);
     }
     (void)ranOutOfTime;
+
+    // However the run ended, what the session recorder holds is kept: a session that stops early loses nothing.
+    if (m_sessionRecorder.IsRecording())
+        SaveRecordingPiece();
 
     // The exit code is the verdict, so a run can be checked by a script instead of read by a person.
     //
@@ -402,9 +479,20 @@ void Bot::OnConnected()
     m_phaseStart = Clock::now();
 }
 
+/**
+ * Forget what the lost connection said, keep what was being recorded, and connect again unless the script disconnected on purpose.
+ *
+ * @param aReason Why the connection ended.
+ */
 void Bot::OnDisconnected(EDisconnectReason aReason)
 {
     spdlog::warn("Disconnected ({})", ReasonName(aReason));
+    // What was recorded until now is kept at once: the connection may not come back before the run ends.
+    if (m_sessionRecorder.IsRecording())
+        SaveRecordingPiece();
+    // The host is looked for again after a reconnect, wherever their whereabouts put them then.
+    m_scoutedPlace.reset();
+    m_scoutCell = GameId{};
     m_serverId = 0;
     m_ownershipEpoch = 0;
     m_hasCharacter = false;
@@ -474,11 +562,16 @@ void Bot::SendPresence() noexcept
         SendMsg(request);
 }
 
+/**
+ * One step of the bot: a recording piece when due, then what its phase does (connect, look for the host, move, run the script).
+ */
 void Bot::Tick() noexcept
 {
     const auto now = Clock::now();
     const float dt = Seconds(now - m_lastTick);
     m_lastTick = now;
+
+    SaveRecordingPieceWhenDue();
 
     switch (m_phase)
     {
@@ -518,7 +611,9 @@ void Bot::Tick() noexcept
         }
         break;
     case Phase::Scouting:
-        if (Host())
+        if (Host() && m_options.Unseen)
+            GoInUnseen();
+        else if (Host())
             Assign();
         else if (m_options.Standalone && Seconds(now - m_connectAt) >= m_options.HostTimeout)
         {
@@ -612,6 +707,9 @@ void Bot::SendAuthentication() noexcept
     SendMsg(request);
 }
 
+/**
+ * Ask the server for the players around where the host is thought to be: a grid shift outdoors, or the host's interior.
+ */
 void Bot::Scout() noexcept
 {
     if (!m_start)
@@ -620,6 +718,18 @@ void Bot::Scout() noexcept
     {
         spdlog::warn("No idea where the host is: pass --x and --y, or --hostlog with the host's tp_client.log. Trying the world origin");
         m_start = glm::vec2(0.f, 0.f);
+    }
+
+    // Indoors there is no grid to shift to: entering the host's interior is what makes the server send its players.
+    if (m_worldSpace == GameId{} && m_scoutCell != GameId{})
+    {
+        EnterInteriorCellRequest enter{};
+        enter.CellId = m_scoutCell;
+        SendMsg(enter);
+        spdlog::info("Looking for a player character in interior cell {:X}:{:X}", m_scoutCell.ModId, m_scoutCell.BaseId);
+        m_phase = Phase::Scouting;
+        m_phaseStart = Clock::now();
+        return;
     }
 
     const auto grid = GridCellCoords::CalculateGridCellCoords(m_start->x, m_start->y);
@@ -633,6 +743,106 @@ void Bot::Scout() noexcept
     spdlog::info("Looking for a player character around ({:.0f}, {:.0f}), grid ({}, {})", m_start->x, m_start->y, grid.X, grid.Y);
     m_phase = Phase::Scouting;
     m_phaseStart = Clock::now();
+}
+
+/**
+ * Look for the host where the server's whereabouts put them, instead of at the guessed start: a town's own worldspace or an interior.
+ *
+ * @param acHost The host's whereabouts entry.
+ */
+void Bot::ScoutWhereThePlayerIs(const NotifyPlayerWhereabouts::Entry& acHost) noexcept
+{
+    if (m_scoutedPlace && HostWhereabouts::IsSamePlace(*m_scoutedPlace, acHost))
+        return;
+    m_scoutedPlace = acHost;
+
+    m_worldSpace = acHost.WorldSpaceId;
+    m_scoutCell = acHost.WorldSpaceId == GameId{} ? acHost.CellId : GameId{};
+    m_start = glm::vec2(acHost.Position.x, acHost.Position.y);
+    spdlog::info("Whereabouts put player {} in '{}' (worldspace {:X}:{:X}, cell {:X}:{:X}); looking there", acHost.PlayerId, acHost.Place.c_str(), acHost.WorldSpaceId.ModId,
+                 acHost.WorldSpaceId.BaseId, acHost.CellId.ModId, acHost.CellId.BaseId);
+    Scout();
+}
+
+/**
+ * Keep an unseen bot where the host is, by their whereabouts: look for them there while scouting, and follow them there once in.
+ * A load door takes the host out of the bot's range, so their own moves from the new cell never reach it; the whereabouts still do.
+ *
+ * @param acHost The host's whereabouts entry.
+ */
+void Bot::WatchWhereThePlayerIs(const NotifyPlayerWhereabouts::Entry& acHost) noexcept
+{
+    if (m_phase == Phase::Scouting && !Host())
+    {
+        ScoutWhereThePlayerIs(acHost);
+        return;
+    }
+    if (m_phase != Phase::InWorld || !HostWhereabouts::IsElsewhere(acHost, m_cell, m_worldSpace))
+        return;
+    spdlog::info("Whereabouts put player {} in '{}' (cell {:X}:{:X}), away from this bot; following", acHost.PlayerId, acHost.Place.c_str(), acHost.CellId.ModId,
+                 acHost.CellId.BaseId);
+    EnterCellAt(acHost.CellId, acHost.WorldSpaceId, glm::vec3(acHost.Position.x, acHost.Position.y, acHost.Position.z));
+}
+
+/**
+ * Enter the world without a character, in the host's cell, for a bot that only watches (`unseen`).
+ */
+void Bot::GoInUnseen() noexcept
+{
+    const KnownPlayer* pHost = Host();
+    m_phase = Phase::InWorld;
+    m_phaseStart = Clock::now();
+    spdlog::info("Watching unseen, with no character: no game draws this bot; following player {} '{}'", pHost->PlayerId, pHost->Name);
+    FollowHostIntoCell(pHost->CellId, pHost->WorldSpaceId);
+}
+
+/**
+ * Take part in the shared time skip vote as `votealong` says: confirm when last, end the rest after an agreed skip.
+ *
+ * @param acNotice Where the vote stands, as the server just sent it.
+ */
+void Bot::AnswerTimeSkip(const NotifyTimeSkip& acNotice) noexcept
+{
+    if (!m_options.VoteAlong)
+        return;
+    const auto cAnswer = VoteAlong::Answer(acNotice, m_options.Name);
+    if (!cAnswer)
+        return;
+    SendMsg(*cAnswer);
+    if (cAnswer->SkipStep == RequestTimeSkip::Step::kConfirm)
+        spdlog::info("Time skip: the last one missing; confirmed {:.2f} h", cAnswer->Hours);
+    else
+        spdlog::info("Time skip: agreed; told the server this bot is awake");
+}
+
+/**
+ * Save what the session recorder holds as one piece named by when it started, then go on recording the same way.
+ */
+void Bot::SaveRecordingPiece() noexcept
+{
+    const bool cPlayersOnly = m_sessionRecorder.PlayersOnly();
+    m_sessionRecorder.Stop();
+
+    const std::string cName = RecordingChunks::ChunkName(RecordingChunks::ToLocalTime(m_pieceStartedAt));
+
+    std::error_code error;
+    std::filesystem::create_directories("captures", error);
+    const size_t cWritten = m_sessionRecorder.Entries() > 0 ? m_sessionRecorder.Save("captures/" + cName) : 0;
+    spdlog::info("[script] recording piece saved: {} characters, {} entries, {} files written as captures/{}-<id>.cap", m_sessionRecorder.Characters(),
+                 m_sessionRecorder.Entries(), cWritten, cName);
+
+    m_sessionRecorder.Start(Clock::now(), cPlayersOnly);
+    m_pieceStart = Clock::now();
+    m_pieceStartedAt = std::chrono::system_clock::now();
+}
+
+/**
+ * Save a recording piece once `recordsession start ... every <seconds>` has run that long.
+ */
+void Bot::SaveRecordingPieceWhenDue() noexcept
+{
+    if (m_pieceEvery > 0.f && m_sessionRecorder.IsRecording() && Seconds(Clock::now() - m_pieceStart) >= m_pieceEvery)
+        SaveRecordingPiece();
 }
 
 void Bot::UseEmptyBody() noexcept
@@ -794,23 +1004,56 @@ void Bot::SendCellEntry() noexcept
 // The server already broadcasts NotifyPlayerCellChanged to everyone else, so the bot learns where the host went.
 // It then announces the same cell and puts itself at the host's coordinates.
 // That is a teleport, which is exactly what a load door is from the network's point of view.
+/**
+ * Follow the host into the cell it went into, once this movement of the host's is from that cell.
+ *
+ * @param acPlayer The player whose movement just arrived; only the host's counts.
+ */
+void Bot::FollowHostOnceThere(const KnownPlayer& acPlayer) noexcept
+{
+    const KnownPlayer* pHost = Host();
+    if (!m_hostCellToFollow || pHost != &acPlayer || acPlayer.MovedInCell != m_hostCellToFollow->first)
+        return;
+    const auto [cCell, cWorldSpace] = *m_hostCellToFollow;
+    m_hostCellToFollow.reset();
+    FollowHostIntoCell(cCell, cWorldSpace);
+}
+
+/**
+ * Move into the cell the host just entered, so a load door does not leave the bot outside.
+ *
+ * @param acCell The cell the host entered.
+ * @param acWorldSpace Its worldspace, empty for an interior.
+ */
 void Bot::FollowHostIntoCell(const GameId& acCell, const GameId& acWorldSpace) noexcept
 {
-    if (!m_hasCharacter)
+    // An unseen bot has no character, but must still follow: the server relays only what is in range of its cell.
+    if (!m_hasCharacter && !m_options.Unseen)
         return;
 
     const KnownPlayer* pHost = Host();
     if (!pHost)
         return;
 
+    // Beside the host rather than inside them, and at their height: an interior has no terrain to stand on and
+    // the exterior z the bot was carrying would put it through the floor or in the sky.
+    EnterCellAt(acCell, acWorldSpace, pHost->Position + glm::vec3(m_options.Spacing, 0.f, 0.f));
+}
+
+/**
+ * Tell the server this bot is now in a cell at a position, as a load door would: the cell entry, the grid outdoors, and the move.
+ *
+ * @param acCell The cell.
+ * @param acWorldSpace Its worldspace, empty for an interior.
+ * @param acPosition Where in it the bot stands.
+ */
+void Bot::EnterCellAt(const GameId& acCell, const GameId& acWorldSpace, const glm::vec3& acPosition) noexcept
+{
     m_cell = acCell;
     m_worldSpace = acWorldSpace;
     m_standaloneCell = false;
     m_lagCentre.reset();
-
-    // Beside the host rather than inside them, and at their height: an interior has no terrain to stand on and
-    // the exterior z the bot was carrying would put it through the floor or in the sky.
-    m_position = pHost->Position + glm::vec3(m_options.Spacing, 0.f, 0.f);
+    m_position = acPosition;
     // Whatever it was walking towards is in the cell it just left.
     m_walkTarget = m_position;
 
@@ -1041,6 +1284,41 @@ void Bot::SendEquip(const uint32_t aBaseId, const uint32_t aSlot, const bool aUn
     spdlog::info("{} {:X} in slot {:X}{} sent", aUnequip ? "Unequip" : "Equip", aBaseId, aSlot, aSpell ? " (spell)" : "");
 }
 
+/**
+ * Send the item changes of one stack moved between this bot and another game's NPC, the NPC's change first.
+ *
+ * @param aMove Which way the stack goes: taken from the NPC, given to it, or only put in it.
+ * @param acNpc The NPC, with the ownership epoch its owner's game holds it at.
+ * @param acItem The stack, its count positive.
+ */
+void Bot::SendLootChanges(const LootMove aMove, const KnownActor& acNpc, const Inventory::Entry& acItem) noexcept
+{
+    // The server takes a non-owner's change to an NPC near it, as looting, and forwards it to the owner's game.
+    RequestInventoryChanges npcChange{};
+    npcChange.ServerId = acNpc.ServerId;
+    npcChange.OwnershipEpoch = acNpc.OwnershipEpoch;
+    npcChange.Item = acItem;
+    npcChange.Item.Count = aMove == LootMove::Take ? -acItem.Count : acItem.Count;
+    npcChange.UpdateClients = true;
+    SendMsg(npcChange);
+
+    if (aMove == LootMove::Put)
+        return;
+
+    RequestInventoryChanges botChange{};
+    botChange.ServerId = m_serverId;
+    botChange.OwnershipEpoch = m_ownershipEpoch;
+    botChange.Item = acItem;
+    botChange.Item.Count = aMove == LootMove::Take ? acItem.Count : -acItem.Count;
+    botChange.UpdateClients = true;
+    SendMsg(botChange);
+}
+
+/**
+ * Take in one message from the server: what it says of players, actors, the world and the vote.
+ *
+ * @param acMessage The decoded message.
+ */
 void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
 {
     const auto opcode = acMessage.GetOpcode();
@@ -1193,7 +1471,7 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
 
         const KnownPlayer* pHost = Host();
         if (pHost && pHost->PlayerId == message.PlayerId && !m_options.Standalone && m_followHostCell)
-            FollowHostIntoCell(message.CellId, message.WorldSpaceId);
+            m_hostCellToFollow = std::make_pair(message.CellId, message.WorldSpaceId);
         return;
     }
 
@@ -1211,6 +1489,12 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
             npc.OwnedByUs = message.Owner;
             npc.OwnershipEpoch = message.OwnershipEpoch;
             npc.Ref = pending->second; // so that "claim ref:<hex>" finds this bot's own NPC too
+            // Registered dead: it is dead here too, or `report` would call it alive while every game has it dead.
+            if (m_npcDeadCookies.erase(message.Cookie))
+            {
+                npc.Dead = true;
+                npc.Health = 0.f;
+            }
             m_lastNpcId = message.ServerId;
             m_npcCookies.erase(pending);
             npc.LastChange = Clock::now();
@@ -1252,6 +1536,7 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         {
             if (m_capturing && entry.first == m_captureId)
                 m_capture.push_back({static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - m_captureStart).count()), true, entry.second, {}});
+            m_sessionRecorder.OnUpdate(entry.first, entry.second, FindPlayerCharacter(entry.first) != nullptr, Clock::now());
 
             if (KnownActor* pActor = FindActor(entry.first))
             {
@@ -1279,6 +1564,7 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
                 }
                 pPlayer->MovedInCell = entry.second.UpdatedMovement.CellId;
                 pPlayer->MovedInWorldSpace = entry.second.UpdatedMovement.WorldSpaceId;
+                FollowHostOnceThere(*pPlayer);
             }
         }
         return;
@@ -1288,6 +1574,8 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
     if (opcode == NotifyActionEvents::Opcode)
     {
         const auto& message = static_cast<const NotifyActionEvents&>(acMessage);
+        for (const auto& [cServerId, cActions] : message.Actions)
+            m_sessionRecorder.OnActions(cServerId, cActions, FindPlayerCharacter(cServerId) != nullptr, Clock::now());
         if (m_capturing)
             if (const auto it = message.Actions.find(m_captureId); it != message.Actions.end() && !it->second.empty())
                 m_capture.push_back({static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - m_captureStart).count()), false, {}, it->second});
@@ -1454,6 +1742,14 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
                              entry.CellId.BaseId, entry.Place.c_str());
             break;
         }
+        if (const auto* pHost = HostWhereabouts::FindHost(message, m_playerId); pHost && m_options.Unseen)
+            WatchWhereThePlayerIs(*pHost);
+        return;
+    }
+
+    if (opcode == NotifyTimeSkip::Opcode)
+    {
+        AnswerTimeSkip(static_cast<const NotifyTimeSkip&>(acMessage));
         return;
     }
 
@@ -1879,6 +2175,13 @@ bool Bot::ReadListenFile() noexcept
     return ended || !commands.empty();
 }
 
+/**
+ * Run one tick of a script command.
+ *
+ * @param acCommand The command.
+ * @param aFirstTick True on the command's first tick.
+ * @return True when the command is done and the script moves on.
+ */
 bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
 {
     const auto now = Clock::now();
@@ -2099,6 +2402,67 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
     if (name == "damage")
     {
         SendHealth(m_health - arg(0, 10.f));
+        return true;
+    }
+
+    // "recordsession start [all] [every <seconds>]" records every player's stream at once (with "all", NPCs' too), for a whole play session;
+    // with "every", a piece is saved that often as captures/session-<date>-<time>-<server id>.cap, and recording goes on.
+    // "recordsession stop <name>" stops and saves one capture file per character, captures/<name>-<server id>.cap, for "capturefile load".
+    if (name == "recordsession")
+    {
+        if (!args.empty() && args[0] == "start")
+        {
+            const bool cAll = std::find(args.begin(), args.end(), "all") != args.end();
+            const auto cEvery = std::find(args.begin(), args.end(), "every");
+            m_pieceEvery = cEvery != args.end() && cEvery + 1 != args.end() ? std::max(0.f, std::strtof((cEvery + 1)->c_str(), nullptr)) : 0.f;
+            m_sessionRecorder.Start(Clock::now(), !cAll);
+            m_pieceStart = Clock::now();
+            m_pieceStartedAt = std::chrono::system_clock::now();
+            spdlog::info("[script] recording the session: {}{}", cAll ? "every character" : "players only",
+                         m_pieceEvery > 0.f ? fmt::format(", a piece saved every {:.0f} s", m_pieceEvery) : std::string());
+        }
+        else if (args.size() >= 2 && args[0] == "stop")
+        {
+            m_sessionRecorder.Stop();
+            std::error_code error;
+            std::filesystem::create_directories("captures", error);
+            const size_t cWritten = m_sessionRecorder.Save("captures/" + args[1]);
+            spdlog::info("[script] session recording stopped: {} characters, {} entries, {} files written as captures/{}-<id>.cap", m_sessionRecorder.Characters(),
+                         m_sessionRecorder.Entries(), cWritten, args[1]);
+            // The first player's stream is also ready for "replay" at once.
+            if (const auto* pStream = m_sessionRecorder.FirstPlayerStream())
+                m_capture = *pStream;
+        }
+        else
+            spdlog::warn("Line {}: recordsession needs 'start [all] [every <seconds>]' or 'stop <name>'", acCommand.Line);
+        return true;
+    }
+
+    // "capturefile save <name>" keeps the last "capture" in captures/<name>.cap, and "capturefile load <name>" reads one back for "replay".
+    // A real player's movements recorded once can then be replayed by any later script.
+    if (name == "capturefile")
+    {
+        const bool cSave = !args.empty() && args[0] == "save";
+        const bool cLoad = !args.empty() && args[0] == "load";
+        if ((!cSave && !cLoad) || args.size() < 2)
+        {
+            spdlog::warn("Line {}: capturefile needs 'save <name>' or 'load <name>'", acCommand.Line);
+            return true;
+        }
+        std::error_code error;
+        std::filesystem::create_directories("captures", error);
+        const std::string cPath = "captures/" + args[1] + ".cap";
+        if (cSave)
+        {
+            if (CaptureFile::Save(cPath, m_capture))
+                spdlog::info("[script] capture of {} entries saved as {}", m_capture.size(), cPath);
+            else
+                spdlog::warn("Line {}: could not write {}", acCommand.Line, cPath);
+        }
+        else if (CaptureFile::Load(cPath, m_capture))
+            spdlog::info("[script] capture of {} entries loaded from {}", m_capture.size(), cPath);
+        else
+            spdlog::warn("Line {}: {} is missing or not a capture file", acCommand.Line, cPath);
         return true;
     }
 
@@ -2447,11 +2811,11 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             return true;
         }
 
-        // "atclash [<ms>]": stamped that long after the first clash relayed to this bot (negative: before it).
+        // "atclash [<ms>]": stamped that long after the first clash relayed to this bot since its last plain hit (negative: before it).
         // Without a number, at the clash's own tick: the defender saw the blades meet one playback delay after they
         // crossed here, so this is a hit that came that delay after the crossing, whatever the delay is.
-        // The first clash, because nothing of the player's touched this bot's weapons before it, while touches go on
-        // after it for as long as a hand rests there.
+        // The first clash, because touches go on after it for as long as a hand rests there.
+        // Since the last plain hit, because a hand brought to a weapon can brush it on the way, and a clash that old is past the defender's window.
         uint64_t tick = 0;
         if (args.size() > 2 && args[2] == "atclash")
         {
@@ -2474,6 +2838,9 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             return true;
         }
         SendHit(target, arg(1, -30.f), tick);
+        // A plain hit starts the count of clashes again, for the next "atclash".
+        if (tick == 0)
+            m_firstClashTick = 0;
         return true;
     }
 
@@ -3214,6 +3581,35 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "loot take|give|put <base>:<count>[:tempered] ...": moves stacks between this bot and the NPC it registered last,
+    // which another game owns by now, all in this one tick, as a player taking several items from a corpse at once.
+    // A tempered item keeps its own extra data list in the owner's game (live-loot-taken-while-open).
+    if (name == "loot")
+    {
+        LootMove move = LootMove::Take;
+        std::vector<Inventory::Entry> items;
+        if (!ParseLootMove(args, m_skyrimModId, move, items))
+        {
+            spdlog::error("[script] loot needs take|give|put and items as <base>:<count>[:tempered], e.g. 'loot take 12EB7:1:tempered F:25'");
+            return true;
+        }
+
+        const KnownActor* pNpc = nullptr;
+        for (const auto& actor : m_actors)
+            if (actor.ServerId == m_lastNpcId && !actor.OwnedByUs)
+                pNpc = &actor;
+        if (!pNpc)
+        {
+            spdlog::warn("[script] loot: the NPC this bot registered is not another game's");
+            return true;
+        }
+
+        for (const Inventory::Entry& item : items)
+            SendLootChanges(move, *pNpc, item);
+        spdlog::info("[script] loot {}: {} stacks moved with server character {:X} at epoch {}", args[0], items.size(), pNpc->ServerId, pNpc->OwnershipEpoch);
+        return true;
+    }
+
     if (name == "pickup")
     {
         if (m_drops.empty())
@@ -3610,6 +4006,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
     if (name == "stay")
     {
         m_followHostCell = false;
+        m_hostCellToFollow.reset();
         spdlog::info("[script] staying in this cell from here on, wherever the host goes");
         return true;
     }
@@ -3699,6 +4096,8 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.CurrentActorData.InitialActorValues.ActorValuesList[kHealth] = cDead ? 0.f : 100.f;
         request.CurrentActorData.InitialActorValues.ActorMaxValuesList[kHealth] = 100.f;
         request.CurrentActorData.IsDead = cDead;
+        if (cDead)
+            m_npcDeadCookies.insert(cookie);
         // "npc <reference> pick <hex base>": what a levelled spawn point rolled on this side. The other games then
         // conform their own actor at that point to it (live-levelled, 2026-10-03: a bear's point claimed as a goat).
         // "npc <reference> base <hex base>": the base this side reports, as a real game reports the template of its pick.

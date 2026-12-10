@@ -1,0 +1,68 @@
+# An NPC's equipment changed while the other player is away shows when that player comes back, and stays when that player's game takes the NPC over.
+#
+#   python Tools\VR\live-check.py live-equip-while-away
+# ticket: T-296
+# known red: T-297
+#
+# The player goes to Windhelm's docks; meanwhile the bot's Anoriath is given an iron sword and equips it.
+# When the player comes back, this game makes the copy: it must hold the sword its owner gave it.
+# The same equip on a copy that already exists syncs at once (live-handoff-gear); here the copy is made after the change.
+# Then the bot lets the NPC go and this game takes it over, as when its owner leaves: the sword must still be in hand (T-297: its right hand is empty).
+# The checks of the copy run while the bot still owns the NPC: the bot waits for them before it lets go.
+# The bot's NPC is dressed in Anoriath's own clothes first, as a real owner's game reports an NPC.
+# Without them its copy is naked, and the naked-NPC check gives the copy its default outfit back, dropping the sword.
+# A run counts only when (REQUIRE) the player reached Windhelm, the bot equipped the sword, and this game took the NPC over.
+log live equip while away
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+stay
+log DO god on
+wait 2
+
+log -- the player leaves
+log DO papyrus ObjectReference MoveTo 14 35E6E f:60 f:0 f:0 b:false
+wait 40
+log REQUIRE logged Grid change: reporting centre \(34, 8\)
+
+log -- the bot's Anoriath gets a sword and equips it, out of the player's range
+npc temp 13B97
+waitfor owned == 1 20
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+wait 2
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+wait 2
+additem 12EB7 1 npc
+wait 2
+equip 12EB7 npc
+wait 4
+log REQUIRE bot logged \[script\] NPC \w+ equips 12EB7
+
+log -- the player comes back, and this game makes the copy
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 40
+log REQUIRE game inworld
+log CHECK npc exists
+log CHECK npc count 12EB7 1
+log CHECK npc righthand 12EB7
+log CHECK npc equipped 12EB7
+wait 15
+
+log -- the bot lets the NPC go, and this game takes it over
+release any
+wait 10
+log REQUIRE logged Gained ownership of actor \w+ \(form FF\w+\)
+log CHECK npc count 12EB7 1
+log CHECK npc righthand 12EB7
+log CHECK npc equipped 12EB7
+log CHECK game alive
+wait 15
+log DO god off
+wait 2
+log done
+stop

@@ -1,0 +1,77 @@
+# The other player goes away, and the people its game ran beside this player stay where they stand, now run by this game.
+#
+#   python Tools\VR\live-check.py live-play-left-behind
+# ticket: T-295
+#
+# scenario: MGO player 1 tp_client.log, 2026-11-21 16:09-16:56 (Whiterun) and 2026-11-22 11:58-13:16 (Markarth)
+# In play the most common hand-off was a player leaving an area, in all six sessions: 1767 "Transferring ownership of local actor" or "HandedAway: actor ... is given up" lines.
+# Against them, 800 "Gained ownership of actor" lines; the NPCs gained most were guards (Whiterun Guard 110, Markarth City Guard 37).
+# live-crowd-rejoin is the same hand-off when the other game drops its connection; here it stays connected and travels away.
+# The bot runs five NPCs a few steps apart beside the player, lets each go as a game does when they unload, and teleports fifteen cells away.
+# This game must take each over where it stands, alive and on its feet, with no jump; back, the bot sees them as this game's.
+# A run counts only when (REQUIRE) the bot registered all five and this game gained one of them.
+log live play left behind
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO logmark
+log DO god on
+
+log -- the other player's game runs five NPCs beside the player
+infront 250
+wait 2
+npc temp 68D5B
+walk rel 0 120
+npc temp 23A8A
+walk rel 0 120
+npc temp 753CB
+walk rel 0 120
+npc temp 753CB
+walk rel 0 120
+# Last, so "npc" here and the bot's equip are both Anoriath, who fights with a sword: a mage taken over puts its own outfit back.
+npc temp 13B97
+waitfor owned == 5 30
+# A real owner game equips what its NPC carries: the sword is given first, as live-handoff-gear does.
+additem 12EB7 1 npc
+wait 2
+equip 12EB7 npc
+wait 8
+log REQUIRE bot logged info\] \[script\] ok: owned == 5
+log REQUIRE npc exists
+log DO mark stood npc
+wait 3
+
+log -- the other player leaves: its game lets each go, and it is far away
+release any
+release any
+release any
+release any
+release any
+teleport away
+wait 10
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK atleast 5 Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK absent Hand-off of \w+ \(server id \w+\) declined
+log CHECK npc alive
+log CHECK npc standing
+# Taken over where its owner had it, with no jump: from then on this game's own AI walks it on to its routine, which is right.
+log CHECK logged GainDiag: NPC \w+ gained (with no report from its last owner held here|\d{1,2} units from its last owner's newest report)
+log CHECK absent GainDiag: NPC \w+ gained \d{3,} units
+wait 4
+
+log -- the other player comes back: they are this game's now
+teleport back
+waitfor known other 40
+wait 8
+expect ownedby mynpc other
+log CHECK npc exists
+log CHECK smooth copy-lost-3d point-jump
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

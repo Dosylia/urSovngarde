@@ -62,6 +62,9 @@ log CHECK game alive
 log CHECK absent HandWatch: EA284
 log CHECK papyrus Actor GetEquippedItemType EA284 n:1 is 5
 wait 2
+log -- back to the rig's start, for the scripts after this one
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
 log DO god off
 wait 2
 log done

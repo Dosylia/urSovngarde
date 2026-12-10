@@ -1,0 +1,39 @@
+# Fast travel while connected: the other player sees this player leave, and on the way back each sees the other again.
+#
+#   python Tools\VR\live-check.py live-fast-travel
+#
+# The player fast-travels to Windhelm's docks (Game.FastTravel, the road a carriage takes), then comes back to the rig's start.
+# Far away, the server stops sending each player the other; back in range, the bot's copy must be made again here.
+# A run counts only when (REQUIRE) the bot's copy was here before the trip and the game is back in the world after it.
+log live fast travel
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 5
+log REQUIRE copy exists
+# The other player stays where it is, as a real one does: by default the bot follows the host into each new cell.
+stay
+wait 2
+
+log -- fast travel to Windhelm's docks
+log DO papyrus Game FastTravel global 35E6E
+wait 30
+log REQUIRE game inworld
+# Far away, the server takes each player out of the other's view.
+log CHECK bot logged info\] Server removed player character \w+ of player \d+
+wait 2
+
+log -- back to the rig's start
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 25
+log REQUIRE game inworld
+# Back in range, each must see the other again: the bot knows the player, and this game has the bot's copy with its 3D.
+waitfor known other 60
+wait 5
+log CHECK copy exists
+log CHECK copy 3d
+log CHECK game alive
+wait 2
+log done
+stop

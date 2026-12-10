@@ -18,6 +18,9 @@
 //   stay                            stop following the host through load doors
 //   disconnect  reconnect  loop  stop
 //   start <x> <y>                   where to look for the host (same as --x --y)
+//   unseen                          watch without a character: no game draws this bot (the session recorder)
+//   votealong                       confirm the shared time skip when this bot is the last player missing
+//   recordsession start [all] [every <s>] | recordsession stop <name>
 
 #include "Bot.h"
 #include "../common/BuildVersion.h"
@@ -66,6 +69,33 @@ void SetupLogging(const std::string& acName)
     spdlog::set_default_logger(logger);
 }
 
+#ifdef _WIN32
+/**
+ * End the run cleanly on Ctrl+C, Ctrl+Break or the console closing, so a recording in progress is saved.
+ *
+ * @param aSignal Which console event came.
+ * @return TRUE when the bot handles it.
+ */
+BOOL WINAPI StopOnConsoleEvent(const DWORD aSignal)
+{
+    if (aSignal != CTRL_C_EVENT && aSignal != CTRL_BREAK_EVENT && aSignal != CTRL_CLOSE_EVENT)
+        return FALSE;
+    Bot::RequestStop();
+    // Windows ends the process when this returns from a close event: wait a moment for the run loop to save.
+    if (aSignal == CTRL_CLOSE_EVENT)
+        Sleep(3000);
+    return TRUE;
+}
+#endif
+
+/**
+ * Read a script: its commands in order, and the lines that set options before the run (start, unseen, votealong).
+ *
+ * @param acPath The script file.
+ * @param aOut Where the commands go.
+ * @param aOptions The options those lines set.
+ * @return False when the file cannot be opened.
+ */
 bool ReadScript(const std::string& acPath, std::vector<Command>& aOut, BotOptions& aOptions)
 {
     std::ifstream file(acPath);
@@ -92,6 +122,13 @@ bool ReadScript(const std::string& acPath, std::vector<Command>& aOut, BotOption
         std::string token;
         while (stream >> token)
             command.Args.push_back(token);
+
+        // Read before the run: they decide how the bot joins, not what it does once in.
+        if (command.Name == "unseen" || command.Name == "votealong")
+        {
+            (command.Name == "unseen" ? aOptions.Unseen : aOptions.VoteAlong) = true;
+            continue;
+        }
 
         if (command.Name == "start" && command.Args.size() >= 2)
         {
@@ -220,6 +257,7 @@ int main(int argc, char** argv)
     // Windows wakes a sleeper on its timer, every 15.6 ms unless some program on the PC asks for 1 ms.
     // Asked here, the bot's pace no longer depends on what else runs.
     timeBeginPeriod(1);
+    SetConsoleCtrlHandler(StopOnConsoleEvent, TRUE);
 #endif
 
     Bot bot(std::move(options), std::move(script));

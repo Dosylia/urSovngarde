@@ -6,6 +6,7 @@
 # Here the player "steals" a horse at Windhelm's docks, where there are people to see it, through the game's own SendStealAlarm.
 # The alarm runs when the witnesses report it: the player's bounty with Eastmarch (CrimeFactionEastmarch, 267E3) goes up.
 # The bounty is real in this session and gone with it: nothing is saved.
+# A run counts only when (REQUIRE) the game is back in the world after the trip, so the bounty is read from a game that can answer.
 log live crime
 waitfor connected 45
 expect known me
@@ -17,8 +18,10 @@ log DO god on
 wait 3
 log -- to Windhelm's docks, where there are people to see a crime
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
-wait 40
-log CHECK game alive
+wait 60
+# The trip's loading screen can outlast the wait: nothing below is asked of a game still loading.
+log REQUIRE game inworld
+wait 3
 
 log -- the player steals a horse, as far as the witnesses are concerned
 log CHECK bounty 267E3 mark

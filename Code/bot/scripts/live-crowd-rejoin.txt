@@ -1,0 +1,44 @@
+# The other player drops out and joins again among the NPCs their game ran: every one goes to this player and comes back as one copy each.
+#
+#   python Tools\VR\live-check.py live-crowd-rejoin
+#
+# Players leave and join again often, and each time every NPC the leaving game ran changes hands at once.
+# Here the rig's game runs the creatures around Mistwatch, goes offline (F6), and the bot, which keeps whatever is handed to it, gets them all.
+# Back online, the game must show each of those NPCs once, as the bot's copy: alive or dead as the bot has it, where the bot has it,
+# with no second actor of its own beside it, and no copy that loses its 3D on the way.
+# A run counts only when (REQUIRE) at least five NPCs changed hands when the game went offline.
+log live crowd rejoin
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership accept
+log DO god on
+wait 10
+
+log -- the game goes offline: every NPC it ran goes to the bot
+log DO f6
+wait 15
+waitfor owned >= 5 30
+log REQUIRE bot logged info\] \[script\] ok: owned >= 5
+wait 3
+
+log -- back online among the same NPCs, now the bot's
+log DO f6
+wait 15
+waitfor known other 60
+wait 20
+
+log -- both games agree on every one of them
+report
+wait 3
+log CHECK desync all
+log CHECK smooth copy-lost-3d
+log DO god off
+wait 1
+log CHECK game alive
+wait 2
+log done
+stop

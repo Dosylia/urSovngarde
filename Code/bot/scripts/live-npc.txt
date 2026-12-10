@@ -47,5 +47,22 @@ log CHECK npc alive
 log CHECK npc health 100
 wait 3
 
+# A real owner's game keeps sending where its NPC is; this bot's NPC sends nothing unless told to.
+# So the bot sends where its bear stands a few times, as a real owner does, and the copy must follow it there from wherever its body slid while dead.
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 0.2
+npcmove 0 0 0
+wait 3
+
+# Both games agree at the end: the bot's report against this game, for life, place and no second actor of this game's own.
+report
+wait 3
+log CHECK desync all
 log done
 stop

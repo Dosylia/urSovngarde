@@ -1,4 +1,4 @@
-# A copy of another game's actor does not go through a load door on its own in this game.
+# A copy of the other player's NPC does not go through a load door here: not on its own, nor when its owner's NPC used the door.
 #
 #   python Tools\VR\live-check.py live-door-copy-load
 #   python Tools\VR\live-check.py --expect-fail live-door-copy-load     on a build without the fix: must be RED
@@ -7,6 +7,8 @@
 # Without the fix the copy then stands in a cell its owner never entered; the game removes it there and the server spawns it again.
 # Here the game makes the bot's NPC copy use Mistwatch's upper door, the same game function the AI calls.
 # The copy must stay where it is, loaded; its owner (the bot) never used the door.
+# Then the bot says its NPC used the same door in its own game: the use is replayed here, and the copy must still stay.
+# The owner's next report moves or removes the copy (live-copy-through-door); here the bot says nothing more of it.
 # A run counts only when (REQUIRE): the copy was loaded next to the player before the door was used.
 log live door copy load
 waitfor connected 45
@@ -39,6 +41,15 @@ log CHECK npc exists
 log CHECK npc 3d
 log CHECK moved start atmost 300
 log CHECK fewer 2 CharacterSpawnRequest, server id: [0-9A-F]+, form id: [0-9A-F]+, local base A2C8E
+wait 3
+
+log -- its owner's game says it used the load door: replayed here, and the copy still stays
+log DO mark replayed npc
+activate 3F558 by npc
+wait 3
+log CHECK logged Door 3F558: [0-9A-F]+ activated it in another game from state 3; done here too
+log CHECK npc 3d
+log CHECK moved replayed atmost 300
 wait 3
 log CHECK game alive
 log DO god off

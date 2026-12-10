@@ -31,10 +31,8 @@ wait 2
 log -- he comes 3000 units in front of the player, and this game asks for him
 infront 3000
 wait 1
-# Two points, as a moving owner streams them: a copy plays back from the second one.
+# One point is enough: this game claims him on the place his owner reports, and a second move would find him no longer the bot's.
 npcmove here
-wait 0.3
-npcmove 0 0 0
 wait 15
 log CHECK logged Sending ownership claim for actor 2BF9E with server id \w+; it came within 6000 units of this player
 log CHECK logged Gained ownership of actor \w+ \(form 2BF9E\)

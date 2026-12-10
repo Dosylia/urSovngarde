@@ -28,7 +28,8 @@ log -- the player casts a Fireball at it
 wait 1
 log DO papyrus Spell Cast 1C789 14 npc
 wait 6
-expect health npc < 100
+# The damage reached the bear's owner: read from the bot's own log, as its "npc" subject is the first copy it knows, often a Mistwatch animal.
+log CHECK bot logged info\] Health change of our [0-9A-F]+ by player \d+: -[1-9]
 wait 3
 
 # This bot does not simulate its bear: a real owner's game would apply the damage and report the result. It reports

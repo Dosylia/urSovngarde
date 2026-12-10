@@ -1,6 +1,8 @@
-# Against a real game, not another bot: drops an item next to the player, carries it the way a hand does, puts it
-# down, moves it once more in one go, and picks it up. At each CHECK Tools\VR\live-check.py reads the placed item's
-# position out of the game. Written 2026-10-01 for the first run with nobody in the headset.
+# Another player drops an item, carries it the way a hand does and puts it down in mid-air: this game shows it carried
+# and held where it was let go, then hands it back to physics, and the place it comes to rest reaches the other player.
+# Then a move in one go from there, and the pick-up. At each CHECK Tools\VR\live-check.py reads the item's position out of the game.
+# The second mark is taken where this game left the item: the bot moves it from the place this game sent, so the move
+# lands where it should only when both games agree where the item lies.
 #
 #   python Tools\VR\live-check.py live-dropmove
 log live dropmove
@@ -46,20 +48,23 @@ moveitem 0 15 0 held
 wait 0.2
 log -- put down, in mid-air
 moveitem 0 0 0 rest
-wait 2
-log CHECK drop moved 0 150 80
+wait 0.5
+# Held where the hand let go until two seconds after the last word from the player moving it.
+log CHECK drop moved 0 150 80 10
 log SHOT carried of drop
-# Handed back to physics two seconds after the last word, it stays where it is until something touches it (found
-# 2026-10-01). Asked again after that moment, so a change in that behaviour shows up here.
-wait 5
-log CHECK drop moved 0 150 80
+wait 4
+# Then handed back to physics here: it falls, rolls down the hillside, and this game sends where it came to rest.
+log CHECK logged DroppedItem: \S+ was put down over there; handed back to physics here
+wait 10
+log CHECK logged DroppedItem: \S+ came to rest at
+log CHECK drop mark
 wait 3
 
-log -- moved once more in a single step, 250 units away, as a throw that was only seen landing
+log -- moved once more in a single step, 250 units east of where this game left it, as a throw only seen landing
 moveitem 250 0 60 rest
+wait 1
+log CHECK drop moved 250 0 60 10
 wait 4
-log CHECK drop moved 250 150 140
-wait 3
 
 log -- picking it up
 pickup

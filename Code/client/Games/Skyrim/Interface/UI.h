@@ -59,6 +59,15 @@ public:
 #endif
 
     IMenu* FindMenuByName(const BSFixedString& acName);
+
+    /**
+     * Find a menu that is open now.
+     *
+     * @param acName The menu's name, as the game knows it ("ContainerMenu", "Sleep/Wait Menu").
+     * @return The menu; null when it is not open or the game's UI does not exist yet.
+     */
+    static IMenu* FindOpenMenu(const BSFixedString& acName) noexcept;
+
     BSFixedString* LookupMenuNameByInstance(IMenu* apMenu);
 
 public:

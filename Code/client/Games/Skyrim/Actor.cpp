@@ -1444,6 +1444,32 @@ void TP_MAKE_THISCALL(HookHitTarget, Actor, Actor* apTarget, void* apProjectile,
 }
 #endif
 
+/**
+ * Whether a hit lands on an NPC copy whose owner's game has said it died, and which lies dead here too.
+ * A copy dead here alone, while its owner has it alive, still takes the hit: it goes to the owner, whose word then kills it.
+ *
+ * @param apActor The actor hit.
+ * @param apExtension Its extension.
+ * @return True for another game's NPC dead both here and at its owner.
+ */
+static bool IsDeadNpcCopy(Actor* apActor, const ActorExtension* apExtension) noexcept
+{
+    return apExtension->IsRemote() && !apExtension->IsPlayer() && apExtension->DeadAtOwner && apActor->IsDead();
+}
+
+/**
+ * Log that this player's hit on a dead NPC copy was let go, once for each body in turn: a swing lands several times a second.
+ * Hits arrive on job threads, so the last body logged is kept in an atomic.
+ *
+ * @param aFormId The body hit.
+ */
+static void LogHitOnDeadCopy(const uint32_t aFormId) noexcept
+{
+    static std::atomic<uint32_t> s_lastLogged{0};
+    if (s_lastLogged.exchange(aFormId) != aFormId)
+        spdlog::info("Death sync: a hit on NPC copy {:X}, which its owner already has dead, was let go; the body keeps no health", aFormId);
+}
+
 // TODO: this is flawed, since it does not account for invulnerable actors
 bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bool aKillMove)
 {
@@ -1580,6 +1606,13 @@ bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bo
         const auto* pExHitter = apHitter->GetExtension();
         if (pExHitter->IsLocalPlayer())
         {
+            // A body its owner already has dead takes no more of this player's hits.
+            // Kept at 1 health below, a dead body would stand up again.
+            if (IsDeadNpcCopy(apThis, pExHittee))
+            {
+                LogHitOnDeadCopy(apThis->formID);
+                return false;
+            }
             World::Get().GetRunner().Trigger(HealthChangeEvent(apThis->formID, -realDamage));
             // This player's killing blow on an NPC copy goes to its owner's game, whose death word then kills the copy.
             // Killed here while its owner's actor lived on, the copy lay dead where it fell while the real one fought on.

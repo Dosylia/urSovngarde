@@ -1,0 +1,35 @@
+# The session recorder keeps every player's stream at once, as it would in a real play session, and one of them replays as it was played.
+#
+#   python Tools\VR\live-check.py live-record-session
+# ticket: T-295
+#
+# For a real session the bot joins as a silent third player and records for the whole session (Code/bot/scripts/record-session.txt).
+# Here it records the rig's player for a short walk, saves one capture file per player, and replays the player's stream as its own character.
+# A run counts only when (REQUIRE) the player really walked.
+log live record session
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+
+log -- the recorder starts, the player walks, the recorder stops and saves
+recordsession start
+log DO mark walked player
+log DO key w 4000
+wait 6
+recordsession stop live-record-session
+wait 1
+log REQUIRE moved walked atleast 100
+log CHECK bot logged session recording stopped: [1-9]\d* characters, [1-9]\d* entries, [1-9]\d* files written as captures/live-record-session-<id>\.cap
+
+log -- the player's recorded stream, replayed as this bot's own character
+infront 150
+wait 3
+log DO mark replayed copy
+replay me 1
+wait 7
+# The player walked over 1000 units in four seconds; the copy replaying the recording must cover most of it.
+log CHECK moved replayed atleast 700
+log CHECK game alive
+log done
+stop

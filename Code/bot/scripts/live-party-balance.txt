@@ -9,7 +9,8 @@
 # Fire Storm bursts around its caster: aimed spells cast by script missed in the rig (the player's goes where the hand
 # points). Its damage falls off with distance, so the NPC is restrained and put back before each burst.
 # Neither regains health by itself (HealRate 0), or the player's 1% a second of 2000 shows as a smaller loss.
-# The player's HealRate stays 0 until the game is closed.
+# The player's HealRate stays 0 until the game is closed; combat AI stays off, as the driver set it.
+# A run counts only when (REQUIRE) the game counted two of the party near, then one.
 log live party balance
 waitfor connected 45
 expect known me
@@ -67,9 +68,10 @@ log CHECK health 14 lost npc-alone
 
 log CHECK lost player-near over player-alone 0.6 0.73
 log CHECK lost npc-near over npc-alone 1.1 1.32
-log DO combat on
 teleport back
 wait 3
 log CHECK game alive
+# The restrained NPC switched off, for the scripts after this one.
+log DO papyrus ObjectReference Disable placed b:false
 log done
 stop

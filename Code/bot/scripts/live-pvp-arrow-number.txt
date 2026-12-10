@@ -31,7 +31,7 @@ launch 3BE12 0 arrowmiss
 hit other -150
 wait 5
 log CHECK player dropped 0
-log CHECK logged PvP: a hit of 150 from player \d+ not taken
+log CHECK logged PvP: a hit of 150 from player \d+ not taken: its projectile is replayed here
 
 log -- an enchanted arrow reports twice, here both after the hit, and the highest number counts
 log CHECK player mark

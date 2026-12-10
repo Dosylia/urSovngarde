@@ -36,6 +36,8 @@ target("TPTests")
     add_files("../client/UI/Menu/PanelGeometry.cpp")
     -- Which bones of a skeleton's flat bone array are a hand's fingers: plain indices in and out.
     add_files("../client/Games/Skyrim/VR/FingerChains.cpp")
+    -- The session recorder's rules: when it votes, where its host is, how its pieces are named; plain values in and out.
+    add_files("../bot/VoteAlong.cpp", "../bot/HostWhereabouts.cpp", "../bot/RecordingChunks.cpp")
     add_includedirs("../common", "..")
     add_deps("SkyrimEncoding")
     if is_plat("windows") then

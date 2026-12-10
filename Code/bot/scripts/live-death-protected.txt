@@ -8,6 +8,7 @@
 # When the game took her over later it told the server `is now alive`, and the dead NPC lived again for everyone.
 # Followers, many named NPCs and some guards are protected. RED on 206a1d36 (2 of 2); fixed by 10b98ee5, whose
 # live-protected-copy-dies checks the death alone: this one also checks the hand-over after it.
+# A run counts only when (REQUIRE) the bot's Lydia stood alive here before her death.
 log live death protected
 waitfor connected 45
 expect known me
@@ -16,6 +17,8 @@ wait 5
 
 log -- a Lydia of this bot's, alive and on her feet (protected, not essential)
 log DO papyrus ActorBase SetEssential A2C8E b:false
+# Protected as the save has her, whatever an earlier script in this game left.
+log DO papyrus ActorBase SetProtected A2C8E b:true
 npc temp A2C8E
 waitfor owned == 1 20
 wait 8

@@ -6,7 +6,7 @@
 # In play one player picked up a living rabbit and carried it around; the other saw it lie where it first fell.
 # A dead body is sent with its bones while its owner moves it, and now so is a living one knocked into its ragdoll.
 # First this game watches: the player knocks the bot's bear over here, and the bot carries it off as its owner (a position-only body pose, as a game sends for a creature), then sends it plain again.
-# The copy must be drawn where the bot has it, and its ragdoll put there once the carry ends.
+# The copy must be drawn where the bot has it, and lie there once the carry ends.
 # Then this game owns: the player knocks over a rabbit of its own, and its flight must go out as a moving body.
 # A run counts only when (REQUIRE): the bear's copy lay in its own ragdoll here, so it was down when it was carried.
 log live copy carried
@@ -86,16 +86,23 @@ wait 6
 log REQUIRE logged KnockDown: NPC copy \w+ lies in its own ragdoll
 log CHECK logged VRBodySync: posing body \w+ from its owner's bones
 log CHECK logged VRBodySync: body \w+ has no humanoid skeleton; moved its whole tree
-log CHECK logged CorpseDiag: \w+'s ragdoll lay \d+ units from where its owner's corpse is; moved there
+# Carried, its body went along with its owner's at each step, so it lies where its owner put it down and nothing is left to move there.
+# Both games agree at the end: the bot's report against this game, for life and place.
+report
+wait 3
+log CHECK desync all
 
 log -- a rabbit of this game's own, knocked over by the player
 log DO place 6DC9D
 wait 6
-log DO papyrus ObjectReference PushActorAway 14 placed f:8
+# A knocked body is sent only within 600 units of the player (AnimationSystem): a softer push keeps its flight within reach.
+log DO papyrus ObjectReference PushActorAway 14 placed f:4
 wait 3
 log CHECK logged VRBodySync: body \w+ is being moved here and has no humanoid skeleton; sending where it is
 log DO god off
 log CHECK game alive
 wait 2
+# The placed actor switched off, so a later capture of the newest NPC cannot find it.
+log DO papyrus ObjectReference Disable placed b:false
 log done
 stop

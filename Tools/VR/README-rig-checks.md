@@ -23,7 +23,6 @@ after a fresh `up`.
 | `live-death-copy` | The bot's NPC dies; the game's copy must die, fall soon and lie still | ok |
 | `live-death-protected` | The same with a protected NPC (Lydia), then the game takes her over | **failed**: the copy stayed alive, and the hand-over brought her back to life; fixed by 10b98ee5, not run on it yet |
 | `live-death-replay` | An NPC dies in the game; the bot replays what the game sent onto its own NPC, so the game shows the copy beside the original | the copy's body is shifted 69 to 108 units after it lands (3 of 4 runs) |
-| `live-death-replay-blast` | The same, the original killed by a Fire Storm, as in a fight | as above |
 | `live-lock-range` | A lock changed one cell over | **fails**: a lock change reaches only the door's own cell |
 | `live-door-script` | A door a script opens | **fails**: a script's `SetOpen` is never sent |
 | `live-lever-bridge` | Mistwatch's lever and bridge, pulled in each game | **fails**: a lever pulled by the other player does not move the bridge here |

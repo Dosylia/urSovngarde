@@ -1,10 +1,10 @@
-# Copies this client made, left behind on a trip: is it their number that crashes the game?
+# My game survives a trip away that leaves three copies of the other player's creatures behind.
 #
 #   python Tools\VR\live-check.py live-copies-left-3
 #
-# Every crash on travelling away on 2026-10-02/03 left three or more copies behind (three Seekers; eight bears and
-# the bot's character); one or two were clean. Here: 3 bears of this bot's, so the game holds 3 copies, and the bot
+# A cheap travel smoke test by Papyrus MoveTo: 3 bears of this bot's, so the game holds 3 copies, and the bot
 # follows the player out, so its own character is not one of those left behind.
+# A run counts only when (REQUIRE) the game removed a copy as remote when the player left.
 log live copies left 3
 waitfor connected 45
 collect spawn
@@ -28,8 +28,8 @@ wait 40
 log CHECK game alive
 log REQUIRE logged CopyGone: \w+ removed as remote
 wait 3
-log -- back beside Mistwatch
-log DO papyrus ObjectReference MoveTo 14 4AFD9 f:60 f:0 f:0 b:false
+log -- back at the rig's start by Mistwatch
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
 wait 40
 log CHECK game alive
 log DO god off
