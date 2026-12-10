@@ -1,14 +1,15 @@
 # Tells the hub's ticket board which tickets a push to dev or main brought and which a release tag delivered.
+# A ticket's own branch (T-<number>-...) sends every commit pushed to it: the hub links them all to that ticket.
 # A commit names a ticket with T-<number> anywhere in its message; a merge commit is marked as one ("merge": true).
 # Each commit goes with the files it changed (a merge's against its first parent) and its time, and the body names the repository:
 # the hub links the ticket, reads the commit's diff from that repository, and places builds by ancestry.
-# Only commits naming a ticket are sent; the hub answers with ticket ids only, so the log shows nothing private.
+# On main and dev only commits naming a ticket are sent; the hub answers with ticket ids only, so the log shows nothing private.
 # Needs two repository secrets: TICKETS_HUB_URL (the hub's address) and TICKETS_GITHUB_KEY; without them it does nothing.
 name: Tickets
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, 'T-*']
     tags: ['v*']
 
 permissions:
@@ -60,14 +61,15 @@ jobs:
                   out = git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', sha)
               return [p[:300] for p in dict.fromkeys(out.splitlines()) if p][:100]
 
-          def commits_in(range_spec):
+          def commits_in(range_spec, every=False):
               # One record per commit: sha, its parents, its time, then the whole message, split by NUL bytes.
+              # With every, all of them: a ticket's own branch belongs to its ticket whatever the message says.
               out = git('log', '--format=%H%x00%P%x00%cI%x00%B%x00', range_spec)
               parts = out.split('\x00')
               found = []
               for i in range(0, len(parts) - 1, 4):
                   sha, parents, when, message = parts[i].strip(), parts[i + 1].split(), parts[i + 2].strip(), parts[i + 3].strip()
-                  if sha and re.search(r'\bT-\d+\b', message):
+                  if sha and (every or re.search(r'\bT-\d+\b', message)):
                       commit = {'sha': sha, 'message': message[:1000], 'url': f"{os.environ['REPO_URL']}/commit/{sha}",
                                 'paths': paths_of(sha, parents), 'timestamp': when}
                       if len(parents) > 1:
@@ -88,11 +90,12 @@ jobs:
               # A branch pushed for the first time has no commit before it: only the commits main lacks are read.
               # So a dev made from main sends nothing.
               range_spec = f'origin/main..{after}' if not before or set(before) == {'0'} else f'{before}..{after}'
-              body = {'event': 'push', 'ref': os.environ['REF'], 'repo': os.environ['REPO'], 'commits': commits_in(range_spec)}
+              ticket_branch = re.fullmatch(r'T-\d+(-.*)?', os.environ['REF_NAME']) is not None
+              body = {'event': 'push', 'ref': os.environ['REF'], 'repo': os.environ['REPO'], 'commits': commits_in(range_spec, every=ticket_branch)}
 
           with open('tickets-body.json', 'w') as f:
               json.dump(body, f)
-          print(f"{body['event']}: {len(body['commits'])} commit(s) naming a ticket")
+          print(f"{body['event']}: {len(body['commits'])} commit(s) for the hub")
           EOF
 
       - name: Tell the hub
