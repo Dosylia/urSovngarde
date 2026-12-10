@@ -425,7 +425,7 @@ const AnimationGraphDescriptor* BehaviorVar::Patch(BSAnimationGraphManager* apMa
     // Get all animation variables for this actor, then create a acReverseMap to go from strings to animation enum.
     //
     // The dump reads the same graph the hash came from. For the player that is graph 0, whatever the manager's index says.
-    // On VR the player's manager index is past the end of the graph list, so the hash and TESObjectREFR's reader also force 0.
+    // The hash and TESObjectREFR's reader also force 0 for the player.
     const int cGraphIndex = hexFormID == 0x14 ? 0 : -1;
     auto pDumpVar = apManager->DumpAnimationVariables(false, cGraphIndex);
 

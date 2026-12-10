@@ -22,20 +22,24 @@ struct BSAnimationGraphManager
     volatile LONG refCount;
     void* pad_ptrs[6];
     BSTSmallArray<BShkbAnimationGraph> animationGraphs; // 40 - 20
+#ifdef SKYRIMVR
+    // VR's manager is 8 bytes shorter here: its graph functions lock +0x98 and read the active graph at +0xA8 (VR 0x1405020d0, 0x140b1d8b0).
+    void* pad_ptrs2[8];
+#else
     void* pad_ptrs2[9];
-    BSRecursiveLock lock;  // 98 - 4C
-    void* unkPtrAfterLock; // A0 - 58
+#endif
+    BSRecursiveLock lock;  // the game's lock around its graph updates and variable writes
+    void* unkPtrAfterLock; // the lock it takes before passing an event to dependent managers
 
 #if TP_PLATFORM_32
     void* unkPtrOldrim;
 #endif
 
-    uint32_t animationGraphIndex; // A8 - 5C
+    uint32_t animationGraphIndex; // the active graph
 
     //! Which entry of animationGraphs to actually read.
     //!
-    //! On VR the SE offset (0xB0) of `animationGraphIndex` holds something else, often far out of range.
-    //! With a single graph in the list, that graph is the answer.
+    //! An active graph out of range (the game skips such a graph too) reads the only graph when there is one.
     //! @param aForceIndex A caller that already knows which graph it wants (the player always wants 0); -1 to ask.
     uint32_t ResolveGraphIndex(int aForceIndex = -1) const noexcept;
 
@@ -69,7 +73,11 @@ struct BSAnimationGraphManager
     uint32_t ReSendEvent(BSFixedString* apEventName);
 };
 
-#if TP_PLATFORM_64
+#if defined(SKYRIMVR)
+static_assert(offsetof(BSAnimationGraphManager, animationGraphs) == 0x40);
+static_assert(offsetof(BSAnimationGraphManager, lock) == 0x98);
+static_assert(offsetof(BSAnimationGraphManager, animationGraphIndex) == 0xA8);
+#elif TP_PLATFORM_64
 static_assert(offsetof(BSAnimationGraphManager, animationGraphs) == 0x40);
 static_assert(offsetof(BSAnimationGraphManager, lock) == 0xA0);
 static_assert(offsetof(BSAnimationGraphManager, animationGraphIndex) == 0xB0);

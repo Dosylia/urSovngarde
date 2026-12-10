@@ -232,7 +232,6 @@ void TESObjectREFR::SaveAnimationVariables(AnimationVariables& aVariables) const
             }
 
             // The player always reads graph 0, so the check uses the index actually read, not the manager's own.
-            // The manager's index is garbage on VR; checking it would drop every player read and make the body slide.
             const bool cIsPlayer = pActor->formID == 0x14;
             const uint32_t cGraphIndex = pManager->ResolveGraphIndex(cIsPlayer ? 0 : -1);
 
@@ -320,7 +319,7 @@ void TESObjectREFR::LoadAnimationVariables(const AnimationVariables& aVariables)
     {
         BSScopedLock<BSRecursiveLock> _{pManager->lock};
 
-        // The receiving half uses the resolved index too: the raw one is garbage on VR and would leave the copy's legs still.
+        // The receiving half resolves the index the same way as the sending half.
         if (const uint32_t index = pManager->ResolveGraphIndex(); index < pManager->animationGraphs.size)
         {
             const auto* pGraph = pManager->animationGraphs.Get(index);

@@ -991,8 +991,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       The 11-06 one came in the rig, two games on one PC at 2 fps (frames of 469 ms on average). Not known whether our copies play a part; a full dump from a crash in real play would show whose list it was.
 - [ ] **Findings from reading the game's code** (2026-10-31, checked against the game's instructions and public layouts). None of this ran on a real game, so every effect on play is inferred.
       Check each against our code before acting: two claims did not hold when that was done.
-      - Check first: `BSAnimationGraphManager` has `lock` at 0xA0 and the graph index at 0xB0, AE offsets; a public VR layout gives 0x98 and 0xA8. If so, the client takes the wrong lock each time it touches a copy's graph.
-        Reading one game function that takes the lock settles it.
+      - Fixed, not yet seen in play (T-109, 2026-12-10): on VR, `BSAnimationGraphManager` has `lock` at 0x98 and the active graph at 0xA8 (the game locks +0x98 at 0x1405020d0 and reads +0xA8 at 0x140b1d8b0); the client used the AE offsets 0xA0 and 0xB0 and now uses VR's.
+        Rig: `live-walk` 7 of 7 and `live-copy` 22 of 22; `BehaviorVar::Patch` lines now say `manager index 0` where the build before said `manager index 3794558720`. To see in play: copies' legs and animation as before.
       - Confirmed: `HookActorProcess` (id 37356, VR 0x1406226a0) sits on a small alarm check. It never sees an actor and skips nothing, so copies run their own AI, against "Remote AI suppression" in KNOWN_ISSUES.
         It may be what writes a copy's graph each frame (see "An NPC taken over while it walks"). Moving it to 0x1405e0e20 stops the movement step, not the AI, and needs a real game. A decision, not a quick fix.
         Seen in play 2026-11-08 21:35 to 21:37 at Fort Greymoor: Stormcloak copies near player 2, who is a Stormcloak in that save, went red on the compass, kept combat music on and flickered, without attacking, for about a minute.
