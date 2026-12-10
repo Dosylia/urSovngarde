@@ -173,7 +173,8 @@ try {
             }
             Set-NullDriver $true
             Start-Process 'steam://rungameid/250820'
-            Wait-Until { Test-Running '^vrserver$' } 90 'SteamVR to start'
+            # Steam can spend two minutes on install scripts before it starts SteamVR, as after an update of its common redistributables.
+            Wait-Until { Test-Running '^vrserver$' } 240 'SteamVR to start'
             Start-Sleep -Seconds 12
 
             # Try again (TDM_CLICK_BUTTON on the button's id).
