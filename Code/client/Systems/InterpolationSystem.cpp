@@ -190,7 +190,76 @@ void WatchQuietCopy(Actor* apActor) noexcept
         s_quietStopped.erase(stopped);
     }
 }
+
+// A copy lost mid-walk is stopped once its new owner's reports have said it stands for this long.
+constexpr auto cLostStrideStandFor = 500ms;
+// It is watched for this long after the loss at most; past it, the new owner's own move actions run its legs.
+constexpr auto cLostStrideWatchFor = 10s;
+/** An NPC copy this game ran until another game took it over while its legs moved. */
+struct LostStride
+{
+    std::chrono::steady_clock::time_point Since;
+    // When its owner's reports began to say it stands; zero while they say it moves.
+    std::chrono::steady_clock::time_point StandingSince;
+};
+// Copies lost mid-walk and not stopped yet, by form id.
+TiltedPhoques::Map<uint32_t, LostStride> s_lostStrides;
+
+/**
+ * Stop the legs of a copy this game lost mid-walk, once its new owner's reports say it stands.
+ * Its graph is still in the walk this game's AI had it in, and refills its own Speed each frame: the reports' variables cannot leave that state.
+ * The new owner stops the walk with a graph event of its own, which never reaches this game, so the copy is sent the graph's stop once (live-takeover-lost).
+ * It must run right after the reports' variables are loaded, while the graph's Speed is still the one they carry.
+ *
+ * @param apActor The copy whose owner's variables were just loaded.
+ */
+void StopLostStride(Actor* apActor) noexcept
+{
+    const auto watched = s_lostStrides.find(apActor->formID);
+    if (watched == s_lostStrides.end())
+        return;
+
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cNow - watched->second.Since > cLostStrideWatchFor || !IsOnFoot(apActor))
+    {
+        spdlog::info("LostStride: copy {:X} left to its owner's reports (on foot {})", apActor->formID, IsOnFoot(apActor));
+        s_lostStrides.erase(watched);
+        return;
+    }
+
+    if (LegSpeed(apActor) > 1.f)
+    {
+        watched.value().StandingSince = {};
+        return;
+    }
+    if (watched->second.StandingSince == std::chrono::steady_clock::time_point{})
+        watched.value().StandingSince = cNow;
+    if (cNow - watched->second.StandingSince < cLostStrideStandFor)
+        return;
+
+    static BSFixedString s_moveStop("moveStop");
+    const bool cTaken = apActor->SendAnimationEvent(&s_moveStop);
+    spdlog::info("LostStride: copy {:X} stands by its owner's reports {} ms after the loss; stopped ('moveStop' {})", apActor->formID,
+                 std::chrono::duration_cast<std::chrono::milliseconds>(cNow - watched->second.Since).count(), cTaken ? "taken" : "not taken");
+    s_lostStrides.erase(watched);
+}
 } // namespace
+
+/**
+ * Watch the copy of an NPC this game just lost to another game, when its legs were moving.
+ * Its legs are stopped once its new owner's reports say it stands (StopLostStride).
+ *
+ * @param apActor The NPC, as this game ran it until now.
+ */
+void InterpolationSystem::WatchLostStride(Actor* apActor) noexcept
+{
+    const float cSpeed = LegSpeed(apActor);
+    if (!IsOnFoot(apActor) || !(cSpeed > 1.f))
+        return;
+
+    s_lostStrides[apActor->formID] = LostStride{std::chrono::steady_clock::now(), {}};
+    spdlog::info("LostStride: NPC {:X} lost while its legs moved (speed {:.0f}); its copy is stopped once its owner's reports say it stands", apActor->formID, cSpeed);
+}
 
 bool InterpolationSystem::OnFoot(const Actor* apActor) noexcept
 {
@@ -826,7 +895,10 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
             // Variables from before the last action played would undo what it set, until a newer point comes.
             // Movement can be lost, so the point after an action may never come.
             if (second.Tick >= aLastActionTick)
+            {
                 apActor->LoadAnimationVariables(second.Variables);
+                StopLostStride(apActor);
+            }
             if (cStopped && cQuietFor <= cQuietStopAfter)
                 WatchQuietCopy(apActor);
         }
@@ -939,6 +1011,7 @@ void InterpolationSystem::Forget(const uint32_t aFormId) noexcept
     if (s_quietStopped.erase(aFormId))
         spdlog::info("QuietStop: copy {:X} forgotten while stopped (removed, or run by this game now)", aFormId);
     s_quietNotStopped.erase(aFormId);
+    s_lostStrides.erase(aFormId);
     // A new copy under the same id would otherwise get up, slide or stay put on the old one's account.
     s_down.erase(aFormId);
     s_rising.erase(aFormId);

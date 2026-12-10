@@ -2753,6 +2753,10 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
     if (pActor)
         pActor->GetExtension()->SetRemote(true);
 
+    // An NPC this game ran keeps the walk its AI had it in; its new owner's stop never reaches this game.
+    if (pActor && pActor->GetNiNode() && m_world.all_of<LocalComponent>(cEntity))
+        InterpolationSystem::WatchLostStride(pActor);
+
     m_world.remove<LocalAnimationComponent, LocalComponent>(cEntity);
 
     if (pFormIdComponent)

@@ -1,9 +1,9 @@
 # What a game does with an NPC it loses while that NPC walks: does its copy hold a stride?
 #
 #   python Tools\VR\live-check.py live-takeover-lost
-# known red: T-293
 #
-# On c382599 it did not: she stood, her feet moving 9 units in 5 s, where an NPC gained mid-walk moved its by 46.
+# Without a stop of its own it does: the game loads the new owner's standing variables, and her graph refills its Speed and strides on the spot.
+# Its runs before the walk was required never checked that she walked before the claim.
 # The game's own Lydia (A2C94, a reference of Skyrim.esm) follows the walking player by her AI, and the bot claims her mid-walk.
 # Her teammate flag goes before the claim, so she goes as a plain NPC to the bot, which leads the party.
 # The bot then has her stand, sending back what the game itself reported while she stood: real variables, at the real pace, and no VR pose.
@@ -63,6 +63,7 @@ claim ref:A2C94
 wait 1
 log DO sleep 4
 log CHECK ref A2C94 feet still 5 15
+# 4 rounds of the 6 s capture: she stands for 24 s, through the whole check.
 replay npc 4 noactions
 log REQUIRE bot logged Actor \w+ is now player \d+'s at epoch \d+ -- that is us
 wait 3

@@ -21,6 +21,13 @@ struct InterpolationSystem
     // The copy on this form id is gone, or this game runs the actor now: a quiet stop kept for it no longer applies.
     // Left behind, it would start or stop the next copy given that id.
     static void Forget(uint32_t aFormId) noexcept;
+    /**
+     * Watch the copy of an NPC this game just lost to another game, when its legs were moving.
+     * Its legs are stopped once its new owner's reports say it stands (StopLostStride).
+     *
+     * @param apActor The NPC, as this game ran it until now.
+     */
+    static void WatchLostStride(Actor* apActor) noexcept;
     // Not sitting, riding, sleeping or flying.
     static bool OnFoot(const Actor* apActor) noexcept;
     // How fast an actor's legs go while it is on its feet, 0 when it is not.
