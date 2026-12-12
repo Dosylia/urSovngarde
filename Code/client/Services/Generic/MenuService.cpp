@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Services/MenuService.h>
+#include <Helpers/GameScreens.h>
 #include <Services/OverlayService.h>
 
 #include <Events/UpdateEvent.h>
@@ -176,8 +177,7 @@ bool MenuService::CanOpenNow(const MenuSurface aSurface) const noexcept
         return false;
 
     // The player keeps their 3D through a door's load, but a loading screen is no place for the menu.
-    static const BSFixedString s_loading("Loading Menu");
-    if (const UI* pUi = UI::Get(); pUi && pUi->GetMenuOpen(s_loading))
+    if (GameScreens::IsLoading())
         return false;
 
     if (aSurface == MenuSurface::kPanel && !m_panelShowable)

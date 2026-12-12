@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Events/ConnectedEvent.h>
+#include <Helpers/GameScreens.h>
 #include <Events/DisconnectedEvent.h>
 #include <Events/PartyLeftEvent.h>
 #include <Events/UpdateEvent.h>
@@ -90,10 +91,7 @@ void QuestService::OnConnected(const ConnectedEvent&) noexcept
 // A load replaces the quests and the holds' data, so neither is read or written until it is over.
 static bool IsWarReadable() noexcept
 {
-    static const BSFixedString s_loadingMenu("Loading Menu");
-    static const BSFixedString s_mainMenu("Main Menu");
-    const UI* pUI = UI::Get();
-    return pUI && !pUI->GetMenuOpen(s_loadingMenu) && !pUI->GetMenuOpen(s_mainMenu);
+    return UI::Get() && !GameScreens::IsLoading() && !GameScreens::IsMainMenu();
 }
 
 static float GetHoldOwner(const TESForm* apHold, BGSKeyword* apOwnerKeyword) noexcept

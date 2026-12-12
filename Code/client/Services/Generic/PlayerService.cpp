@@ -1,5 +1,6 @@
 #include <Services/PlayerService.h>
 #include <Helpers/Throttle.h>
+#include <Helpers/GameScreens.h>
 #include <Structs/PluginList.h>
 #include <Helpers/PerfScope.h>
 
@@ -773,7 +774,7 @@ void PlayerService::RunSafePointUpdates() noexcept
         return;
     // A loading screen counts from when the game queues it (UI::LoadingScreensQueued): this update may not run while one shows.
     const uint32_t cLoadingScreens = UI::LoadingScreensQueued();
-    const bool cLoading = cLoadingScreens != m_loadingScreens || pUI->GetMenuOpen(BSFixedString("Loading Menu"));
+    const bool cLoading = cLoadingScreens != m_loadingScreens || GameScreens::IsLoading();
     m_loadingScreens = cLoadingScreens;
     const bool cResting = SleepWaitOk::FindOpenMenu() != nullptr;
     // The game autosaves as a loading screen or a sleep or wait ends; two seconds after the last sign of one, the player stands where it was placed.

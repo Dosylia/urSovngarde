@@ -1,5 +1,6 @@
 #include "Forms/TESObjectCELL.h"
 #include <Interface/Menus/ContainerMenuRefresh.h>
+#include <Helpers/GameScreens.h>
 #include <Helpers/Throttle.h>
 #include <Helpers/PerfScope.h>
 #include <Copies/CopyRegistry.h>
@@ -4300,8 +4301,7 @@ void CharacterService::ProcessLeveledConforms() noexcept
     using ReconciliationStage = ActorExtension::ReconciliationStage;
 
     // Never touch references while the loading screen is up: the cell attach owns them, and changing them crashes the loader.
-    UI* pUI = UI::Get();
-    if (pUI && pUI->GetMenuOpen(BSFixedString("Loading Menu")))
+    if (GameScreens::IsLoading())
         return;
 
     // A pick that matched when it arrived can stop matching: the game re-rolls a leveled actor when it builds it.

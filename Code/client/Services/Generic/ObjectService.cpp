@@ -1,6 +1,7 @@
 #include <Services/ObjectService.h>
 
 #include <World.h>
+#include <Helpers/GameScreens.h>
 #include <Components.h>
 #include <Events/DisconnectedEvent.h>
 #include <Events/UpdateEvent.h>
@@ -786,8 +787,7 @@ bool IsDeadMasterFileActor(TESObjectREFR* apRef) noexcept
 // A rebuild of the actor would also undo the switch, so the switch waits for all of these.
 bool IsSettledActor(TESObjectREFR* apRef) noexcept
 {
-    UI* pUI = UI::Get();
-    if ((pUI && pUI->GetMenuOpen(BSFixedString("Loading Menu"))) || apRef->IsStillLoading() || (!apRef->GetNiNode() && !apRef->IsDisabled()))
+    if (GameScreens::IsLoading() || apRef->IsStillLoading() || (!apRef->GetNiNode() && !apRef->IsDisabled()))
         return false;
     const ActorExtension* pExtension = Cast<Actor>(apRef)->GetExtension();
     return pExtension && pExtension->Reconciliation == ActorExtension::ReconciliationStage::None;
