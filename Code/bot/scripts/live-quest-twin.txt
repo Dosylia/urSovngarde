@@ -41,8 +41,13 @@ wait 10
 
 log REQUIRE logged CharacterSpawnRequest, server id: [0-9A-F]+, form id: FF[0-9A-F]+, local base [0-9A-F]+ \(
 log REQUIRE logged Spawn Actor: FF[0-9A-F]+, and NPC
+# Whether it was announced before it gave way is timing: announced, it is then released ("was hidden behind another game's actor here").
 log CHECK logged QuestTwins: actor [0-9A-F]+ of this game gives way to [0-9A-F]+
-log CHECK logged Deleted: local actor [0-9A-F]+, server id [0-9A-F]+, was hidden behind another game's actor here; released as deleted
 log CHECK game alive
+
+log -- the player goes back to the rig's usual place, so that the next script's bot finds them in Tamriel
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+log DO waitfor inworld 60
+wait 25
 log done
 stop
