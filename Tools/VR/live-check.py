@@ -3,6 +3,7 @@
     python Tools/VR/live-check.py live-copy [live-npc ...]
     python Tools/VR/live-check.py --all            the default suite (ALL), in that order: over an hour
     python Tools/VR/live-check.py --sync           the sync and animation set (SYNC; Tools/VR/README-rig-checks.md)
+    python Tools/VR/live-check.py --trade          the trading set (TRADE): every trade, through the client's calls and the trade window
     python Tools/VR/live-check.py --expect-fail live-x   on a build without the fix live-x guards: it must fail
     python Tools/VR/live-check.py --flat live-x    the checks ask the flat rig game instead (Tools/Flat/flat-rig.ps1 up, DevBench on 8922)
     python Tools/VR/live-check.py --ticket T-12 live-x   the run proves T-12 too, for a script whose header names no ticket
@@ -86,6 +87,9 @@ The bot's script does not stop while the driver is busy with that, so its own `w
 `log DO server restart after console <command>` runs that command while the server is down (the game offline).
 `log DO menu <seconds> <menu name> [shot <name>]` keeps a menu open that long (the driver waits; the bot's script does not), with `shot` taking a SHOT picture of it halfway.
 `log DO menu open|close <menu name>` does one half only, so a key (`DO key escape 200`, the game's Cancel) can close it.
+`log DO page click <selector> [text]` clicks the first shown element of the menu page the CSS selector matches that holds the text, as a press does; `log CHECK page shows|hides <selector> [text]` asks whether one is shown.
+A selector with spaces is followed by " | " before its text: `log DO page click .trade-head button | Cancel trade`.
+`log DO export <name> [<number> [<number>]]` calls one of the client's exported calls, as another plugin would (numbers decimal or 0x hex); the build must have it.
 `log DO menu take [<item hex>]` highlights the open ContainerMenu's row of that item (without one, the top row), as a VR controller pointing at it does, and moves one of it to the player through the menu's own transfer, as the controller's take does (VR only; the client logs `ContainerMenuTake:`). With `if open` at the end, finding no open menu is no failure: the take a player would try is simply not there.
 `log CHECK menu open|closed <name>` asks whether that menu is open now, its name written without spaces (DialogueMenu).
 `log DO pickup own` has the player pick up the newest item this game dropped itself.
@@ -171,6 +175,32 @@ sys.path.insert(0, os.path.join(ROOT, 'Tools', 'Flat'))
 from cross_games import flat_game  # noqa: E402
 
 RELEASE = os.path.join(ROOT, 'build', 'windows', 'x64', 'release')
+
+# Finds the first shown element a CSS selector matches that holds a text, and clicks it when asked; true when there is one.
+# The rig's page is hidden, so a closed popup never ends its closing animation: one Angular marks as being removed does not count.
+PAGE_FIND = """(() => {
+  const el = Array.from(document.querySelectorAll(%s)).find(e => e.getClientRects().length > 0 && !e.closest('app-popup')?.__ng_removed && e.textContent.includes(%s));
+  if (el && %s) el.click();
+  return !!el;
+})()"""
+
+
+def page_target(rest):
+    """A page line's selector and text: "<selector> | <text>" when the selector holds spaces, else its first word and the rest."""
+    if ' | ' in rest:
+        selector, text = rest.split(' | ', 1)
+        return selector.strip(), text.strip()
+    words = rest.split(None, 1)
+    return (words[0], words[1] if len(words) > 1 else '') if words else ('', '')
+
+
+def load_launcher_join():
+    """The launcher-join test as a module, for its DevTools client of the menu page."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('launcher_join', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live-launcher-join.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 # --flat: the checks ask the flat rig game (Tools/Flat/flat-rig.ps1 up), not the VR one; the bot is the same.
 FLAT = '--flat' in sys.argv[1:]
 if FLAT:
@@ -208,7 +238,7 @@ CAPTURES = os.path.join(GAME_ROOT, 'overwrite', 'SKSE', 'Plugins', 'devbench', '
 ALL = ['live-copy', 'live-npc', 'live-walk', 'live-equip',
        'live-copy-quiet', 'live-copy-removed', 'live-copy-bleedout', 'live-copy-knockdown', 'live-protected-copy-dies', 'live-protected-kill',
        'live-death', 'live-dead-stays-dead', 'live-corpse-moving', 'live-corpse-owner-alive', 'live-body-owner', 'live-body-take', 'live-body-hold',
-       'live-pvp-spell-perks', 'live-pvp-spell-elements', 'live-revive-giveup', 'live-loss-playback', 'live-menu-hold', 'live-rename-load',
+       'live-pvp-spell-perks', 'live-pvp-spell-elements', 'live-spell-hand-art', 'live-revive-giveup', 'live-loss-playback', 'live-menu-hold', 'live-rename-load',
        'live-map-marker', 'live-marker-not-relayed', 'live-quest-hold', 'live-quest-item', 'live-quest-item-copy', 'live-ref-enable-leader',
        'live-copy-door-race', 'live-copy-through-door', 'live-door-copy-load', 'live-door-range', 'live-npc-indoors',
        'live-teleport-far', 'live-world-object', 'live-npc-grace-outdoors', 'live-load', 'live-door-state']
@@ -219,6 +249,12 @@ ALL = ['live-copy', 'live-npc', 'live-walk', 'live-equip',
 # Helgen's keep, so it is last; live-door-script does too, so it runs by name after a fresh `headless.ps1 up`.
 SYNC = ['live-death-copy', 'live-death-protected', 'live-death-replay', 'live-lock-range', 'live-lever-bridge',
         'live-follower-stays-in', 'live-door-motion']
+
+# The trading set (--trade): every trade between the player and the bot, through the client's calls and through the trade window.
+# Not in the default suite until each is shown red on a build without trading. live-trade-loading leaves the player in an inn, so it is last.
+TRADE = ['live-trade-basic', 'live-trade-decline', 'live-trade-stale', 'live-trade-missing', 'live-trade-partner-fails',
+         'live-trade-equipped', 'live-trade-extra', 'live-trade-activate', 'live-trade-window', 'live-trade-window-close',
+         'live-trade-expire', 'live-trade-server-restart', 'live-trade-loading']
 
 
 def tool(name, body, timeout=6):
@@ -1005,6 +1041,69 @@ class Run:
             return dropped_base(session_lines()[self.log_start:])
         return word
 
+    def page(self):
+        """The menu page's DevTools connection, opened on first use (the launcher-join test's client); None when the page does not answer."""
+        if getattr(self, '_page', None) is None:
+            try:
+                self._page = load_launcher_join().DevTools()
+            except (OSError, ConnectionError, StopIteration) as e:
+                print('   (the menu page does not answer: %s)' % e, flush=True)
+                return None
+        return self._page
+
+    def ask_page(self, selector, text, click):
+        """Whether a shown element matches a CSS selector and holds a text (any text when empty), clicking it when asked.
+        A dropped DevTools connection is opened again once; None when the page does not answer."""
+        for _ in range(2):
+            page = self.page()
+            if page is None:
+                return None
+            try:
+                return page.evaluate(PAGE_FIND % (json.dumps(selector), json.dumps(text), 'true' if click else 'false'))
+            except (OSError, ConnectionError) as e:
+                print('   (the menu page connection dropped: %s; opening it again)' % e, flush=True)
+                self._page = None
+        return None
+
+    def click_on_page(self, line):
+        """"DO page click <selector> [text]": clicks the first shown element the selector matches that holds the text, as a press on it does."""
+        selector, text = page_target(line.split(None, 3)[3] if len(line.split()) > 3 else '')
+        if not selector:
+            self.results.append((False, line, 'DO page click needs a selector'))
+            print('   FAIL  %s: DO page click needs a selector' % line, flush=True)
+            return
+        clicked = self.ask_page(selector, text, True)
+        if not clicked:
+            self.results.append((False, line, 'nothing shown matches %s %r' % (selector, text)))
+            print('   FAIL  %s: nothing shown matches %s %r' % (line, selector, text), flush=True)
+            return
+        print('   (clicked %s %r)' % (selector, text), flush=True)
+
+    def call_export(self, line):
+        """"DO export <name> [<number> [<number>]]": calls one of the client's exported calls, as another plugin would.
+        Numbers are decimal or 0x-prefixed hex. It fails when the game is not running or the build has no such export."""
+        words = line.split()
+        if len(words) < 3:
+            self.results.append((False, line, 'DO export needs the export\'s name'))
+            print('   FAIL  %s: DO export needs the export\'s name' % line, flush=True)
+            return
+        pid = game_pid(GAME_IMAGE)
+        if pid is None:
+            self.results.append((False, line, '%s is not running' % GAME_IMAGE))
+            print('   FAIL  %s: %s is not running' % (line, GAME_IMAGE), flush=True)
+            return
+        try:
+            numbers = [int(w, 0) for w in words[3:5]]
+        except ValueError:
+            self.results.append((False, line, 'a number cannot be read'))
+            print('   FAIL  %s: a number cannot be read' % line, flush=True)
+            return
+        if call(pid, words[2], *numbers) is None:
+            self.results.append((False, line, 'this build has no %s' % words[2]))
+            print('   FAIL  %s: this build has no %s' % (line, words[2]), flush=True)
+            return
+        print('   (%s called)' % words[2], flush=True)
+
     def take_through_container_menu(self, line):
         """"DO menu take [<item hex>]": the client's export highlights the open ContainerMenu's row of that item (the top row
         without one) and has the menu transfer it to the player; the client's ContainerMenuTake line says whether the transfer ran.
@@ -1551,6 +1650,12 @@ class Run:
                 else:
                     ok = papyrus_answer_matches(returned, wanted)
                     detail = '%s.%s on %s answered %s (wanted %s)' % (words[1], words[2], words[3], returned, wanted)
+            elif who == 'page' and what in ('shows', 'hides') and len(words) >= 3:
+                # "page shows|hides <selector> [text]": the menu page shows an element the selector matches that holds the text, or shows none.
+                selector, target_text = page_target(text.split(None, 2)[2])
+                found = self.ask_page(selector, target_text, False)
+                ok = found is not None and bool(found) == (what == 'shows')
+                detail = 'the menu page does not answer' if found is None else ('shown' if found else 'not shown')
             elif who == 'logged':
                 # "logged <regular expression>": the client wrote such a line since this script began. For a test
                 # whose point is that a certain path was taken, not only that the game survived it.
@@ -2069,7 +2174,7 @@ class Run:
             m = re.search(r'NPC registered as actor ([0-9A-Fa-f]+)', line)
             if m:
                 self.npc_id = m.group(1)
-            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO waitfor inworld \d+|DO papyrus .*|DO pickup own|DO logmark|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|SHOT .*|--.*|done)$', line.rstrip())
+            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO waitfor inworld \d+|DO papyrus .*|DO pickup own|DO logmark|DO export .*|DO page click .*|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|SHOT .*|--.*|done)$', line.rstrip())
             if m:
                 text = m.group(1)
                 if FLAT and needs_vr_rig(text):
@@ -2285,6 +2390,12 @@ class Run:
                         print('   FAIL  %s: the player was not in the world after %.0f s' % (text.strip(), limit), flush=True)
                     else:
                         print('   (in the world after %.0f s)' % waited, flush=True)
+                elif text.startswith('DO page click '):
+                    # A press on the menu page, as a player's pointer makes it (the trade window's buttons and rows).
+                    self.click_on_page(text.strip())
+                elif text.startswith('DO export '):
+                    # One of the client's exported calls, as another plugin would make it (the trade calls, until the trade window exists).
+                    self.call_export(text.strip())
                 elif text.strip() == 'DO menu take' or text.startswith('DO menu take '):
                     # The container menu's own transfer of one item to the player, through the client's export.
                     # DevBench's keys neither highlight nor take in the VR container menu, and Papyrus RemoveItem skips the menu.
@@ -2901,7 +3012,7 @@ def main():
     if not args:
         print(__doc__.split('Each script ends')[0].strip())
         return 2
-    scripts = ALL if args == ['--all'] else SYNC if args == ['--sync'] else args
+    scripts = ALL if args == ['--all'] else SYNC if args == ['--sync'] else TRADE if args == ['--trade'] else args
     try:
         state = tool('inspect', {'kind': 'state'})
     except Exception as e:
