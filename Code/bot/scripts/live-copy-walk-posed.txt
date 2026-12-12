@@ -1,0 +1,33 @@
+# A VR player's copy that walks while posed is drawn where its actor is, at its height.
+#
+#   python Tools\VR\live-check.py live-copy-walk-posed
+#
+# The bot records the player walking (DO walk) and plays it back as its own character, so its copy here is posed from
+# a VR pose while it moves. VRBodySync says every 5 s how far the drawn body (the 3D root) is from the actor, across
+# and in height. A body left behind, floating or sinking shows there.
+log live copy walk posed
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:60 f:0 f:0 b:false
+wait 3
+# The copy is posed only within 100 units of the rig's headset, which does not turn: the walk stays inside that.
+log -- recording the player's stream while the player walks 80 units out and back
+log DO walk 0 8 0 10 0.3
+log DO walk 0 -8 0 10 0.3
+capture other 16
+wait 1
+log -- this bot plays it back as its own character
+handtargets -2 -18 38 8 -16 40
+log DO logmark
+replay me 2
+wait 30
+log CHECK logged VRBodySync: actor [0-9A-F]+ body -- .* root \d from the reference across
+log CHECK absent VRBodySync: actor [0-9A-F]+ body -- .* root \d\d+ from the reference across
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop

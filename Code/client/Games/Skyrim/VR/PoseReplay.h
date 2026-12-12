@@ -32,7 +32,8 @@ struct Write
 using Writes = std::vector<Write>;
 
 /**
- * At the start of the frame end: every copy kept so far is forgotten at FinishFrameEnd unless Keep keeps it again.
+ * At the start of the frame end: every copy kept so far is forgotten at FinishFrameEnd unless Keep keeps it again,
+ * and nothing is written again until FinishFrameEnd, so the update jobs never write a bone the frame end is writing.
  */
 void StartFrameEnd() noexcept;
 
@@ -42,11 +43,14 @@ void StartFrameEnd() noexcept;
  * @param aFormId The copy's form id.
  * @param apRoot The copy's 3D root, which must still be its own when the transforms are written again.
  * @param aWrites The transforms, each with its check.
+ * @param aFollowRoot True to write them back where they are on the body, wherever the game has since placed its root;
+ *                    false to write them back where they were in the world, for a body whose place the frame end sets itself.
  */
-void Keep(uint32_t aFormId, void* apRoot, Writes aWrites) noexcept;
+void Keep(uint32_t aFormId, void* apRoot, Writes aWrites, bool aFollowRoot) noexcept;
 
 /**
- * At the end of the frame end, whichever way it returns: forget the copies not posed in it (gone, out of view, down).
+ * At the end of the frame end, whichever way it returns: forget the copies not posed in it (gone, out of view, down),
+ * and let the update jobs write the kept transforms again.
  */
 void FinishFrameEnd() noexcept;
 } // namespace PoseReplay

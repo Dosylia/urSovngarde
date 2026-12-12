@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Games/Skyrim/VR/VRBodySync.h>
+#include <Games/Skyrim/VR/BodyScale.h>
 #include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
@@ -102,6 +103,8 @@ constexpr std::array<int8_t, VRPose::kBoneCount> kBoneParents{-1, 0, 1, 2, 1, 4,
 // Both are searched below the forearm, because the shield node hangs off its twist bone, not the hand.
 constexpr std::array<const char*, 2> kAttachNames{"SHIELD", "WEAPON"};
 constexpr std::array<const char*, 2> kHandNames{"NPC L Hand [LHnd]", "NPC R Hand [RHnd]"};
+// The magic nodes a readied spell's art hangs from, left and right.
+constexpr std::array<const char*, 2> kMagicNodeNames{"NPC L MagicNode [LMag]", "NPC R MagicNode [RMag]"};
 
 /**
  * The equip slot whose item a hand holds, which is also its attach node's index in kAttachNames: 0 the left slot (SHIELD), 1 the right one (WEAPON).
@@ -309,6 +312,20 @@ void* FindByRtti(void* apStart, const char* acpRttiName, uint32_t aDepth = 0) no
         return pFound == nullptr;
     });
     return pFound;
+}
+
+/**
+ * Tell whether an object is a particle system, whose particles may live in world space and so must not be moved with its parent.
+ *
+ * @param apObject The object.
+ * @return True for any of the game's particle system classes.
+ */
+bool IsParticleSystem(void* apObject) noexcept
+{
+    using TGetRtti = const char**(__fastcall*)(void*);
+    auto** ppVTable = *static_cast<void***>(apObject);
+    const char** ppRtti = static_cast<TGetRtti>(ppVTable[kVTableGetRttiSlot])(apObject);
+    return ppRtti && ppRtti[0] && std::strstr(ppRtti[0], "ParticleSystem") != nullptr;
 }
 
 // The skeleton root below the actor's 3D: every bone hangs off it, and its world scale is the body's size.
@@ -760,6 +777,8 @@ struct Rig
     // Empty on a side that has none.
     std::array<RigBone, 2> Attach{};
     std::array<std::vector<RigBone>, 2> AttachBelow{};
+    // The magic nodes (left, right) a readied spell's art hangs from, for PlaceBelowMagicNodes; empty on a side that has none.
+    std::array<RigBone, 2> Magic{};
     // Finger entries below each hand (left, right); found only when the flattened array is usable.
     std::array<HandFingers, 2> Fingers{};
     std::array<bool, 2> FingersFound{};
@@ -986,6 +1005,15 @@ bool ResolveRig(void* apRoot, Rig& aRig, bool aLog = true) noexcept
             aRig.AttachBelow[side].push_back(MakeRigBone(pNode, entryFor(pNode)));
     }
 
+    // The magic nodes, searched below each forearm as the attach nodes are, so a physics armour's own copy of the arm is never taken.
+    for (size_t side = 0; side < 2; ++side)
+    {
+        void* pForearm = nodes[side == 0 ? VRPose::kLeftForearm : VRPose::kRightForearm];
+        void* pMagic = pForearm ? FindShallowest(pForearm, kMagicNodeNames[side]) : nullptr;
+        if (pMagic && AsNode(pMagic))
+            aRig.Magic[side] = MakeRigBone(pMagic, entryFor(pMagic));
+    }
+
     const FingerChains::Hand cLeft = FindFingers(arrayInfo, aRig.Bones[VRPose::kLeftHand].pEntry, aRig.Fingers[kLeftSide]);
     const FingerChains::Hand cRight = FindFingers(arrayInfo, aRig.Bones[VRPose::kRightHand].pEntry, aRig.Fingers[kRightSide]);
     aRig.FingersFound[kLeftSide] = cLeft.Found();
@@ -1025,6 +1053,8 @@ bool ResolveRig(void* apRoot, Rig& aRig, bool aLog = true) noexcept
         for (const auto& bone : acRig.AttachBelow[side])
             if (!bone.IsIntact())
                 return false;
+        if (!acRig.Magic[side].IsIntact())
+            return false;
     }
     return true;
 }
@@ -1202,11 +1232,11 @@ void PoseActor(const Rig& acRig, const RemotePose& acPose, const glm::vec3& acWo
     if (acPose.HasScale && acRig.SkeletonRoot.pNode)
     {
         NiTransform& local = At<NiTransform>(acRig.SkeletonRoot.pNode, kLocalOffset);
-        const NiTransform& world = At<NiTransform>(acRig.SkeletonRoot.pNode, kWorldOffset);
-        const float parentScale = local.scale > 0.001f ? world.scale / local.scale : 1.f;
-        const float wanted = parentScale > 0.001f ? acPose.RootScale / parentScale : local.scale;
-        if (wanted > 0.05f && wanted < 20.f && std::fabs(local.scale - wanted) > 0.003f)
-            local.scale = wanted;
+        void* pParent = At<void*>(acRig.SkeletonRoot.pNode, kParentOffset);
+        const float cParentWorld = pParent ? At<NiTransform>(pParent, kWorldOffset).scale : 1.f;
+        const float cWanted = BodyScale::RootLocalScale(acPose.RootScale, cParentWorld, local.scale);
+        if (cWanted > 0.05f && cWanted < 20.f && std::fabs(local.scale - cWanted) > 0.003f)
+            local.scale = cWanted;
     }
 
     const glm::mat3 rootRotation = ToGlm(At<NiTransform>(acRig.pRoot, kWorldOffset).rotate);
@@ -1359,6 +1389,50 @@ float DegreesOf(const glm::mat3& acRotation) noexcept
 {
     const float cosine = glm::clamp((acRotation[0][0] + acRotation[1][1] + acRotation[2][2] - 1.f) * 0.5f, -1.f, 1.f);
     return glm::degrees(std::acos(cosine));
+}
+
+/**
+ * Visit what hangs below a copy's magic nodes now, parents before children, leaving out particle systems.
+ * Walked live each time, so the art of a spell readied or swapped since the rig was resolved is included.
+ *
+ * @param acRig The copy's rig.
+ * @param aVisit Called with each object.
+ */
+template <class TVisit> void ForEachBelowMagicNodes(const Rig& acRig, TVisit&& aVisit) noexcept
+{
+    for (const RigBone& magic : acRig.Magic)
+    {
+        if (!magic.pNode)
+            continue;
+        VisitBelow(magic.pNode, 256, [&aVisit](void* pObject) {
+            if (!IsParticleSystem(pObject))
+                aVisit(pObject);
+            return true;
+        });
+    }
+}
+
+/**
+ * Put everything below the magic nodes where its own local transform says, under its parent as posed: a readied spell's art, on the hand.
+ * The game does not keep these objects in step with their magic node, so they are placed from the parent rather than turned with the arm.
+ * Called once the arms and hands are final for the frame.
+ *
+ * @param acRig The copy's rig.
+ */
+void PlaceBelowMagicNodes(const Rig& acRig) noexcept
+{
+    ForEachBelowMagicNodes(acRig, [](void* pObject) {
+        void* pParent = At<void*>(pObject, kParentOffset);
+        if (!pParent)
+            return;
+        const NiTransform& cParent = At<NiTransform>(pParent, kWorldOffset);
+        const NiTransform& cLocal = At<NiTransform>(pObject, kLocalOffset);
+        const glm::mat3 cParentRotation = ToGlm(cParent.rotate);
+        NiTransform& world = At<NiTransform>(pObject, kWorldOffset);
+        world.rotate = FromGlm(cParentRotation * ToGlm(cLocal.rotate));
+        world.translate = FromGlm(ToGlm(cParent.translate) + cParentRotation * (ToGlm(cLocal.translate) * cParent.scale));
+        world.scale = cParent.scale * cLocal.scale;
+    });
 }
 
 /**
@@ -3783,17 +3857,98 @@ bool HasCopyArrow(uint32_t aFormId) noexcept
     return s_nocked.contains(aFormId);
 }
 
+/**
+ * Express a world position in a copy's 3D root's own space: where it is on the body, wherever the body stands.
+ *
+ * @param apRoot The copy's 3D root.
+ * @param acWorld The position in the world.
+ * @return The position relative to the root, in its rotation and scale.
+ */
+glm::vec3 OnRoot(void* apRoot, const NiPoint3& acWorld) noexcept
+{
+    const NiTransform& cRoot = At<NiTransform>(apRoot, kWorldOffset);
+    const float cScale = cRoot.scale > 0.0001f ? cRoot.scale : 1.f;
+    return glm::transpose(ToGlm(cRoot.rotate)) * (ToGlm(acWorld) - ToGlm(cRoot.translate)) / cScale;
+}
+
+/**
+ * Log, every 5 s per posed copy, where its body is drawn against its actor: how far across, the heights, and how high its head is.
+ * A body left behind, floating, sinking or at the wrong size shows here.
+ *
+ * @param aFormId The copy's form id.
+ * @param apActor The copy.
+ * @param apRoot The copy's 3D root.
+ * @param acRig The copy's rig.
+ * @param aNow This frame's time.
+ */
+void LogBodyPlace(const uint32_t aFormId, const Actor* apActor, void* apRoot, const Rig& acRig, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_nextLog;
+    auto& nextLog = s_nextLog[aFormId];
+    if (aNow < nextLog)
+        return;
+    nextLog = aNow + std::chrono::seconds(5);
+    const glm::vec3 cRootAt = ToGlm(At<NiTransform>(apRoot, kWorldOffset).translate);
+    const RigBone& cHead = acRig.Bones[VRPose::kHead];
+    spdlog::info("VRBodySync: actor {:X} body -- reference z {:.0f}, 3D root z {:.0f}, root {:.0f} from the reference across, head {:.0f} above the root, knock state {}", aFormId,
+                 apActor->position.z, cRootAt.z, glm::length(glm::vec2(cRootAt.x - apActor->position.x, cRootAt.y - apActor->position.y)),
+                 cHead.pNode || cHead.pEntry ? ToGlm(cHead.World().translate).z - cRootAt.z : 0.f, (apActor->actorState.flags1 >> 25) & 0x7);
+}
+
 #ifdef SKYRIMVR
 namespace
 {
 /**
- * A posed copy's transforms as the frame end leaves them: the 3D root, every bone of the skeleton and the weapons below their attach nodes, each once.
+ * Log, every 5 s per copy, where a readied spell's art is drawn against the hand and the magic node it hangs from; nothing when no art hangs there.
+ *
+ * @param aFormId The copy's form id.
+ * @param acRig The copy's rig.
+ * @param aNow This frame's time.
+ */
+void LogSpellArt(const uint32_t aFormId, const Rig& acRig, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_nextLog;
+    auto& nextLog = s_nextLog[aFormId];
+    if (aNow < nextLog)
+        return;
+    nextLog = aNow + std::chrono::seconds(5);
+
+    for (size_t side = 0; side < 2; ++side)
+    {
+        void* pMagic = acRig.Magic[side].pNode;
+        const RigBone& hand = acRig.Bones[side ? VRPose::kRightHand : VRPose::kLeftHand];
+        if (!pMagic || (!hand.pNode && !hand.pEntry))
+            continue;
+        const glm::vec3 cMagicAt = ToGlm(At<NiTransform>(pMagic, kWorldOffset).translate);
+        std::string children;
+        size_t count = 0;
+        ForEachChild(pMagic, [&](void* pChild) {
+            if (++count > 4)
+                return;
+            const char* pName = GetName(pChild);
+            const float cOff = glm::length(ToGlm(At<NiTransform>(pChild, kWorldOffset).translate) - cMagicAt);
+            const NiTransform& cLocal = At<NiTransform>(pChild, kLocalOffset);
+            size_t below = 0;
+            ForEachChild(pChild, [&below](void*) { ++below; });
+            children += fmt::format("{}'{}' {:.0f} from it, local ({:.1f}) scale {:.2f}, {} below", children.empty() ? "" : ", ", pName ? pName : "", cOff, cLocal.translate,
+                                    cLocal.scale, below);
+        });
+        if (count > 0)
+            spdlog::info("SpellArtDiag: copy {:X} {} magic node {:.0f} from the hand; {} below it: {}", aFormId, side ? "right" : "left",
+                         glm::length(cMagicAt - ToGlm(hand.World().translate)), count, children);
+    }
+}
+
+/**
+ * A posed copy's transforms as the frame end leaves them: every bone of the skeleton and the weapons below their attach nodes, each once,
+ * and the 3D root only when the frame end placed it itself (a body its owner moves); otherwise the root is the game's to place.
  *
  * @param acRig The copy's rig.
  * @param apRoot The copy's 3D root.
+ * @param aKeepRoot True to keep the 3D root's transform too.
  * @return The transforms, each with the check that its memory is still the same bone's.
  */
-PoseReplay::Writes KeepPosedTransforms(const Rig& acRig, void* apRoot) noexcept
+PoseReplay::Writes KeepPosedTransforms(const Rig& acRig, void* apRoot, const bool aKeepRoot) noexcept
 {
     PoseReplay::Writes writes;
     writes.reserve(2 * acRig.Body.size() + 16);
@@ -3805,7 +3960,8 @@ PoseReplay::Writes KeepPosedTransforms(const Rig& acRig, void* apRoot) noexcept
         if (seen.insert(acBone.pNode ? acBone.pNode : static_cast<const void*>(acBone.pEntry)).second)
             acBone.KeepWorld(writes, pArraySlot, acRig.pBoneArray);
     };
-    keep(MakeRigBone(apRoot, nullptr));
+    if (aKeepRoot)
+        keep(MakeRigBone(apRoot, nullptr));
     for (const RigBone& bone : acRig.Body)
         keep(bone);
     for (const RigBone& bone : acRig.Bones)
@@ -3816,6 +3972,7 @@ PoseReplay::Writes KeepPosedTransforms(const Rig& acRig, void* apRoot) noexcept
         for (const RigBone& below : acRig.AttachBelow[side])
             keep(below);
     }
+    ForEachBelowMagicNodes(acRig, [&keep](void* pObject) { keep(MakeRigBone(pObject, nullptr)); });
     return writes;
 }
 } // namespace
@@ -3853,17 +4010,17 @@ void OnFrameEnd() noexcept
      */
     struct PosesKeptLast
     {
-        //! The copies posed in this frame, with the 3D root each was posed on.
-        std::vector<std::pair<uint32_t, void*>> Posed;
+        //! The copies posed in this frame, with the 3D root each was posed on, and whether its pose follows that root (PoseReplay::Keep).
+        std::vector<std::tuple<uint32_t, void*, bool>> Posed;
 
         /**
          * Keep each posed copy's transforms as drawn (PoseReplay::Keep).
          */
         ~PosesKeptLast()
         {
-            for (const auto& [formId, pRoot] : Posed)
+            for (const auto& [formId, pRoot, followRoot] : Posed)
                 if (const auto cIt = s_rigs.find(formId); cIt != s_rigs.end())
-                    PoseReplay::Keep(formId, pRoot, KeepPosedTransforms(cIt->second, pRoot));
+                    PoseReplay::Keep(formId, pRoot, KeepPosedTransforms(cIt->second, pRoot, !followRoot), followRoot);
         }
     } posesKeptLast;
 
@@ -4135,13 +4292,14 @@ void OnFrameEnd() noexcept
             continue;
         }
 
-        // TEMPORARY (PoseKeepDiag): whether the bones are still where the last frame end put them.
+        // TEMPORARY (PoseKeepDiag): whether the bones are still where the last frame end put them, on the body: measured from the copy's 3D root,
+        // so the body moving as the game places it is not counted, and the animation's stance coming back is.
         // A pelvis that moved less than this since the last frame end was left alone.
         constexpr float cLeftAloneWithin = 0.5f;
         const RigBone& keptPelvis = rig.Bones[VRPose::kPelvis];
         const bool cWatchKeep = pCount && !isBody && (keptPelvis.pNode || keptPelvis.pEntry);
         const bool cPosedJustBefore = cWatchKeep && rig.PelvisLeftAt != 0 && rig.PelvisLeftAt + 1 == s_frameEndNumber;
-        const bool cStillWhereLeft = cPosedJustBefore && glm::distance(ToGlm(keptPelvis.World().translate), rig.PelvisLeft) < cLeftAloneWithin;
+        const bool cStillWhereLeft = cPosedJustBefore && glm::distance(OnRoot(pRoot, keptPelvis.World().translate), rig.PelvisLeft) < cLeftAloneWithin;
 
         // Its place for this frame, kept by the interpolation, is given now, so the pose below is the last thing written to it before it is drawn.
         PosedCopyPlacement::GiveKeptPlace(pActor);
@@ -4208,7 +4366,7 @@ void OnFrameEnd() noexcept
         {
             if (cPosedJustBefore)
                 PoseKeepDiag::NotePosed(formId, cStillWhereLeft, glm::length(glm::vec2(worldOffset.x, worldOffset.y)));
-            rig.PelvisLeft = ToGlm(keptPelvis.World().translate);
+            rig.PelvisLeft = OnRoot(pRoot, keptPelvis.World().translate);
             rig.PelvisLeftAt = s_frameEndNumber;
         }
         // Confirm in the log the first time this copy's fingers are posed.
@@ -4221,9 +4379,11 @@ void OnFrameEnd() noexcept
         switchCount.Posed = true;
         ReachHands(rig, pose);
         PlaceWeapons(rig, pose);
+        PlaceBelowMagicNodes(rig);
 #ifdef SKYRIMVR
         // The pose as drawn, kept once the arrows are placed, for the game's update that would otherwise undo it while the next frame is drawn.
-        posesKeptLast.Posed.emplace_back(formId, pRoot);
+        // A body moved by its owner is placed here at the owner's spot, not where the game has it: its pose stays where it was drawn.
+        posesKeptLast.Posed.emplace_back(formId, pRoot, !pose.HasRootPosition);
 #endif
         LogWeaponHandsOnce(formId, rig, pose);
         // The weapons' physics bodies, blade contact and the drawn pose for the hit rule exist only in VR builds.
@@ -4263,14 +4423,14 @@ void OnFrameEnd() noexcept
                 const glm::vec3 rootAt = ToGlm(rootWorld.translate);
                 const glm::vec3 copyLeft = inverseRoot * (ToGlm(rig.Bones[VRPose::kLeftHand].World().translate) - rootAt);
                 const glm::vec3 copyRight = inverseRoot * (ToGlm(rig.Bones[VRPose::kRightHand].World().translate) - rootAt);
-                // How high the body is drawn against where the reference stands: a lying or sinking copy shows here.
-                spdlog::info("VRBodySync: actor {:X} body -- reference z {:.0f}, 3D root z {:.0f}, head {:.0f} above the root, knock state {}", formId, pActor->position.z, rootAt.z,
-                             rig.Bones[VRPose::kHead].pNode || rig.Bones[VRPose::kHead].pEntry ? ToGlm(rig.Bones[VRPose::kHead].World().translate).z - rootAt.z : 0.f,
-                             (pActor->actorState.flags1 >> 25) & 0x7);
                 spdlog::info("VRBodySync: actor {:X} hands -- owner L({:.1f}) R({:.1f}); copy L({:.1f}) R({:.1f})", formId,
                              pose.HandOffsets[0], pose.HandOffsets[1], copyLeft, copyRight);
             }
         }
+        LogBodyPlace(formId, pActor, pRoot, rig, now);
+#ifdef SKYRIMVR
+        LogSpellArt(formId, rig, now);
+#endif
     }
 
 #ifdef SKYRIMVR

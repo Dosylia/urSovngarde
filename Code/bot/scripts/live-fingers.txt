@@ -25,6 +25,7 @@ replay me 3
 wait 3
 log CHECK absent VRBodySync: finger bones not found by shape
 log CHECK logged VRBodySync: actor \w+ fingers posed \(left true, right true\)
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
 log CHECK game alive
 wait 3
 log done

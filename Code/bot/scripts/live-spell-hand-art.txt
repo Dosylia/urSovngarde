@@ -1,0 +1,38 @@
+# A readied spell's art stays on a VR player's copy's hands.
+#
+#   python Tools\VR\live-check.py live-spell-hand-art
+#
+# In play, another VR player's readied spells glowed beside the copy's hands, not in them.
+# The setup is live-hands': the bot replays the player's own stream as its character, 50 units in front of the headset,
+# so its copy here is posed from a VR pose. The bot readies Flames in both hands; SpellArtDiag says, every 5 s,
+# how far each magic node and the art hanging from it are drawn from the copy's hand.
+# Red without the placement of the art from its parent: 30 to 67 units from the magic node.
+log live spell hand art
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+log -- this bot plays it back as its own character, with Flames readied in both hands
+equip 12FCD spell
+equip 12FCD left spell
+draw on
+handtargets -2 -18 38 8 -16 40
+log DO logmark
+replay me 3
+wait 14
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ left magic node \d+ from the hand; 1 below it: 'MagicLeft' \d from it
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ right magic node \d+ from the hand; 1 below it: 'MagicRight' \d from it
+log CHECK absent SpellArtDiag: copy [0-9A-F]+ \w+ magic node \d+ from the hand; 1 below it: 'Magic\w+' \d\d+ from it
+log SHOT spell art on the copy's hands
+wait 4
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop

@@ -32,6 +32,7 @@ wait 3
 wait 22
 log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at \d{1,2} \(
 log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at \d{3,} \(
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
 log CHECK game alive
 wait 3
 log done

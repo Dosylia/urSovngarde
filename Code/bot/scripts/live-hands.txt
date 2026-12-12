@@ -35,6 +35,7 @@ wait 3
 log CHECK hands within 5
 log SHOT hands of copy
 wait 4
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
 log CHECK game alive
 wait 3
 log done
