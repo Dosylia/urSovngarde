@@ -6,6 +6,7 @@
 #include <Games/ActorExtension.h>
 #include <Interface/Menus/ContainerMenuTake.h>
 #include <UI/Banner/VRBanner.h>
+#include <Services/TradeService.h>
 #include <Services/ActorValueService.h>
 #include <Services/CalendarService.h>
 #include <Services/CharacterService.h>
@@ -358,6 +359,61 @@ __declspec(dllexport) bool urSovngarde_ReviveActor(uint32_t aFormId) noexcept
 __declspec(dllexport) bool urSovngarde_TakeContainerMenuItem(uint32_t aBaseId) noexcept
 {
     AddCall([aBaseId] { ContainerMenuTake::TakeItem(aBaseId); });
+    return true;
+}
+
+/**
+ * Answer the last trade invitation, as the trade window's buttons will.
+ * Only the test rig calls it until the trade window exists.
+ *
+ * @param aAccept True to open the trade.
+ * @return True, once the answer is queued.
+ */
+__declspec(dllexport) bool urSovngarde_TradeAnswer(bool aAccept) noexcept
+{
+    AddCall([aAccept] {
+        TradeService& trades = World::Get().ctx().at<TradeService>();
+        trades.Answer(trades.GetLastInviterId(), aAccept);
+    });
+    return true;
+}
+
+/**
+ * Add a stack of the player's inventory to the trade offer, or clear the offer.
+ * Only the test rig calls it until the trade window exists.
+ *
+ * @param aFormId The item's form id in this game.
+ * @param aCount How many to offer; 0 clears the offer.
+ * @return True, once the change is queued.
+ */
+__declspec(dllexport) bool urSovngarde_TradeOfferItem(uint32_t aFormId, int32_t aCount) noexcept
+{
+    AddCall([aFormId, aCount] { World::Get().ctx().at<TradeService>().OfferFromInventory(aFormId, aCount); });
+    return true;
+}
+
+/**
+ * Accept both trade offers as they stand, or take the acceptance back.
+ * Only the test rig calls it until the trade window exists.
+ *
+ * @param aConfirmed True to accept.
+ * @return True, once it is queued.
+ */
+__declspec(dllexport) bool urSovngarde_TradeConfirm(bool aConfirmed) noexcept
+{
+    AddCall([aConfirmed] { World::Get().ctx().at<TradeService>().Confirm(aConfirmed); });
+    return true;
+}
+
+/**
+ * Cancel the open trade.
+ * Only the test rig calls it until the trade window exists.
+ *
+ * @return True, once it is queued.
+ */
+__declspec(dllexport) bool urSovngarde_TradeCancel() noexcept
+{
+    AddCall([] { World::Get().ctx().at<TradeService>().Cancel(); });
     return true;
 }
 }

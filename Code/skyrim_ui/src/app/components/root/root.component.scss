@@ -88,6 +88,17 @@
     width: 62vw;
     max-width: 62vw;
   }
+
+  // The trade window has the plain frame of new windows and a fixed size, so filtering never makes it jump.
+  // It fills the panel under the top bar, keeping 1rem from the edges.
+  .app-root-views > app-popup[data-popup='trade'] > app-window {
+    width: min(56rem, calc(100vw - 2rem));
+    max-width: none;
+    min-width: 0;
+    height: calc(100vh - 6.5rem);
+    border: 2px solid rgba(240, 232, 214, 0.45);
+    border-image: none;
+  }
 }
 
 // The window behind an error stays open, out of sight, so the error's Back button returns to it.

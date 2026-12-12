@@ -1,0 +1,62 @@
+# The server restarts in the middle of an exchange, after the player's game took the dagger out: once back online,
+# the player's game asks what became of it, the new server knows nothing of it, and the dagger comes back.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-server-restart
+#
+# The bot holds its take-out report for 60 s, so the exchange waits after the player's take-out; the server restarts.
+# Both games reconnect on their own and resume: each gets its own items back, so nothing is lost or doubled.
+# Red without the escrow and resume: the dagger that left at the take-out never comes back.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+# max runtime: 420
+log live trade server restart
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log -- a trade where the bot holds its take-out: the player's dagger goes, then the exchange waits
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+trade step1 hold 60
+trade confirm
+wait 2
+log DO export urSovngarde_TradeConfirm 1
+wait 4
+log CHECK logged Trade: took out the offer of trade \d+
+log CHECK ref 14 count 1397E 0
+
+log -- the server restarts; both games come back and ask what became of the exchange
+log DO server restart
+wait 60
+waitfor connected 120
+waitfor known other 60
+trade resume
+waitfor tradegivenback >= 1 30
+expect tradereceived == 0
+
+log -- the player's dagger is back, and no gold came
+wait 5
+log CHECK logged Trade: back online; asking what became of the exchange with token
+log CHECK logged Trade: added 1 entries for trade \d+
+log CHECK ref 14 count 1397E 1
+log CHECK ref 14 count F 0
+log CHECK game alive
+log done
+stop

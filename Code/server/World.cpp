@@ -24,6 +24,7 @@
 #include <Services/ReviveService.h>
 #include <Services/SleepVoteService.h>
 #include <Services/HourMoveService.h>
+#include <Services/TradeService.h>
 
 #include <es_loader/ESLoader.h>
 
@@ -62,6 +63,7 @@ World::World()
     ctx().emplace<ReviveService>(*this, m_dispatcher);
     ctx().emplace<SleepVoteService>(*this, m_dispatcher);
     ctx().emplace<HourMoveService>(*this, m_dispatcher);
+    ctx().emplace<TradeService>(*this, m_dispatcher);
 
     ESLoader::ESLoader loader;
     // emplace loaded mods into modscomponent.

@@ -12,6 +12,7 @@ import { EventEmitter } from 'events';
 import { fromEvent } from 'rxjs';
 import { MessageTypes } from '../services/chat.service';
 import { ErrorEvents } from '../services/error.service';
+import { TradeState } from '../models/trade';
 import { MockPlayer } from './mock-player';
 
 let nextPlayerId = 1;
@@ -313,6 +314,10 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
     this.sendLauncherState();
     setInterval(() => this.sendLauncherState(), 5000);
     this.emit('steamFriends', JSON.stringify(this.steamFriends));
+    const tradeScene = new URLSearchParams(window.location.search).get('trade');
+    if (tradeScene) {
+      this.playTradeScene(tradeScene);
+    }
 
     fromEvent(window, 'keydown').subscribe((event: KeyboardEvent) => {
       if (event.ctrlKey && event.location === 2) {
@@ -330,6 +335,179 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
         }
       }
     });
+  }
+
+  /** The mock's open trade, or null: the invited player answers at once. */
+  private mockTrade: TradeState | null = null;
+
+  /** True to keep the exchange running, so the window stays covered for a look at it. */
+  private holdMockExchange = false;
+
+  /** Open a trade with the invited player straight away, with a few made-up stacks; the partner adds one a moment later. */
+  tradeInvite(playerId: number): void {
+    this.mockTrade = {
+      tradeId: 1,
+      partnerId: playerId,
+      revision: 1,
+      own: [],
+      partner: [
+        { name: 'Glass Dagger', count: 1, marks: ['enchanted'], value: 412, weight: 4.5, gold: false },
+        { name: 'Gold', count: 150, marks: [], value: 1, weight: 0, gold: true },
+      ],
+      ownConfirmed: false,
+      partnerConfirmed: false,
+      tradable: [
+        { index: 0, name: 'Gold', count: 1240, offered: 0, marks: [], value: 1, weight: 0, gold: true, category: 'misc' },
+        { index: 1, name: 'Steel Sword', count: 1, offered: 0, marks: ['tempered', 'poisoned'], value: 45, weight: 10, gold: false, category: 'weapons' },
+        { index: 2, name: 'Iron Dagger', count: 2, offered: 0, marks: ['tempered'], value: 10, weight: 2, gold: false, category: 'weapons' },
+        { index: 3, name: 'Elven Gauntlets', count: 1, offered: 0, marks: ['enchanted'], value: 120, weight: 2, gold: false, category: 'apparel' },
+        { index: 4, name: 'Potion of Plentiful Healing', count: 5, offered: 0, marks: ['brewed'], value: -1, weight: 0.5, gold: false, category: 'potions' },
+        { index: 5, name: 'Potion of Healing', count: 4, offered: 0, marks: [], value: -1, weight: 0.5, gold: false, category: 'potions' },
+        { index: 6, name: 'Deathbell', count: 12, offered: 0, marks: [], value: -1, weight: 0.1, gold: false, category: 'ingredients' },
+        { index: 7, name: 'Petty Soul Gem', count: 3, offered: 0, marks: [], value: 20, weight: 0.5, gold: false, category: 'misc' },
+        { index: 8, name: 'Sweetroll', count: 3, offered: 0, marks: [], value: 2, weight: 0.5, gold: false, category: 'misc' },
+      ],
+    };
+    this.emitMockTrade();
+    setTimeout(() => this.mockPartnerAdds(1), 3000);
+  }
+
+  /** Accepting opens a trade with the inviter; declining ends the invitation. */
+  tradeAnswer(inviterId: number, accept: boolean): void {
+    if (accept) {
+      this.tradeInvite(inviterId);
+    } else {
+      this.emit('tradeEnded', 'DECLINED', inviterId, 0);
+    }
+  }
+
+  /** Put the picked stacks in the offer; any change takes both acceptances back. */
+  tradeOffer(picks: string): void {
+    if (!this.mockTrade) {
+      return;
+    }
+    const tradable = this.mockTrade.tradable;
+    const chosen = picks
+      .split(',')
+      .filter(pick => pick.length > 0)
+      .map(pick => pick.split(':').map(Number))
+      .filter(([index, count]) => index >= 0 && index < tradable.length && count > 0);
+    tradable.forEach(item => (item.offered = 0));
+    chosen.forEach(([index, count]) => (tradable[index].offered = Math.min(count, tradable[index].count)));
+    this.mockTrade.own = tradable
+      .filter(item => item.offered > 0)
+      .map(item => ({ name: item.name, count: item.offered, marks: item.marks, value: item.value, weight: item.weight, gold: item.gold }));
+    this.changeMockTrade();
+  }
+
+  /** The partner accepts a second after the player does, then the exchange runs and completes. */
+  tradeConfirm(confirmed: boolean): void {
+    if (!this.mockTrade) {
+      return;
+    }
+    this.mockTrade.ownConfirmed = confirmed;
+    this.emitMockTrade();
+    if (confirmed) {
+      setTimeout(() => this.finishMockTrade(), 1000);
+    }
+  }
+
+  /** End the open trade as cancelled. */
+  tradeCancel(): void {
+    if (this.mockTrade) {
+      const partnerId = this.mockTrade.partnerId;
+      const tradeId = this.mockTrade.tradeId;
+      this.mockTrade = null;
+      this.emit('tradeEnded', 'CANCELLED', partnerId, tradeId);
+    }
+  }
+
+  /** Send the open trade's state to the menu, as the game would. */
+  private emitMockTrade(): void {
+    this.emit('tradeState', JSON.stringify(this.mockTrade));
+  }
+
+  /** A change of either offer: a new revision, and both acceptances taken back. */
+  private changeMockTrade(): void {
+    if (this.mockTrade) {
+      this.mockTrade.revision++;
+      this.mockTrade.ownConfirmed = false;
+      this.mockTrade.partnerConfirmed = false;
+      this.emitMockTrade();
+    }
+  }
+
+  /** The partner adds a stack to their offer, if the same trade is still open, so the window marks it as new. */
+  private mockPartnerAdds(tradeId: number): void {
+    if (this.mockTrade?.tradeId === tradeId) {
+      this.mockTrade.partner = [...this.mockTrade.partner, { name: 'Elven Arrows', count: 24, marks: [], value: 3, weight: 0, gold: false }];
+      this.changeMockTrade();
+    }
+  }
+
+  /** The partner accepts the offers as they stand. */
+  private mockPartnerAccepts(): void {
+    if (this.mockTrade) {
+      this.mockTrade.partnerConfirmed = true;
+      this.emitMockTrade();
+    }
+  }
+
+  /** The partner accepts too, then the exchange runs for a second and completes, unless it is held for a look. */
+  private finishMockTrade(): void {
+    if (!this.mockTrade?.ownConfirmed) {
+      return;
+    }
+    this.mockTrade.partnerConfirmed = true;
+    this.emitMockTrade();
+    this.emit('tradeExchanging');
+    if (this.holdMockExchange) {
+      return;
+    }
+    const { partnerId, tradeId } = this.mockTrade;
+    setTimeout(() => {
+      this.mockTrade = null;
+      this.emit('tradeEnded', 'COMPLETED', partnerId, tradeId);
+    }, 1000);
+  }
+
+  /**
+   * Show the trade window in one of its states as soon as the page loads, for a look or a screenshot.
+   * Read from the page's address: ?trade=empty (nothing offered yet), new (the partner just added a stack),
+   * offer (both offer, the partner accepted), choose ("How many?"), exchanging, or invite (the invitation).
+   * The menu opens connected, with one other player.
+   */
+  private playTradeScene(scene: string): void {
+    const partner = this.addMockPlayer();
+    this.connect('127.0.0.1', 10578, '');
+    setTimeout(() => {
+      if (scene === 'invite') {
+        this.emit('tradeInvited', partner.id);
+        return;
+      }
+      this.active = true;
+      this.emit('activate');
+      this.tradeInvite(partner.id);
+      if (scene === 'empty' && this.mockTrade) {
+        this.mockTrade.partner = [];
+        this.emitMockTrade();
+      }
+    }, 500);
+    // The partner adds a stack 3 s after the trade opens; the offers below come after that.
+    const offerAt = 4000;
+    if (['offer', 'choose', 'exchanging'].includes(scene)) {
+      setTimeout(() => this.tradeOffer('0:300,3:1,4:2'), offerAt);
+    }
+    if (scene === 'offer') {
+      setTimeout(() => this.mockPartnerAccepts(), offerAt + 2500);
+    }
+    if (scene === 'choose') {
+      setTimeout(() => document.querySelectorAll<HTMLButtonElement>('.trade-row')[4]?.click(), offerAt + 2500);
+    }
+    if (scene === 'exchanging') {
+      this.holdMockExchange = true;
+      setTimeout(() => this.tradeConfirm(true), offerAt + 2500);
+    }
   }
 
   setMockVersion(version: string): void {

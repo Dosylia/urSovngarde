@@ -1,0 +1,33 @@
+# Activating another player's character asks them to trade, instead of the "Talk" that does nothing.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-activate
+#
+# The player activates the bot's character; the bot receives a trade invitation, accepts it, and cancels the trade.
+# Red without the activation: the game starts its own talk with the copy, and no invitation reaches the bot.
+log live trade activate
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player activates the bot's character
+log DO logmark
+log DO papyrus ObjectReference Activate copy 14 b:false
+waitfor tradeinvites >= 1 15
+
+log -- the bot accepts, so the trade opens on both sides, then cancels it
+trade accept
+waitfor tradeopen 15
+wait 2
+trade cancel
+waitfor tradeend cancelled 15
+
+wait 2
+log CHECK logged Trade: asked player \d+ to trade
+log CHECK logged Trade: trade \d+ at revision \d+
+log CHECK logged Trade: trade \d+ with player \d+ ended: cancelled
+log CHECK menu closed DialogueMenu
+log CHECK game alive
+log done
+stop

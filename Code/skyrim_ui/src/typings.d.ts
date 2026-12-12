@@ -103,6 +103,21 @@ declare namespace SkyrimTogetherTypes {
 
   /** Steam friends playing urSovngarde, as JSON: { friends: [{ id, name, hosting, onServer, reachable, password, code }] }. */
   type SteamFriendsCallback = (text: string) => void;
+
+  /** A player asks to trade: their server id. */
+  type TradeInvitedCallback = (inviterId: number) => void;
+
+  /** The open trade's state, as JSON: { tradeId, partnerId, revision, own, partner, ownConfirmed, partnerConfirmed, tradable }. */
+  type TradeStateCallback = (text: string) => void;
+
+  /** The exchange started: the window locks until the trade ends. */
+  type TradeExchangingCallback = () => void;
+
+  /**
+   * The trade or invitation ended: why, as a text key under COMPONENT.TRADE.END, the other player's server id (0 when unknown),
+   * and the trade's id (0 for an invitation, which leaves an open trade alone).
+   */
+  type TradeEndedCallback = (reasonKey: string, partnerId: number, tradeId: number) => void;
 }
 
 /** Global Skyrim: Together object. */
@@ -230,6 +245,18 @@ interface SkyrimTogether {
     event: 'partyInviteReceived',
     callback: SkyrimTogetherTypes.PartyInviteReceivedCallback,
   ): void;
+
+  /** Add listener to trade invitations. */
+  on(event: 'tradeInvited', callback: SkyrimTogetherTypes.TradeInvitedCallback): void;
+
+  /** Add listener to the open trade's state. */
+  on(event: 'tradeState', callback: SkyrimTogetherTypes.TradeStateCallback): void;
+
+  /** Add listener to the start of a trade's exchange. */
+  on(event: 'tradeExchanging', callback: SkyrimTogetherTypes.TradeExchangingCallback): void;
+
+  /** Add listener to the end of a trade or invitation. */
+  on(event: 'tradeEnded', callback: SkyrimTogetherTypes.TradeEndedCallback): void;
 
   /** Add listener to when the urSovngarde launcher's state changes. */
   on(
@@ -379,6 +406,8 @@ interface SkyrimTogether {
     callback?: SkyrimTogetherTypes.PartyInviteReceivedCallback,
   ): void;
 
+  off(event: 'tradeInvited' | 'tradeState' | 'tradeExchanging' | 'tradeEnded', callback?: (...args: any[]) => void): void;
+
   off(
     event: 'launcherState',
     callback?: SkyrimTogetherTypes.LauncherStateCallback,
@@ -511,6 +540,21 @@ interface SkyrimTogether {
    * @param playerId Id of the player to which the invite should be sent.
    */
   createPartyInvite(playerId: number): void;
+
+  /** Ask a player to trade. */
+  tradeInvite(playerId: number): void;
+
+  /** Accept or decline one player's trade invitation. */
+  tradeAnswer(inviterId: number, accept: boolean): void;
+
+  /** Set the trade offer: "index:count,..." of the listed tradable stacks. */
+  tradeOffer(picks: string): void;
+
+  /** Accept both offers as they stand, or take the acceptance back. */
+  tradeConfirm(confirmed: boolean): void;
+
+  /** Cancel the open trade. */
+  tradeCancel(): void;
 
   /**
    * Accept a party invite.

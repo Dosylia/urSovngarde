@@ -37,6 +37,8 @@ import { controlsAnimation } from './controls.animation';
 import { notificationsAnimation } from './notifications.animation';
 import { map } from 'rxjs/operators';
 import { VoiceService } from '../../services/voice.service';
+import { TradeService } from '../../services/trade.service';
+import { PopupNotification } from '../../models/popup-notification';
 import { JoinService } from '../../services/join.service';
 
 const REVEAL_EFFECT_DURATION_MS = 10000 // todo: pass value from C++?
@@ -144,11 +146,15 @@ export class RootComponent implements OnInit {
     public readonly overlay: Overlay, // used for mockup
     private readonly voiceService: VoiceService, // sends the voice settings to the game from the start
     private readonly joinService: JoinService,
+    private readonly tradeService: TradeService,
   ) {
     this.translocoService.setActiveLang(
       this.settingService.settings.language.getValue(),
     );
   }
+
+  /** The trade invitation popups still showing, by the inviting player's server id. */
+  private readonly tradeInvitePopups = new Map<number, PopupNotification>();
 
   /** The last server this menu joined, for the Rejoin button. */
   public get lastServer(): string {
@@ -160,6 +166,71 @@ export class RootComponent implements OnInit {
     this.onActivationStateSubscription();
     this.onFontSizeSubscription();
     this.onConnectionToasts();
+    this.onTradeSubscriptions();
+  }
+
+  /**
+   * An open trade shows its window while the menu is open; one that opens while the menu is shut waits for it (the game says so on the HUD).
+   * No trade closes the window. An invitation shows a popup with Accept and Decline, taken away when the invitation ends.
+   * An end says why in a toast; a lost connection already has its own.
+   */
+  private onTradeSubscriptions(): void {
+    this.tradeService.state.pipe(takeUntil(this.destroy$)).subscribe(state => {
+      const showing = this.uiRepository.getView() === View.TRADE;
+      if (!state && showing) {
+        this.closeView();
+      } else if (state && !showing && this.client.activationStateChange.value) {
+        this.setView(View.TRADE);
+      }
+    });
+    this.tradeService.invitation.pipe(takeUntil(this.destroy$)).subscribe(inviterId => {
+      if (inviterId !== null) {
+        this.showTradeInvite(inviterId);
+      }
+    });
+    this.tradeService.ended.pipe(takeUntil(this.destroy$)).subscribe(end => {
+      this.removeTradeInvites(end.reasonKey === 'DISCONNECTED' ? null : end.partnerId);
+      if (end.reasonKey !== 'DISCONNECTED') {
+        const name = this.playerNameOrStandIn(end.partnerId);
+        this.popupNotificationService.addToast(`COMPONENT.TRADE.END.${end.reasonKey}`, { name }, this.tradeEndKind(end.reasonKey));
+      }
+    });
+  }
+
+  /** How a trade's end is framed: green when done, red when it failed, gold for every other end. */
+  private tradeEndKind(reasonKey: string): 'ok' | 'bad' | null {
+    if (reasonKey === 'COMPLETED') {
+      return 'ok';
+    }
+    return reasonKey === 'FAILED' ? 'bad' : null;
+  }
+
+  /** A connected player's name by server id, or "The other player" when the list does not hold them yet, to start a sentence. */
+  private playerNameOrStandIn(playerId: number): string {
+    const name = this.playerListService.playerList.value?.players.find(p => p.id === playerId)?.name;
+    return name || this.translocoService.translate('COMPONENT.TRADE.THE_OTHER_PLAYER_START');
+  }
+
+  /** Show a player's invitation as a popup whose buttons answer that player. */
+  private showTradeInvite(inviterId: number): void {
+    this.removeTradeInvites(inviterId);
+    const name = this.playerNameOrStandIn(inviterId);
+    const answer = (accept: boolean) => {
+      this.tradeInvitePopups.delete(inviterId);
+      this.tradeService.answer(inviterId, accept);
+    };
+    const popup = this.popupNotificationService.addTradeInvite(name, () => answer(true), () => answer(false));
+    this.tradeInvitePopups.set(inviterId, popup);
+  }
+
+  /** Take away the invitation popup of one player, or of every player when null. */
+  private removeTradeInvites(inviterId: number | null): void {
+    for (const [id, popup] of [...this.tradeInvitePopups]) {
+      if (inviterId === null || id === inviterId) {
+        this.popupNotificationService.removeMessage(popup);
+        this.tradeInvitePopups.delete(id);
+      }
+    }
   }
 
   public onInGameStateSubscription() {
@@ -185,6 +256,9 @@ export class RootComponent implements OnInit {
         }
         if (!state) {
           this.closeView();
+        } else if (this.tradeService.state.value) {
+          // A trade that opened while the menu was shut shows as soon as the menu opens.
+          this.setView(View.TRADE);
         }
       });
   }

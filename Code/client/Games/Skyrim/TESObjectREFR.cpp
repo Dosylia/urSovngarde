@@ -8,6 +8,7 @@
 
 #include <World.h>
 #include <Services/PapyrusService.h>
+#include <Services/TradeService.h>
 #include <Events/ActivateEvent.h>
 #include <Events/InventoryChangeEvent.h>
 #include <Events/DroppedItemEvents.h>
@@ -571,6 +572,13 @@ ExtraContainerChanges::Data* TESObjectREFR::GetContainerChanges() const noexcept
     return TiltedPhoques::ThisCall(s_getContainerChangs, this);
 }
 
+/** One stack of an item: one of its lists, or its loose copies. */
+struct MatchingStack
+{
+    ExtraDataList* pList = nullptr; // null for the loose copies
+    int32_t Available = 0;          // how many copies the stack holds
+};
+
 namespace
 {
 // The base container's count of an item, made positive as the game reads it.
@@ -740,6 +748,112 @@ private:
     Vector<const ExtraDataList*> m_itemLists;
     Hand m_hands[3];
 };
+
+/**
+ * Count every copy an inventory holds, whatever its extra data.
+ *
+ * @param acInventory The inventory.
+ * @return The sum of its entries' counts.
+ */
+int64_t TotalCount(const Inventory& acInventory) noexcept
+{
+    int64_t total = 0;
+    for (const Inventory::Entry& cEntry : acInventory.Entries)
+        total += cEntry.Count;
+    return total;
+}
+
+/**
+ * Count the copies of every stack in an inventory that merges with an entry: the entry's whole group.
+ *
+ * @param acInventory The inventory.
+ * @param acEntry The entry whose group is counted.
+ * @return The group's copies.
+ */
+int64_t GroupCount(const Inventory& acInventory, const Inventory::Entry& acEntry) noexcept
+{
+    int64_t total = 0;
+    for (const Inventory::Entry& cEntry : acInventory.Entries)
+    {
+        if (cEntry.CanBeMerged(acEntry))
+            total += cEntry.Count;
+    }
+    return total;
+}
+
+/**
+ * Tell whether an earlier stack of an inventory merges with the stack at an index, so their group was already handled.
+ *
+ * @param acInventory The inventory.
+ * @param aIndex The stack's index.
+ * @return True when a stack before it is of the same group.
+ */
+bool IsGroupSeen(const Inventory& acInventory, const size_t aIndex) noexcept
+{
+    for (size_t i = 0; i < aIndex; ++i)
+    {
+        if (acInventory.Entries[i].CanBeMerged(acInventory.Entries[aIndex]))
+            return true;
+    }
+    return false;
+}
+
+// Removals one call of RemoveMatchingItems may make beyond one per list of the item.
+constexpr size_t kMatchingRemovalSpare = 4;
+
+/**
+ * Count an item's loose copies: those of the base container and the change entry that no extra data list holds.
+ * A list the game dropped (no data) holds no copy.
+ *
+ * @param apBase The reference's base container; null for none.
+ * @param apEntry The item's change entry; null for none.
+ * @param apItem The item.
+ * @return How many loose copies there are; 0 or less for none.
+ */
+int32_t LooseCount(const TESContainer* apBase, const ExtraContainerChanges::Entry* apEntry, const TESForm* apItem) noexcept
+{
+    int32_t loose = BaseCount(apBase, apItem) + (apEntry ? apEntry->count : 0);
+    if (apEntry && apEntry->dataList)
+    {
+        for (const ExtraDataList* pList : *apEntry->dataList)
+        {
+            if (pList && pList->data)
+                loose -= ListCount(pList);
+        }
+    }
+    return loose;
+}
+
+/**
+ * Find one stack of an item that matches an entry's extra data: one of the item's lists, or its loose copies for an entry with no extra data.
+ *
+ * @param apRef The reference whose inventory is searched.
+ * @param apItem The item.
+ * @param acEntry The entry the stack must match; its count is not compared.
+ * @return The stack, or nothing when none matches.
+ */
+std::optional<MatchingStack> FindMatchingStack(TESObjectREFR* apRef, TESBoundObject* apItem, const Inventory::Entry& acEntry) noexcept
+{
+    const ExtraContainerChanges::Entry* pEntry = ExtraContainerChanges::FindEntry(apRef->GetContainerChanges(), apItem);
+    if (pEntry && pEntry->dataList)
+    {
+        for (ExtraDataList* pList : *pEntry->dataList)
+        {
+            if (!pList || !pList->data)
+                continue;
+            Inventory::Entry listed{};
+            TESObjectREFR::GetItemFromExtraData(listed, pList);
+            if (listed.IsExtraDataEquals(acEntry))
+                return MatchingStack{pList, std::max(ListCount(pList), 1)};
+        }
+    }
+
+    const int32_t cLoose = LooseCount(apRef->GetContainer(), pEntry, apItem);
+    if (acEntry.ContainsExtraData() || cLoose <= 0)
+        return std::nullopt;
+    return MatchingStack{nullptr, cLoose};
+}
+
 } // namespace
 
 Vector<std::pair<TESForm*, bool>> TESObjectREFR::TakeEmptiedHands(uint32_t aFormId) noexcept
@@ -842,21 +956,18 @@ void TESObjectREFR::RemoveAllItems() noexcept
                     continue;
 
                 const int32_t cTotal = BaseCount(pBaseContainer, pCandidate) + pEntry->count;
-                int32_t loose = cTotal;
+                const int32_t loose = LooseCount(pBaseContainer, pEntry, pCandidate);
                 ExtraDataList* pFirstList = nullptr;
                 int32_t firstListCount = 0;
                 if (pEntry->dataList)
                 {
                     for (ExtraDataList* pCandidateList : *pEntry->dataList)
                     {
-                        if (!pCandidateList || !pCandidateList->data)
+                        if (!pCandidateList || !pCandidateList->data || isStuckList(pCandidateList))
                             continue;
-                        loose -= ListCount(pCandidateList);
-                        if (!pFirstList && !isStuckList(pCandidateList))
-                        {
-                            pFirstList = pCandidateList;
-                            firstListCount = std::max(ListCount(pCandidateList), 1);
-                        }
+                        pFirstList = pCandidateList;
+                        firstListCount = std::max(ListCount(pCandidateList), 1);
+                        break;
                     }
                 }
                 if (pFirstList || loose > 0)
@@ -922,6 +1033,118 @@ void TESObjectREFR::RemoveAllItems() noexcept
                 stuckItems.push_back(pItem);
         }
     }
+}
+
+/**
+ * Take out of this inventory the items an entry names: its base, its brew and its extra data, as many as it counts.
+ * A stack with extra data goes with the game's own list for it, so an enchanted or tempered item goes and its plain twin stays.
+ * Each removal is checked by counting again, within a budget; the change reaches the server and the other games as any removal does.
+ *
+ * @param acEntry The items to take out; its count is how many.
+ * @return How many were taken out; fewer than the entry counts when this inventory held fewer.
+ */
+int32_t TESObjectREFR::RemoveMatchingItems(const Inventory::Entry& acEntry) noexcept
+{
+    const BrewedItem cBrew(acEntry.BrewedPotion);
+    TESBoundObject* pItem = Cast<TESBoundObject>(GetGameItem(acEntry.BaseId, cBrew));
+    if (!pItem || acEntry.Count <= 0)
+        return 0;
+
+    size_t budget = ItemLists(GetContainerChanges(), pItem).size() + kMatchingRemovalSpare;
+    int32_t removed = 0;
+    while (removed < acEntry.Count && budget > 0)
+    {
+        --budget;
+        const std::optional<MatchingStack> cStack = FindMatchingStack(this, pItem, acEntry);
+        if (!cStack)
+            break;
+        bool putBack = false;
+        const int32_t cTaken = RemoveFromStack(pItem, *cStack, std::min(cStack->Available, acEntry.Count - removed), acEntry, putBack);
+        // A removal that took only another stack's copies, now put back, may still find the entry's own on the next try, within the budget.
+        if (cTaken <= 0 && !putBack)
+            break;
+        removed += std::max(cTaken, 0);
+    }
+
+    if (removed > 0)
+    {
+        ContainerMenuRefresh::RefreshIfShowing(this);
+        UpdateItemList(nullptr);
+    }
+    return removed;
+}
+
+/**
+ * Remove copies from one stack of an item, counting only the copies that match the entry as taken.
+ * A loose removal the game took from another stack (a worn, tempered or enchanted copy) is put back, so only the entry's own copies ever go.
+ * What went is the item's total before less its total after the put-back: a worn copy put back unworn would otherwise count as a matching one.
+ *
+ * @param apItem The item.
+ * @param acStack The stack to remove from.
+ * @param aCount How many copies to remove.
+ * @param acEntry The entry the copies must match.
+ * @param aOutPutBack Set true when copies of another stack had to be put back, so another try may still find the entry's own.
+ * @return How many matching copies went; 0 when none did.
+ */
+int32_t TESObjectREFR::RemoveFromStack(TESBoundObject* apItem, const MatchingStack& acStack, const int32_t aCount, const Inventory::Entry& acEntry, bool& aOutPutBack) noexcept
+{
+    const auto cOnlyItem = [apItem](TESForm& aForm) { return &aForm == apItem; };
+    const Inventory cBefore = GetInventory(cOnlyItem);
+
+    HandWatch hands(this, apItem);
+    RemoveItem(apItem, aCount, ITEM_REMOVE_REASON::kRemove, acStack.pList, nullptr);
+    hands.EmptyRemovedHands();
+
+    aOutPutBack = PutBackOtherStacks(cBefore, acEntry);
+    const int64_t cTaken = TotalCount(cBefore) - TotalCount(GetInventory(cOnlyItem));
+    if (cTaken <= 0)
+    {
+        spdlog::warn("RemoveMatchingItems: {:X} kept item {:X} after removing {} {}", formID, apItem->formID, aCount, acStack.pList ? "with its list" : "loose");
+        return 0;
+    }
+    return static_cast<int32_t>(cTaken);
+}
+
+/**
+ * Put back copies of other stacks of an item that a removal took although they did not match the entry.
+ * Stacks that merge with each other are one group, put back once by what the group lost.
+ *
+ * @param acBefore The inventory's stacks of the item before the removal.
+ * @param acEntry The entry the removal was for.
+ * @return True when anything was put back.
+ */
+bool TESObjectREFR::PutBackOtherStacks(const Inventory& acBefore, const Inventory::Entry& acEntry) noexcept
+{
+    bool putBack = false;
+    for (size_t i = 0; i < acBefore.Entries.size(); ++i)
+    {
+        const Inventory::Entry& cWas = acBefore.Entries[i];
+        if (cWas.CanBeMerged(acEntry) || IsGroupSeen(acBefore, i))
+            continue;
+        const int64_t cGroupBefore = GroupCount(acBefore, cWas);
+        const int64_t cNow = CountMatchingItems(cWas);
+        if (cNow >= cGroupBefore)
+            continue;
+        Inventory::Entry back = cWas;
+        back.Count = static_cast<int32_t>(cGroupBefore - cNow);
+        back.ExtraWorn = false;
+        back.ExtraWornLeft = false;
+        spdlog::warn("RemoveMatchingItems: {:X} lost {} copies of a stack it was not asked to remove; they are put back", formID, back.Count);
+        AddOrRemoveItem(back);
+        putBack = true;
+    }
+    return putBack;
+}
+
+/**
+ * Count how many copies of an entry's items this inventory holds, extra data included: a worn stack never counts for an unworn entry.
+ *
+ * @param acEntry The items looked for; its count is not compared.
+ * @return How many it holds.
+ */
+int64_t TESObjectREFR::CountMatchingItems(const Inventory::Entry& acEntry) const noexcept
+{
+    return GroupCount(GetInventory(), acEntry);
 }
 
 TESContainer* TESObjectREFR::GetContainer() const noexcept
@@ -1563,6 +1786,13 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
         if (pTargetExtension && pTargetExtension->IsFollowerCopy() && !pTarget->IsDead())
         {
             spdlog::info("Follower: copy {:X} is another player's follower; activating her does nothing here", pTarget->formID);
+            return false;
+        }
+        // Another player cannot be talked to; activating them asks them to trade instead.
+        if (pTargetExtension && pTargetExtension->IsRemotePlayer() && !pTarget->IsDead())
+        {
+            const uint32_t cFormId = pTarget->formID;
+            World::Get().GetRunner().Queue([cFormId] { World::Get().ctx().at<TradeService>().InviteByFormId(cFormId); });
             return false;
         }
     }

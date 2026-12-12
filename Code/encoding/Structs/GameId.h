@@ -19,6 +19,9 @@ struct GameId
 
     uint32_t BaseId;
     uint32_t ModId;
+
+    //! The mod id of a form that exists only in the sender's game, such as a brewed potion or a player-made enchantment.
+    static constexpr uint32_t kTemporaryModId = 0xFFFFFFFF;
 };
 
 namespace std

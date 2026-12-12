@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { combineLatest, Observable, pluck, ReplaySubject, share } from 'rxjs';
 import { map } from 'rxjs/operators';
+import { TradeService } from '../../services/trade.service';
 import { ClientService } from 'src/app/services/client.service';
 import { GroupService } from 'src/app/services/group.service';
 import { PlayerListService } from 'src/app/services/player-list.service';
@@ -27,6 +28,7 @@ export class PlayerListComponent {
     private readonly groupService: GroupService,
     private readonly settingService: SettingService,
     private readonly voiceService: VoiceService,
+    private readonly tradeService: TradeService,
   ) {
     this.playerList$ = combineLatest([
       this.playerListService.playerList.asObservable().pipe(pluck('players')),
@@ -59,6 +61,14 @@ export class PlayerListComponent {
         resetOnRefCountZero: true,
       }),
     );
+  }
+
+  /** True while a trade is open: no second one is asked for. */
+  public readonly tradeOpen$ = this.tradeService.state.pipe(map(state => state !== null));
+
+  /** Ask a player to trade, as the Trade button does. */
+  public sendTradeInvite(playerId: number) {
+    this.tradeService.invite(playerId);
   }
 
   public sendPartyInvite(inviteeId: number) {

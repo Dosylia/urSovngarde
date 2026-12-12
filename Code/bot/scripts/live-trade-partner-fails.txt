@@ -1,0 +1,48 @@
+# The bot fails to take out its gold: the trade is voided and the player's game puts the dagger it took out back.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-partner-fails
+#
+# Red without the give-back: the player's dagger leaves at the take-out and never comes back.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+log live trade partner fails
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log -- the bot asks; both offer; the bot's take-out will fail
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+trade step1 fail
+trade confirm
+wait 2
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradeend exchange_failed 20
+expect tradereceived == 0
+
+log -- the dagger left at the take-out and came back
+wait 3
+log CHECK logged Trade: took out the offer of trade \d+
+log CHECK logged Trade: added 1 entries for trade \d+
+log CHECK ref 14 count 1397E 1
+log CHECK ref 14 count F 0
+log CHECK game alive
+log done
+stop

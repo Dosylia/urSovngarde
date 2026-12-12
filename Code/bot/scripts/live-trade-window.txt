@@ -1,0 +1,67 @@
+# A whole trade through the trade window's own buttons: the invitation's Accept, a row, How many?, and Accept.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-window
+#
+# The bot asks; the player accepts in the invitation popup, presses the dagger's row, offers 20 of 50 gold through
+# How many? (+10 twice, "Offer 20"), and presses Accept; the bot accepts, and the swap runs.
+# Red without the window: no invitation popup, no trade window, and nothing reaches the bot.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and 50 gold.
+log live trade window
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and 50 gold, with the menu open
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+log DO console player.additem F 50
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 50
+log DO export urSovngarde_SetMenuOpen 1
+wait 2
+
+log -- the bot asks; the player presses Accept in the invitation popup
+trade invite other
+wait 3
+log DO logmark
+log CHECK page shows .notification-popup.invitation asks to trade
+log DO page click .notification-popup.invitation button | Accept
+waitfor tradeopen 15
+wait 2
+log CHECK page shows .trade Trading with
+
+log -- the player presses the dagger's row, then offers 20 gold through How many?
+log DO page click .trade-row Iron Dagger
+wait 2
+log DO page click .trade-row Gold
+wait 1
+log CHECK page shows .trade How many?
+log DO page click .trade-steps button | +10
+log DO page click .trade-steps button | +10
+log DO page click .trade-actions button | Offer 20
+waitfor tradepartneritems == 21 15
+
+log -- the bot accepts; the player presses Accept once the 2 s wait is over
+trade confirm
+wait 4
+log DO page click .trade .menu-button.primary | Accept
+waitfor tradereceived >= 1 20
+waitfor tradeend completed 5
+
+log -- the window closed, and the inventory changed as the trade said
+wait 3
+log CHECK bot logged info\] Trade: received .*1397E x1
+log CHECK bot logged info\] Trade: received .*F x20
+log CHECK ref 14 count 1397E 0
+log CHECK ref 14 count F 30
+log CHECK page hides .trade
+log CHECK page shows .notification-popup Trade done
+log DO export urSovngarde_SetMenuOpen 0
+log CHECK game alive
+log done
+stop

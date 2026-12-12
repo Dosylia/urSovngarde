@@ -188,6 +188,9 @@ entries below are under `#ifdef SKYRIMVR` with `static_assert`s.
 
 ## 6. Open bugs
 
+- **Trading: items taken out wait in memory only** (`TradeEscrow`, client). Between taking its offer out and settling, a game holds the items in memory, not in a save.
+  A game that crashes or quits in that window loses them: the server keeps the decided trade, but no resume ever comes. Loading a save from before the exchange in that window doubles them,
+  since the save still holds them and the other player receives them too. The window is short, normally well under a second; longer when the other game sits on a loading screen.
 - **A game that goes on from an older save misses the quest stages the party passed meanwhile** (`QuestService`, client and server). Stages are relayed as they happen, and the server keeps them only
   to drop duplicates, so nothing replays them to a game that is behind, and a skipped stage's script never runs there. Seen on 2026-11-22: player 2's Helgen intro had skipped MQ101's stage 255,
   the only one that switches waiting back on (the game's `SetInChargen`, kept in the save), so every wait and bed was refused with "You cannot wait in this location." `IntroWaitRepair` repairs

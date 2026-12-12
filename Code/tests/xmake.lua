@@ -20,6 +20,10 @@ target("TPTests")
     add_files("../server/RestingPlayers.cpp")
     -- How far a plugin's hour move takes the shared clock (HourMove): plain values in and out.
     add_files("../server/HourMove.cpp")
+    -- The server's trade rules.
+    add_files("../server/TradeBook.cpp")
+    -- This game's escrow of a trade's exchange.
+    add_files("../client/Services/Generic/TradeEscrow.cpp")
     -- The shared clock, for the hours a sleep adds.
     add_files("../common/DateTime.cpp")
     -- Where a Steam friend's server is reached from: plain values in and out.

@@ -68,3 +68,51 @@ button {
   border: 2px solid rgba(240, 232, 214, 0.45);
   padding: 0.3em 0.8em;
 }
+
+// An invitation: menu buttons tall enough for the laser, and the time left draining along its foot.
+// The toasts' column in the top bar is narrow, so the buttons take a second row under the words.
+.notification-popup.invitation {
+  position: relative;
+  flex-wrap: wrap;
+  row-gap: 0.5em;
+  overflow: hidden;
+  padding-bottom: 0.75em;
+
+  p {
+    flex-basis: calc(100% - 3.5em);
+  }
+
+  button {
+    flex: none;
+    min-height: 2.4rem;
+  }
+
+  button:first-of-type {
+    margin-left: auto;
+  }
+}
+
+.time-left {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0.2rem;
+  margin: 0;
+  background: var(--ur-gold);
+  transform-origin: left;
+  animation: time-left-drain linear forwards;
+}
+
+@keyframes time-left-drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+// For less motion the line stays full; the popup still goes when its time is up.
+@media (prefers-reduced-motion: reduce) {
+  .time-left {
+    animation: none;
+  }
+}

@@ -1,0 +1,64 @@
+# Closing the menu during a trade cancels it, and pressing "Cancel trade" does too; nothing moves either time.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-window-close
+#
+# 1. The player offers the dagger through the window, the bot offers gold, then the menu closes: the bot hears "cancelled".
+# 2. Asked again, the player presses "Cancel trade" in the window's head: the bot hears "cancelled" again.
+# Red without the window's cancel: the trade stays open on the server after the menu closed.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+log live trade window close
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold, with the menu open
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+log DO export urSovngarde_SetMenuOpen 1
+wait 2
+
+log 1. a trade with both offers; then the menu closes
+trade invite other
+wait 3
+log DO logmark
+log DO page click .notification-popup.invitation button | Accept
+waitfor tradeopen 15
+wait 2
+log DO page click .trade-row Iron Dagger
+trade offer F:100
+waitfor tradepartneritems == 1 15
+log DO export urSovngarde_SetMenuOpen 0
+waitfor tradeend cancelled 15
+expect not tradeopen
+
+log 2. asked again; the player presses Cancel trade
+log DO export urSovngarde_SetMenuOpen 1
+wait 2
+trade invite other
+wait 3
+log DO page click .notification-popup.invitation button | Accept
+waitfor tradeopen 15
+wait 2
+log DO page click .trade-head button | Cancel trade
+wait 5
+expect not tradeopen
+expect tradereceived == 0
+expect tradegivenback == 0
+
+log -- nothing moved, and the window is gone
+wait 2
+log CHECK absent Trade: took out the offer
+log CHECK ref 14 count 1397E 1
+log CHECK ref 14 count F 0
+log CHECK page hides .trade
+log DO export urSovngarde_SetMenuOpen 0
+log CHECK game alive
+log done
+stop

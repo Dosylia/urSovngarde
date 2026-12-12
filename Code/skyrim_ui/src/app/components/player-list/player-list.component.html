@@ -44,6 +44,13 @@
             >
               {{ 'COMPONENT.PARTY_LIST.INVITE' | transloco }}
             </button>
+            <button
+              class="menu-button compact"
+              [disabled]="tradeOpen$ | async"
+              (click)="sendTradeInvite(player.id)"
+            >
+              {{ 'COMPONENT.PARTY_LIST.TRADE' | transloco }}
+            </button>
           </td>
         </tr>
       </tbody>

@@ -26,6 +26,14 @@ struct HourMoveService
 
     TP_NOCOPYMOVE(HourMoveService);
 
+    /**
+     * Tell whether a player's game reports that they fight.
+     *
+     * @param aPlayerId The player's server id.
+     * @return True while their game reports combat.
+     */
+    bool IsInCombat(uint32_t aPlayerId) const noexcept { return m_playersInCombat.contains(aPlayerId); }
+
 private:
     /**
      * Move the shared clock to the hour asked for, or tell the asker why not.

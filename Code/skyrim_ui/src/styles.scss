@@ -359,6 +359,8 @@ hr {
 :root {
   --ur-ink: #f0e8d6;
   --ur-dim: rgba(240, 232, 214, 0.62);
+  // Secondary text that must still read at arm's length: sub-lines, column heads, totals.
+  --ur-ink-2: rgba(240, 232, 214, 0.8);
   --ur-gold: #c0982c;
   --ur-gold-hi: #e2bb4f;
   --ur-ok: #7ccf86;
@@ -395,10 +397,10 @@ hr {
   }
 
   .menu-button-sub {
-    font-size: 0.75rem;
+    font-size: 0.9rem;
     letter-spacing: 0;
     text-transform: none;
-    color: var(--ur-dim);
+    color: var(--ur-ink-2);
   }
 
   .menu-button-end {

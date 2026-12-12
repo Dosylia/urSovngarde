@@ -76,6 +76,13 @@ enum ClientOpcode : unsigned char
     kRequestNpcPlugins,
     kRequestTimeSkip,
     kRequestCombatState,
+    kTradeInviteRequest,
+    kTradeAnswerRequest,
+    kTradeOfferRequest,
+    kTradeConfirmRequest,
+    kTradeCancelRequest,
+    kTradeHandOverReport,
+    kTradeResumeRequest,
     kClientOpcodeMax
 };
 
@@ -153,5 +160,9 @@ enum ServerOpcode : unsigned char
     kNotifyNpcPluginsDiffer,
     kNotifyPlayerName,
     kNotifyTimeSkip,
+    kNotifyTradeInvite,
+    kNotifyTradeState,
+    kNotifyTradeHandOver,
+    kNotifyTradeEnd,
     kServerOpcodeMax
 };

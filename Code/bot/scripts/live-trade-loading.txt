@@ -1,0 +1,54 @@
+# A loading screen during an exchange: the steps that arrive behind it wait, and are done once the player is back in the world.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-loading
+#
+# Both accept, and the player goes through a load at once (coc into the Sleeping Giant Inn), while the bot holds its
+# take-out report for 6 s; the server's decision reaches the player's game behind the loading screen.
+# Red without the wait: items added during the load are lost, or the game takes them out of a player not yet there.
+# Leaves the player in the inn: run it after the other trade scripts.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+# max runtime: 360
+log live trade loading
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log -- both offer and accept; the bot's take-out report waits 6 s, and the player loads at once
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+trade step1 hold 6
+trade confirm
+wait 2
+log DO export urSovngarde_TradeConfirm 1
+log DO console coc RiverwoodSleepingGiantInn
+log DO waitfor inworld 120
+waitfor tradereceived >= 1 60
+waitfor tradeend completed 30
+
+log -- a load came during the exchange, and the trade went through once the player was back
+wait 5
+log CHECK logged Menu queued: Loading Menu
+log CHECK logged Trade: added 1 entries for trade \d+
+log CHECK ref 14 count 1397E 0
+log CHECK ref 14 count F 100
+log CHECK game alive
+log done
+stop

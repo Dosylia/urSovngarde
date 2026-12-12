@@ -1,0 +1,52 @@
+# A trade between the player and the bot moves the items in the player's real inventory: the dagger goes, the gold comes.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-basic
+#
+# The bot asks to trade and offers a hundred gold; the player accepts, offers an iron dagger and accepts the exchange.
+# The trade window does not exist yet, so the player's side goes through the client's exports (DO export).
+# Red without the client's trade service: the build has no urSovngarde_TradeAnswer, and no gold arrives.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+log live trade basic
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log -- the bot asks; the player accepts
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+
+log -- the player offers the dagger, the bot a hundred gold, and both accept
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+expect tradepartneritems == 1
+trade confirm
+wait 2
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradereceived >= 1 20
+waitfor tradeend completed 5
+
+log -- the player's inventory changed as the trade said
+wait 3
+log CHECK logged Trade: took out the offer of trade \d+
+log CHECK logged Trade: added 1 entries for trade \d+
+log CHECK ref 14 count 1397E 0
+log CHECK ref 14 count F 100
+log CHECK game alive
+log done
+stop

@@ -28,12 +28,14 @@
 #include <Structs/GridCellCoords.h>
 #include <Structs/ReferenceUpdate.h>
 #include <Structs/Inventory.h>
+#include <Structs/TradeOffer.h>
 #include <Structs/Tints.h>
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 #include <chrono>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -239,6 +241,43 @@ private:
      * @param acNotice Where the vote stands, as the server just sent it.
      */
     void AnswerTimeSkip(const NotifyTimeSkip& acNotice) noexcept;
+
+    /**
+     * Run one "trade ..." script line: invite, answer, offer, accept, cancel, resume, or set how the next exchange steps go.
+     *
+     * @param acArgs The line's words after "trade".
+     * @return True: a trade line never waits; one it cannot read is logged and skipped.
+     */
+    bool RunTradeCommand(const std::vector<std::string>& acArgs) noexcept;
+
+    /**
+     * Handle a trade message from the server: an invitation, a trade's state, an exchange step or a trade's end.
+     *
+     * @param acMessage The message.
+     * @return True when it was a trade message.
+     */
+    bool HandleTradeMessage(const ServerMessage& acMessage) noexcept;
+
+    /**
+     * Check a trade condition for "waitfor" and "expect".
+     *
+     * @param acArgs The condition's words, its name first.
+     * @param aOutWhy Receives what the bot saw, for the log.
+     * @return Whether it holds; nothing when the words are not a trade condition or cannot be read.
+     */
+    std::optional<bool> EvaluateTrade(const std::vector<std::string>& acArgs, std::string& aOutWhy) const noexcept;
+
+    /**
+     * Send a held take-out report once its hold has passed.
+     */
+    void StepTrade() noexcept;
+
+    /**
+     * Report how this bot did the current exchange step.
+     *
+     * @param aReport What it did.
+     */
+    void ReportHandOver(HandOverReport aReport) noexcept;
     /**
      * Save what the session recorder holds as one piece named by when it started, then go on recording the same way.
      */
@@ -469,6 +508,44 @@ private:
     Clock::time_point m_speechStart{};
     uint32_t m_voiceSequence{};
     uint32_t m_voicesHeard{}; //!< pieces of other players' voices relayed to this bot (NotifyVoiceData)
+
+    /** What the bot knows of its trade, and how the script wants its next exchange steps to go. */
+    struct TradeScript
+    {
+        /** How this bot does the next take-out step. */
+        enum class TakeOut : uint8_t
+        {
+            kReport, // reports it took the offer out
+            kFail,   // reports it could not
+            kHold,   // reports it took the offer out after HoldSeconds
+            kVanish, // disconnects without reporting
+        };
+
+        /** How this bot does the next receive step. */
+        enum class Receive : uint8_t
+        {
+            kApply,  // applies it and reports
+            kVanish, // disconnects without applying
+        };
+
+        uint32_t TradeId{};       // the open or exchanging trade; 0 for none
+        uint32_t InviterId{};     // the player of the last invitation this bot got
+        uint32_t Revision{};      // the revision of the last state seen
+        TradeOffer PartnerOffer{}; // what the other player offers
+        bool OwnConfirmed{};
+        bool PartnerConfirmed{};
+        uint64_t Token{};         // this bot's token in the current exchange
+        TakeOut TakeOutMode = TakeOut::kReport;
+        float HoldSeconds{};      // with kHold: how long before reporting taken out
+        std::optional<Clock::time_point> ReportDue{}; // when a held take-out report is sent
+        Receive ReceiveMode = Receive::kApply;
+        uint32_t Invitations{};   // invitations got
+        uint32_t Received{};      // receive steps applied
+        uint32_t GivenBack{};     // give-back and unknown steps applied
+        TradeOffer LastReceived{}; // the items of the last receive step
+        std::map<std::string, uint32_t> Ends{}; // trades ended, by reason in words
+    };
+    TradeScript m_trade{};
     uint32_t m_whereabouts{}; //!< NotifyPlayerWhereabouts received that named another player
     std::map<uint32_t, uint32_t> m_voicesHeardFrom; //!< the same, per speaker
     void UpdateSpeech(Clock::time_point aNow) noexcept;

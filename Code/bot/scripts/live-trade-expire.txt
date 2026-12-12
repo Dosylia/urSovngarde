@@ -1,0 +1,32 @@
+# An invitation nobody answers runs out after 30 s: both sides hear it ended, and its popup leaves the menu.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-expire
+#
+# The bot asks; the player leaves the popup alone. After 30 s the bot hears "invitation expired", the player's game
+# logs the same end, and the popup is gone from the menu.
+# Red without the expiry: the invitation waits for ever and the popup stays.
+log live trade expire
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO export urSovngarde_SetMenuOpen 1
+wait 2
+
+log -- the bot asks; nobody answers
+trade invite other
+wait 3
+log DO logmark
+log CHECK page shows .notification-popup.invitation asks to trade
+waitfor tradeend invitation_expired 40
+expect not tradeopen
+
+log -- the player's game heard the end, and the popup left
+wait 3
+log CHECK logged Trade: trade 0 with player \d+ ended: invitation expired
+log CHECK page hides .notification-popup.invitation
+log DO export urSovngarde_SetMenuOpen 0
+log CHECK game alive
+log done
+stop

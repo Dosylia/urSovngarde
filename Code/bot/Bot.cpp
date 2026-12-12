@@ -1,4 +1,5 @@
 #include "Bot.h"
+#include "BotParse.h"
 #include <filesystem>
 #include "../common/BuildVersion.h"
 #include "HostWhereabouts.h"
@@ -96,6 +97,13 @@
 #include <TiltedCore/ViewBuffer.hpp>
 
 #include <spdlog/spdlog.h>
+#include <Messages/TradeInviteRequest.h>
+#include <Messages/TradeAnswerRequest.h>
+#include <Messages/TradeOfferRequest.h>
+#include <Messages/TradeConfirmRequest.h>
+#include <Messages/TradeCancelRequest.h>
+#include <Messages/TradeHandOverReport.h>
+#include <Messages/TradeResumeRequest.h>
 #include <base/VectorFormat.h>
 
 #include <algorithm>
@@ -206,34 +214,9 @@ std::string Join(const std::vector<std::string>& acArgs)
     return result;
 }
 
-bool ParseFloat(const std::string& acText, float& aOut) noexcept
-{
-    try
-    {
-        aOut = std::stof(acText);
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
-}
+using BotParse::ParseFloat;
+using BotParse::ParseHex;
 
-bool ParseHex(const std::string& acText, uint32_t& aOut) noexcept
-{
-    try
-    {
-        aOut = static_cast<uint32_t>(std::stoul(acText, nullptr, 16));
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
-}
-
-// The temper the script line "loot" gives an item it marks "tempered": the game's "Fine" grade.
-constexpr float kLootTemper = 1.1f;
 
 /**
  * Read the arguments of the script line "loot": which way the stacks go, then each stack as <base>:<count>[:tempered].
@@ -259,26 +242,20 @@ bool ParseLootMove(const std::vector<std::string>& acArgs, const uint32_t aSkyri
 
     for (size_t i = 1; i < acArgs.size(); ++i)
     {
-        const std::string& cWord = acArgs[i];
-        const size_t cFirstColon = cWord.find(':');
-        if (cFirstColon == std::string::npos)
+        uint32_t baseId = 0;
+        int32_t count = 0;
+        std::string mark;
+        if (!BotParse::ParseStack(acArgs[i], baseId, count, mark))
             return false;
-        const size_t cSecondColon = cWord.find(':', cFirstColon + 1);
-        const std::string cCount = cWord.substr(cFirstColon + 1, cSecondColon == std::string::npos ? std::string::npos : cSecondColon - cFirstColon - 1);
-        const bool cTempered = cSecondColon != std::string::npos && cWord.substr(cSecondColon + 1) == "tempered";
-        if (cSecondColon != std::string::npos && !cTempered)
+        const bool cTempered = mark == "tempered";
+        if (!mark.empty() && !cTempered)
             return false;
 
-        uint32_t baseId = 0;
-        if (!ParseHex(cWord.substr(0, cFirstColon), baseId))
-            return false;
         Inventory::Entry item{};
         item.BaseId = GameId(aSkyrimModId, baseId);
-        item.Count = std::atoi(cCount.c_str());
-        if (item.Count <= 0)
-            return false;
+        item.Count = count;
         if (cTempered)
-            item.ExtraHealth = kLootTemper;
+            item.ExtraHealth = BotParse::kFineTemper;
         aItems.push_back(item);
     }
     return true;
@@ -435,6 +412,15 @@ template <class T> bool Bot::SendMsg(const T& acMessage, TiltedPhoques::EPacketF
     Client::Send(&packet, aFlags);
     return true;
 }
+
+// The trade lines live in BotTrade.cpp, which sends these through the template above.
+template bool Bot::SendMsg<TradeInviteRequest>(const TradeInviteRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeAnswerRequest>(const TradeAnswerRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeOfferRequest>(const TradeOfferRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeConfirmRequest>(const TradeConfirmRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeCancelRequest>(const TradeCancelRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeHandOverReport>(const TradeHandOverReport&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeResumeRequest>(const TradeResumeRequest&, TiltedPhoques::EPacketFlags) noexcept;
 
 void Bot::UpdateSpeech(Clock::time_point aNow) noexcept
 {
@@ -1743,6 +1729,9 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         return;
     }
 
+    if (HandleTradeMessage(acMessage))
+        return;
+
     if (opcode == NotifyTimeSkip::Opcode)
     {
         AnswerTimeSkip(static_cast<const NotifyTimeSkip&>(acMessage));
@@ -2057,6 +2046,9 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
 
 bool Bot::RunScript() noexcept
 {
+    // A take-out report the script holds goes out once its hold has passed, whatever line the script is on.
+    StepTrade();
+
     // "reportevery <seconds>": a report whatever the script is doing, for a play session that compares it with the game.
     if (m_reportEvery > 0.f && Clock::now() >= m_nextReport)
     {
@@ -4205,6 +4197,9 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    if (name == "trade")
+        return RunTradeCommand(args);
+
     if (name == "disconnect")
     {
         spdlog::info("[script] disconnecting on purpose");
@@ -4385,6 +4380,9 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
     }
 
     const std::string& what = acArgs[0];
+
+    if (what.starts_with("trade"))
+        return EvaluateTrade(acArgs, aOutWhy);
 
     auto findActor = [this](const uint32_t aServerId) -> const KnownActor*
     {

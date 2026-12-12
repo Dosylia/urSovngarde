@@ -31,6 +31,8 @@ enum class ITEM_REMOVE_REASON
     kStoreInTeammate
 };
 
+struct MatchingStack;
+
 struct TESObjectREFR : TESForm
 {
     enum ChangeFlags : uint32_t
@@ -207,6 +209,47 @@ struct TESObjectREFR : TESForm
     uint32_t GetAnimationVariableInt(BSFixedString* apVariableName) noexcept;
 
     void RemoveAllItems() noexcept;
+
+    /**
+     * Take out of this inventory the items an entry names: its base, its brew and its extra data, as many as it counts.
+     * A stack with extra data goes with the game's own list for it, so an enchanted or tempered item goes and its plain twin stays.
+     * Each removal is checked by counting again, within a budget; the change reaches the server and the other games as any removal does.
+     *
+     * @param acEntry The items to take out; its count is how many.
+     * @return How many were taken out; fewer than the entry counts when this inventory held fewer.
+     */
+    int32_t RemoveMatchingItems(const Inventory::Entry& acEntry) noexcept;
+
+    /**
+     * Remove copies from one stack of an item, counting only the copies that match the entry as taken.
+     * A loose removal the game took from another stack (a worn, tempered or enchanted copy) is put back, so only the entry's own copies ever go.
+     *
+     * @param apItem The item.
+     * @param acStack The stack to remove from.
+     * @param aCount How many copies to remove.
+     * @param acEntry The entry the copies must match.
+     * @param aOutPutBack Set true when copies of another stack had to be put back, so another try may still find the entry's own.
+     * @return How many matching copies went; 0 when none did.
+     */
+    int32_t RemoveFromStack(TESBoundObject* apItem, const MatchingStack& acStack, int32_t aCount, const Inventory::Entry& acEntry, bool& aOutPutBack) noexcept;
+
+    /**
+     * Put back copies of other stacks of an item that a removal took although they did not match the entry.
+     * Stacks that merge with each other are one group, put back once by what the group lost.
+     *
+     * @param acBefore The inventory's stacks of the item before the removal.
+     * @param acEntry The entry the removal was for.
+     * @return True when anything was put back.
+     */
+    bool PutBackOtherStacks(const Inventory& acBefore, const Inventory::Entry& acEntry) noexcept;
+
+    /**
+     * Count how many copies of an entry's items this inventory holds, extra data included: a worn stack never counts for an unworn entry.
+     *
+     * @param acEntry The items looked for; its count is not compared.
+     * @return How many it holds.
+     */
+    int64_t CountMatchingItems(const Inventory::Entry& acEntry) const noexcept;
     //! Gives each item at least the count its extra data lists hold, a list counting 0 or less a count of 1, so that removing them ends.
     void MatchCountsToExtraData() noexcept;
     //! The hands emptied on an actor since the last call, as (item, left hand).

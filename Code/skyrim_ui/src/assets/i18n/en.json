@@ -83,7 +83,8 @@
       },
       "INVITE": "Invite",
       "MUTE": "Mute",
-      "UNMUTE": "Unmute"
+      "UNMUTE": "Unmute",
+      "TRADE": "Trade"
     },
     "PLAYER_MANAGER": {
       "PLAYER_LIST": "Players",
@@ -233,6 +234,71 @@
         "NOT_REACHABLE": "Your friend's server can't be reached from here: a virtual LAN or an open port is needed.",
         "OTHER": "That didn't work. Try again from the launcher."
       }
+    },
+    "TRADE": {
+      "TITLE": "Trading with {{ name }}",
+      "THE_OTHER_PLAYER": "the other player",
+      "THE_OTHER_PLAYER_START": "The other player",
+      "SEARCH": "Search your items",
+      "CATEGORY": {
+        "ALL": "All",
+        "WEAPONS": "Weapons",
+        "APPAREL": "Apparel",
+        "POTIONS": "Potions",
+        "INGREDIENTS": "Ingredients",
+        "BOOKS": "Books",
+        "MISC": "Misc"
+      },
+      "MARK": {
+        "TEMPERED": "Tempered",
+        "ENCHANTED": "Enchanted",
+        "POISONED": "Poisoned",
+        "BREWED": "Brewed"
+      },
+      "ITEM": "Item",
+      "VALUE": "Value",
+      "COUNT": "Count",
+      "WEIGHT": "Weight",
+      "EACH": "each",
+      "OF": "of",
+      "NEW": "New",
+      "NO_MATCH": "Nothing here matches.",
+      "THEIR_OFFER": "{{ name }} gives",
+      "YOUR_OFFER": "You give",
+      "NOTHING": "Nothing yet",
+      "ACCEPTED": "◆ Accepted",
+      "NOT_YET": "◇ Not yet",
+      "ACCEPT": "Accept",
+      "UNACCEPT": "Take back",
+      "ACCEPT_SUB": {
+        "OFF": "Offer something, or wait for {{ name }}'s offer",
+        "LOCKED": "The offer changed. Look it over.",
+        "READY": "The swap happens when {{ name }} accepts too.",
+        "PARTNER_READY": "{{ name }} accepted. Accept to swap now.",
+        "ACCEPTED": "You accepted. Waiting for {{ name }}."
+      },
+      "CANCEL": "Cancel",
+      "CANCEL_TRADE": "Cancel trade",
+      "OFFER": "Offer {{ count }}",
+      "OFFER_NONE": "Offer none",
+      "TAKE_OUT": "Take them out",
+      "ALL": "All",
+      "HOW_MANY": "How many?",
+      "EXCHANGING": "Exchanging…",
+      "END": {
+        "COMPLETED": "Trade done.",
+        "CANCELLED": "Trade cancelled.",
+        "DECLINED": "{{ name }} said no to the trade.",
+        "BUSY": "{{ name }} is already trading with someone.",
+        "EXPIRED": "The trade invitation ran out.",
+        "TOO_FAR": "You are too far apart to trade.",
+        "PARTNER_LEFT": "{{ name }} left, so the trade is off.",
+        "IDLE": "The trade closed after a while with no change.",
+        "FAILED": "The trade could not go through. Everyone kept their own items.",
+        "IN_COMBAT": "No trading during a fight.",
+        "DISCONNECTED": "Connection lost, so the trade window closed.",
+        "UNKNOWN": "The trade ended."
+      }
     }
   },
   "SERVICE": {
@@ -275,6 +341,9 @@
     },
     "PLAYER_LIST": {
       "PARTY_INVITE": "{{from}} invited you to join a party"
+    },
+    "TRADE": {
+      "INVITE": "{{ from }} asks to trade with you"
     }
   }
 }
