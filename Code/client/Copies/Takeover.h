@@ -20,6 +20,27 @@ void NoteReplay(uint32_t aFormId, const char* acpEvent, bool aTaken) noexcept;
 void NoteOwnAction(uint32_t aFormId, const char* acpEvent, bool aTaken) noexcept;
 
 /**
+ * TEMPORARY: log a seated NPC of this game's that becomes another game's copy here: its sit state, graph and fight now and 1 s later.
+ * Cart drivers were gained back with the game's sit state and a standing graph; this shows whether becoming a copy did that.
+ * Main thread only.
+ *
+ * @param apActor The NPC, this game's own reference; null or dead is ignored.
+ * @param acpHow How it became a copy, for the line.
+ */
+void LogBecomingCopy(Actor* apActor, const char* acpHow) noexcept;
+
+/**
+ * TEMPORARY: log a cart idle performed on an NPC this game runs, and after an exit the NPC's state 5 s later.
+ * A quest waiting for a driver's ExitCartEnd stalled; this shows whether the graph took the exit and whether a fight was on.
+ * Any thread: the NPC is read on the next main update.
+ *
+ * @param apActor The NPC; null is ignored.
+ * @param acpEvent The action's graph event, such as IdleCartDriverExit; other events are ignored.
+ * @param aTaken Whether the graph took it.
+ */
+void NoteCartIdle(Actor* apActor, const char* acpEvent, bool aTaken) noexcept;
+
+/**
  * Note that a copy here used a piece of furniture, which this game's AI or an idle replayed on it made it do.
  * Read when this game gains the NPC (NoteGainedInFurniture).
  *

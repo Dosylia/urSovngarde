@@ -2070,6 +2070,8 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
             return;
         }
 
+        // TEMPORARY: a seated NPC's state before it is moved to its owner's place.
+        Takeover::LogBecomingCopy(pActor, "its assignment went to another game");
         DeadAtOwner::Set(m_world.emplace_or_replace<RemoteComponent>(cEntity, acMessage.ServerId, formIdComponent->Id, acMessage.OwnershipEpoch), pActor, acMessage.IsDead);
 
         pActor->GetExtension()->SetRemote(true);
@@ -2788,6 +2790,9 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
         return;
     }
 
+    // TEMPORARY: a seated NPC's state as this game gives it up.
+    if (m_world.all_of<LocalComponent>(cEntity))
+        Takeover::LogBecomingCopy(pActor, "given to another game");
     if (pActor)
         pActor->GetExtension()->SetRemote(true);
 

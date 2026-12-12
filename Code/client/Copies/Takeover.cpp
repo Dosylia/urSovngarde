@@ -12,6 +12,8 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <string_view>
 
 namespace
 {
@@ -295,6 +297,18 @@ void RunTrails() noexcept
 }
 
 /**
+ * TEMPORARY: name an NPC's bAnimationDriven for a diagnostic line.
+ *
+ * @param apActor The NPC.
+ * @return "true", "false", or "absent" when its graph has no such variable.
+ */
+const char* AnimationDrivenText(Actor* apActor) noexcept
+{
+    const std::optional<bool> cAnimationDriven = GraphAnimationDriven(apActor);
+    return cAnimationDriven ? (*cAnimationDriven ? "true" : "false") : "absent";
+}
+
+/**
  * TEMPORARY: what might show an NPC waiting in a scripted idle (a ceiling hole, a coffin), read as this game gains it.
  * Its owner's game has it in its furniture, while the copy here only replays the idle, so the game sets no sit state here.
  *
@@ -303,8 +317,6 @@ void RunTrails() noexcept
  */
 void LogScriptedIdleCandidates(Actor* apActor, const InterpolationComponent* apInterpolation) noexcept
 {
-    const std::optional<bool> cAnimationDriven = GraphAnimationDriven(apActor);
-
     uint32_t furnitureId = 0;
     {
         std::scoped_lock _{s_furnitureLock};
@@ -314,14 +326,87 @@ void LogScriptedIdleCandidates(Actor* apActor, const InterpolationComponent* apI
 
     const float cOwnerSpeed = apInterpolation ? InterpolationSystem::ReportedSpeed(apActor->formID, *apInterpolation) : 0.f;
     spdlog::info("ClaimDiag: NPC {:X} gained: sit/sleep state {}, furniture used here as a copy {}, its last owner's speed {:.0f}, bAnimationDriven {}", apActor->formID,
-                 apActor->actorState.SitSleepState(), furnitureId ? fmt::format("{:X}", furnitureId) : std::string("none"), cOwnerSpeed,
-                 cAnimationDriven ? (*cAnimationDriven ? "true" : "false") : "absent");
+                 apActor->actorState.SitSleepState(), furnitureId ? fmt::format("{:X}", furnitureId) : std::string("none"), cOwnerSpeed, AnimationDrivenText(apActor));
 }
 
-// TEMPORARY: the second reading of each gained NPC, the action trails that are due, and a line each time an NPC this game runs starts or stops swimming.
+// TEMPORARY: cart drivers were gained back with the game's sit state and a standing graph, and a quest waiting for a driver's ExitCartEnd stalled.
+// So a seated NPC that becomes a copy here is read then and a moment later, and a cart idle this game runs is read on the next update and after an exit.
+/** One reading of an NPC due on the main update. */
+struct SeatWatch
+{
+    uint32_t FormId{};
+    std::string When;
+    std::chrono::steady_clock::time_point At{};
+};
+constexpr auto kBecomingCopyRecheck = std::chrono::seconds(1);
+constexpr auto kCartExitRecheck = std::chrono::seconds(5);
+// A driver's idle repeats while it sits: each NPC's idle, taken or refused, is logged once in this time.
+constexpr auto kCartIdleQuietTime = std::chrono::seconds(10);
+constexpr size_t kMaxCartIdlesHeld = 256;
+// The graph events of the cart rides in Skyrim.esm (IdleCartDriverIdle, IdleCartDriverExit, IdleCartPrisonerAIdle...), and what marks the way out.
+constexpr std::string_view kCartIdlePrefix = "IdleCart";
+constexpr std::string_view kExitMark = "Exit";
+std::mutex s_seatLock;
+TiltedPhoques::Vector<SeatWatch> s_seatWatches;
+TiltedPhoques::Map<std::string, std::chrono::steady_clock::time_point> s_cartIdlesSaid;
+
+/**
+ * Describe what decides whether an NPC sits: the game's sit state, its graph, and a fight.
+ * Main thread only: the fight is asked of a Papyrus native.
+ *
+ * @param apActor The NPC.
+ * @return The text for a SeatDiag line.
+ */
+std::string SeatText(Actor* apActor) noexcept
+{
+    return fmt::format("sit/sleep state {}, bAnimationDriven {}, in combat {}", apActor->actorState.SitSleepState(), AnimationDrivenText(apActor), apActor->IsInCombat());
+}
+
+/**
+ * Queue a reading of an NPC for the main update.
+ *
+ * @param aFormId The NPC's form id.
+ * @param aWhen When the reading is, for its line.
+ * @param aDelay How long from now; zero for the next update.
+ */
+void WatchSeat(uint32_t aFormId, std::string aWhen, std::chrono::steady_clock::duration aDelay) noexcept
+{
+    std::scoped_lock _{s_seatLock};
+    s_seatWatches.push_back({aFormId, std::move(aWhen), std::chrono::steady_clock::now() + aDelay});
+}
+
+/**
+ * Log the readings of seated NPCs that are due.
+ */
+void RunSeatWatches() noexcept
+{
+    TiltedPhoques::Vector<SeatWatch> due;
+    {
+        std::scoped_lock _{s_seatLock};
+        const auto cNow = std::chrono::steady_clock::now();
+        for (auto it = s_seatWatches.begin(); it != s_seatWatches.end();)
+        {
+            if (cNow < it->At)
+            {
+                ++it;
+                continue;
+            }
+            due.push_back(*it);
+            it = s_seatWatches.erase(it);
+        }
+    }
+    for (const auto& cWatch : due)
+    {
+        if (Actor* pActor = Cast<Actor>(TESForm::GetById(cWatch.FormId)))
+            spdlog::info("SeatDiag: NPC {:X} {}: {}", cWatch.FormId, cWatch.When, SeatText(pActor));
+    }
+}
+
+// TEMPORARY: the second reading of each gained NPC, the action trails and seat readings that are due, and a line each time an NPC this game runs starts or stops swimming.
 void RunTakeoverDiag(World& aWorld) noexcept
 {
     RunTrails();
+    RunSeatWatches();
     const auto cNow = std::chrono::steady_clock::now();
     for (auto it = s_takeoverWatches.begin(); it != s_takeoverWatches.end();)
     {
@@ -399,6 +484,55 @@ void NoteReplay(uint32_t aFormId, const char* acpEvent, bool aTaken) noexcept
     trail.Last.push_back(std::string(acpEvent && *acpEvent ? acpEvent : "?") + (aTaken ? "+" : "-"));
     if (trail.Last.size() > 12)
         trail.Last.pop_front();
+}
+
+/**
+ * TEMPORARY: log a seated NPC of this game's that becomes another game's copy here: its sit state, graph and fight now and 1 s later.
+ * Cart drivers were gained back with the game's sit state and a standing graph; this shows whether becoming a copy did that.
+ *
+ * @param apActor The NPC, this game's own reference; null or dead is ignored.
+ * @param acpHow How it became a copy, for the line.
+ */
+void LogBecomingCopy(Actor* apActor, const char* acpHow) noexcept
+{
+    // Only one the game has seated (or asleep): NPCs become copies many times a session.
+    if (!apActor || apActor->IsDead() || apActor->actorState.SitSleepState() == 0)
+        return;
+    spdlog::info("SeatDiag: NPC {:X} becomes a copy here ({}): {}", apActor->formID, acpHow, SeatText(apActor));
+    WatchSeat(apActor->formID, fmt::format("{} s after becoming a copy ({})", kBecomingCopyRecheck.count(), acpHow), kBecomingCopyRecheck);
+}
+
+/**
+ * TEMPORARY: log a cart idle performed on an NPC this game runs, and after an exit the NPC's state 5 s later.
+ * A quest waiting for a driver's ExitCartEnd stalled; this shows whether the graph took the exit and whether a fight was on.
+ *
+ * @param apActor The NPC; null is ignored.
+ * @param acpEvent The action's graph event, such as IdleCartDriverExit; other events are ignored.
+ * @param aTaken Whether the graph took it.
+ */
+void NoteCartIdle(Actor* apActor, const char* acpEvent, bool aTaken) noexcept
+{
+    const std::string_view cEvent = acpEvent ? acpEvent : "";
+    // Not the player, a prisoner of the same ride.
+    if (!apActor || apActor == PlayerCharacter::Get() || !cEvent.starts_with(kCartIdlePrefix))
+        return;
+
+    const char* cpOutcome = aTaken ? "taken" : "refused";
+    {
+        std::scoped_lock _{s_seatLock};
+        if (s_cartIdlesSaid.size() > kMaxCartIdlesHeld)
+            s_cartIdlesSaid.clear();
+        const auto cNow = std::chrono::steady_clock::now();
+        auto& said = s_cartIdlesSaid[fmt::format("{:X} {} {}", apActor->formID, cEvent, cpOutcome)];
+        if (cNow < said)
+            return;
+        said = cNow + kCartIdleQuietTime;
+    }
+
+    // This can run off the main thread, so the NPC is read on the next main update.
+    WatchSeat(apActor->formID, fmt::format("after this game ran '{}' on it ({})", cEvent, cpOutcome), std::chrono::steady_clock::duration::zero());
+    if (aTaken && cEvent.find(kExitMark) != std::string_view::npos)
+        WatchSeat(apActor->formID, fmt::format("{} s after '{}'", kCartExitRecheck.count(), cEvent), kCartExitRecheck);
 }
 
 void NoteOwnAction(uint32_t aFormId, const char* acpEvent, bool aTaken) noexcept
