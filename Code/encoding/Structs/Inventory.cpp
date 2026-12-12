@@ -4,6 +4,13 @@
 
 using TiltedPhoques::Serialization;
 
+namespace
+{
+//! Most effects one brew or enchantment carries in a message; a larger count fails the whole message.
+//! A brew of three ingredients, or an enchantment, has a handful at most; the cap is far above any real one.
+constexpr uint64_t kMaxEffects = 32;
+} // namespace
+
 void Inventory::EffectItem::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
 {
     Serialization::WriteFloat(aWriter, Magnitude);
@@ -68,13 +75,10 @@ void Inventory::PotionData::Serialize(TiltedPhoques::Buffer::Writer& aWriter) co
  */
 void Inventory::PotionData::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
 {
-    // Three ingredients share a handful of effects at most; the cap is far above any brew.
-    constexpr uint64_t cMaxEffects = 32;
-
     const uint64_t cCount = Serialization::ReadVarInt(aReader);
     Effects.clear();
     IsPoison = false;
-    if (cCount == 0 || !DecodeGuard::Within(cCount, cMaxEffects))
+    if (cCount == 0 || !DecodeGuard::Within(cCount, kMaxEffects))
         return;
 
     IsPoison = Serialization::ReadBool(aReader);
@@ -149,8 +153,11 @@ void Inventory::Entry::DeserializeWithoutBrewed(TiltedPhoques::Buffer::Reader& a
 
     ExtraEnchantId.Deserialize(aReader);
     ExtraEnchantCharge = Serialization::ReadVarInt(aReader) & 0xFFFF;
-    uint64_t effectCount = Serialization::ReadVarInt(aReader);
-    for (uint64_t i = 0; i < effectCount; i++)
+    const uint64_t cEffectCount = Serialization::ReadVarInt(aReader);
+    if (!DecodeGuard::Within(cEffectCount, kMaxEffects))
+        return;
+    EnchantData.Effects.clear();
+    for (uint64_t i = 0; i < cEffectCount; i++)
     {
         EffectItem effect;
         effect.Deserialize(aReader);
