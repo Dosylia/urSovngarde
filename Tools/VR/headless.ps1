@@ -249,13 +249,37 @@ function Get-Mo2Processes {
 }
 
 # One of this instance started with --multiple is a rig run's (a player never starts it that way): it takes no shortcut, and beside the player's own it would run the instance twice.
+# So is one this run's start caused without --multiple: its pid is kept in the run's state as mo2Pids (Save-RigMo2Pids).
+# A player's own is never in that list.
 # Closed politely, and by force after 15 s.
+function Get-RigMo2Pids {
+    if (-not (Test-Path -LiteralPath $stateFile)) { return @() }
+    try { return @((Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json).mo2Pids | Where-Object { $_ }) } catch { return @() }
+}
+
 function Close-RigMo2 {
-    $rigMo2 = @(Get-Mo2Processes | Where-Object { $_.Own -and $_.Multiple })
+    $started = @(Get-RigMo2Pids)
+    $rigMo2 = @(Get-Mo2Processes | Where-Object { $_.Own -and ($_.Multiple -or $started -contains $_.Id) })
     if ($rigMo2.Count -eq 0) { return }
     foreach ($entry in $rigMo2) { $process = Get-Process -Id $entry.Id -ErrorAction SilentlyContinue; if ($process) { $process.CloseMainWindow() | Out-Null } }
     try { Wait-Until { -not ($rigMo2 | Where-Object { Get-Process -Id $_.Id -ErrorAction SilentlyContinue }) } 15 "the rig's Mod Organizer to close" }
     catch { $rigMo2 | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } }
+}
+
+# The Mod Organizers of this instance a start caused: running a moment after it and not before, kept in the run's state for Close-RigMo2.
+# With the player's own already open the shortcut goes to hers and nothing new stays, so it is not called then.
+function Save-RigMo2Pids([int[]]$before) {
+    $new = @()
+    foreach ($attempt in 1..5) {
+        Start-Sleep -Seconds 3
+        $new = @(Get-Mo2Processes | Where-Object { $_.Own -and $before -notcontains $_.Id } | ForEach-Object { $_.Id })
+        if ($new.Count -gt 0) { break }
+    }
+    if ($new.Count -eq 0) { return }
+    $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    $state | Add-Member -NotePropertyName mo2Pids -NotePropertyValue $new -Force
+    $state | ConvertTo-Json | Set-Content $stateFile
+    Write-Host "Mod Organizer started for the run: pid $($new -join ', '); it closes with the rig."
 }
 
 # Mod Organizer leaves plugin_loadcheck.tmp when it was ended while loading a plugin, and asks about that plugin at its next start.
@@ -485,6 +509,12 @@ function Restore-Saves {
     $quarantine = Join-Path $rigSaves (Get-Date -Format 'yyyyMMdd-HHmmss')
     $before = @{}
     foreach ($f in Get-ChildItem -LiteralPath $savesCopy -File) { $before[$f.Name] = $f }
+    # A copy holding fewer files than were copied aside is no list of the saves: nothing is moved, and the copy stays for a person to look at.
+    $expected = [int](Get-Content -LiteralPath $savesCopyDone -TotalCount 1)
+    if ($before.Count -ne $expected) {
+        Write-Host "The copy of the saves holds $($before.Count) of the $expected files copied aside; no save was moved, and the copy stays in $savesCopy." -ForegroundColor Red
+        return
+    }
     # The profile's own rig save was only copied in for the run: its copy goes, the original stays in saves-rig.
     if (Test-Path -LiteralPath $ownRigSaves) {
         foreach ($f in Get-ChildItem -LiteralPath $ownRigSaves -File) {
@@ -505,8 +535,9 @@ function Restore-Saves {
             $restored++
         }
     }
-    Remove-Item -LiteralPath $savesCopy -Recurse -Force
+    # The mark goes first: a copy whose removal stops halfway is then never taken for the whole list of saves again.
     Remove-Item -LiteralPath $savesCopyDone -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $savesCopy -Recurse -Force
     if ($moved -or $restored) { Write-Host "Saves put back: $moved file(s) the test game wrote moved to $quarantine, $restored restored from the copy." -ForegroundColor Yellow }
     else { Write-Host 'Saves put back: the test game wrote nothing.' }
 }
@@ -718,6 +749,7 @@ try {
         Start-Process -FilePath $mo2 -ArgumentList "${mo2Options}run `"$python`" -a `"$anchor`""
     }
     else { Start-Process -FilePath $mo2 -ArgumentList "${mo2Options}`"moshortcut://:$mo2Shortcut`"" }
+    if ($ownPrimary.Count -eq 0) { Save-RigMo2Pids @($mo2Running | ForEach-Object { $_.Id }) }
     Wait-GameStart
 
     Wait-Until { (Invoke-Tool 'menu' @{ action = 'list' }).openMenus -contains 'Main Menu' } $MenuTimeout 'the main menu' -NeedsGame
