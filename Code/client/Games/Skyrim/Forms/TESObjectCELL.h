@@ -19,6 +19,16 @@ struct TESObjectCELL : TESForm
 
     bool IsAttached() const { return cellState == CellState::Attached; }
 
+    // The cellFlags bit of an interior cell (CommonLibSSE: TESObjectCELL::Flag::kIsInteriorCell).
+    static constexpr uint16_t kInteriorFlag = 1 << 0;
+
+    /**
+     * Check whether this is an interior cell, one that belongs to no worldspace.
+     *
+     * @return True for an interior cell.
+     */
+    bool IsInterior() const { return (cellFlags & kInteriorFlag) != 0; }
+
     struct ReferenceData
     {
         struct Reference

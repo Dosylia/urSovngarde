@@ -1,0 +1,75 @@
+# Another player's copy shows when this player walks back into the interior that player is in, after their character came while this player loaded out of it.
+#
+#   python Tools\VR\live-check.py live-copy-interior-return
+#   python Tools\VR\live-check.py --expect-fail live-copy-interior-return     on a build without the fix: must be RED
+#
+# In play (2026-12-12) player 2 left an inn while player 1 stayed in it, and player 1's character reached player 2's game just after the load.
+# The inn's unloading had taken the old copy away first, so a new copy was made outside at player 1's indoor coordinates, where it never got its 3D.
+# Back in the inn the server sent player 1 again, but the client kept the waiting copy as it was and placed waiting copies only outdoors: player 1 stayed invisible.
+# The server counts a player as where they were until their load ends, so a character that enters the interior meanwhile is sent to them, and handled after the load.
+# On the rig the unloading takes the old copy away seconds after the load, so here the bot steps out of the inn first, leaving this game no copy of it.
+# Then the player leaves, and the bot walks back in during the player's load; two rounds try two gaps.
+# A run counts only when (REQUIRE) the bot's copy stood in the inn first, each trip really went out and back in, and the bot's character came during the trip without getting its 3D.
+log live copy interior return
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO god on
+log -- the player goes into Riverwood's inn, then the bot, which stays there beside the player
+log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
+wait 20
+log REQUIRE player cell 133C6
+stay
+cell 133C6
+wait 3
+infront 120
+# The bot reports its new grid square as an exterior cell entry even indoors, so it announces the inn again where it now stands.
+wait 1
+cell 133C6
+wait 5
+log REQUIRE copy 3d
+
+log -- round 1: the bot steps out, the player leaves for the rig's start by Mistwatch, and the bot walks back in 0.15 s later
+cell out
+wait 4
+log DO logmark
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 0.15
+cell 133C6
+wait 20
+log REQUIRE player in Tamriel
+log REQUIRE logged CharacterSpawnRequest, server id: \w+, form id: FF\w+, local base
+log REQUIRE absent Applied 3D for actor
+log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
+wait 20
+log REQUIRE player cell 133C6
+log CHECK copy 3d
+log CHECK ref copy cell same
+
+log -- round 2: the same, 0.25 s later
+cell out
+wait 4
+log DO logmark
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 0.25
+cell 133C6
+wait 20
+log REQUIRE player in Tamriel
+log REQUIRE logged CharacterSpawnRequest, server id: \w+, form id: FF\w+, local base
+log REQUIRE absent Applied 3D for actor
+log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
+wait 20
+log REQUIRE player cell 133C6
+log CHECK copy 3d
+log CHECK ref copy cell same
+
+log -- back at the rig's start by Mistwatch, where the next script looks for the player
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
+log CHECK game alive
+log DO god off
+wait 3
+log done
+stop

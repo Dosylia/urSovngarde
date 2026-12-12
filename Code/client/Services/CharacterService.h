@@ -202,6 +202,10 @@ private:
      */
     void RunRemoteUpdates() noexcept;
     void RunFactionsUpdates() const noexcept;
+    /**
+     * Make or place the copies that wait for their 3D, for the characters that belong beside this player now (IsWaitingCharacterHere).
+     * Nothing is done while a loading screen is up.
+     */
     void RunSpawnUpdates() const noexcept;
     void RunExperienceUpdates() noexcept;
     void ApplyCachedWeaponDraws(const UpdateEvent& acUpdateEvent) noexcept;

@@ -1059,6 +1059,41 @@ bool IsPlaceLoadedHere(World& aWorld, const GameId& acWorldSpaceId, const GameId
     return std::abs(cCoordinates.X - pTES->centerGridX) <= 2 && std::abs(cCoordinates.Y - pTES->centerGridY) <= 2;
 }
 
+/**
+ * Check whether a character whose copy waits for its 3D belongs beside this player, so that its copy is put in the player's cell.
+ * Another player inside an interior goes by that interior, the cell the server last sent for them: it must be this player's cell.
+ * Any other character goes by the loaded grid around this player outdoors, wider for a dragon, and waits while this player is indoors.
+ * Not IsPlaceLoadedHere: a spawn message names no worldspace, and a dragon counts from farther away.
+ *
+ * @param aWorld The world, for the mod ids.
+ * @param acSpawn The character's spawn message, with its cell as the server last sent it.
+ * @param acPosition Where its owner last reported it.
+ * @param apPlayerCell This player's cell.
+ * @param aPlayerOutdoors True when this player is in a worldspace.
+ * @param acPlayerGrid The centre of the loaded grid around this player.
+ * @return True when its copy is to be put in this player's cell.
+ */
+bool IsWaitingCharacterHere(World& aWorld, const CharacterSpawnRequest& acSpawn, const glm::vec3& acPosition, const TESObjectCELL* apPlayerCell, bool aPlayerOutdoors,
+                            const GridCellCoords& acPlayerGrid) noexcept
+{
+    // Only a player's: on each of their cell changes the server sends every other game their new cell or removes them, which keeps it current here.
+    if (acSpawn.IsPlayer)
+    {
+        const auto* pCell = Cast<TESObjectCELL>(TESForm::GetById(aWorld.GetModSystem().GetGameId(acSpawn.CellId)));
+        if (pCell && pCell->IsInterior())
+            return pCell == apPlayerCell;
+    }
+
+    if (!aPlayerOutdoors)
+        return false;
+
+    // A dragon can fight well outside the 5x5 grid, so it is created at the server's wide range too.
+    // Not a stand-in (FormId set): outside the loaded cells the game deletes it at once, and it would be remade every frame.
+    const bool cIsDragon = acSpawn.IsDragon && acSpawn.FormId == GameId{};
+    const GridCellCoords cCharacterCoords = GridCellCoords::CalculateGridCellCoords(acPosition.x, acPosition.y);
+    return GridCellCoords::IsCellInGridCell(cCharacterCoords, acPlayerGrid, cIsDragon);
+}
+
 } // namespace
 
 CharacterService::CharacterService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
@@ -2245,6 +2280,8 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
                 pWaiting->SpawnRequest.IsWeaponDrawn = acMessage.IsWeaponDrawn;
                 pWaiting->SpawnRequest.OwnershipEpoch = acMessage.OwnershipEpoch;
                 pWaiting->SpawnRequest.FollowerOfPlayerId = acMessage.FollowerOfPlayerId;
+                // The cell decides where a waiting copy of another player goes (IsWaitingCharacterHere).
+                pWaiting->SpawnRequest.CellId = acMessage.CellId;
             }
 
             return;
@@ -5138,8 +5175,24 @@ void CharacterService::RunFactionsUpdates() const noexcept
         m_transport.Send(message);
 }
 
+/**
+ * Make or place the copies that wait for their 3D, for the characters that belong beside this player now (IsWaitingCharacterHere).
+ * Nothing is done while a loading screen is up.
+ */
 void CharacterService::RunSpawnUpdates() const noexcept
 {
+    // Never make or move references while the loading screen is up: the cell attach owns them (see ProcessLeveledConforms).
+    if (GameScreens::IsLoading())
+        return;
+
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    const TES* pTES = TES::Get();
+    if (!pPlayer || !pPlayer->parentCell || !pTES)
+        return;
+
+    const bool cPlayerOutdoors = pPlayer->GetWorldSpace() != nullptr;
+    const GridCellCoords cPlayerGrid(pTES->centerGridX, pTES->centerGridY);
+
     auto invisibleView = m_world.view<RemoteComponent, InterpolationComponent, RemoteAnimationComponent, WaitingFor3D>(entt::exclude<FormIdComponent>);
     Vector<entt::entity> entities(invisibleView.begin(), invisibleView.end());
 
@@ -5148,87 +5201,78 @@ void CharacterService::RunSpawnUpdates() const noexcept
         auto& remoteComponent = m_world.get<RemoteComponent>(entity);
         auto& interpolationComponent = m_world.get<InterpolationComponent>(entity);
 
-        if (const auto pWorldSpace = PlayerCharacter::Get()->GetWorldSpace())
+        const auto& cSpawnRequest = m_world.get<WaitingFor3D>(entity).SpawnRequest;
+        if (!IsWaitingCharacterHere(m_world, cSpawnRequest, interpolationComponent.Position, pPlayer->parentCell, cPlayerOutdoors, cPlayerGrid))
+            continue;
+
+        // The id lookup can return a freed copy (EngineFixesVR's FormCaching), and casting it faults.
+        // So the object is checked to be a live game object first; a dead one counts as no copy.
+        TESForm* pCached = TESForm::GetById(remoteComponent.CachedRefId);
+        if (pCached && !IsLiveGameObject(pCached))
         {
-            float characterX = interpolationComponent.Position.x;
-            float characterY = interpolationComponent.Position.y;
-            const auto characterCoords = GridCellCoords::CalculateGridCellCoords(characterX, characterY);
-            const TES* pTES = TES::Get();
-            const auto playerCoords = GridCellCoords(pTES->centerGridX, pTES->centerGridY);
+            spdlog::warn("Cached copy {:X} of remote character {:X} no longer resolves to a live object; making a fresh one",
+                         remoteComponent.CachedRefId, remoteComponent.Id);
+            remoteComponent.CachedRefId = 0;
+            pCached = nullptr;
+        }
 
-            // A dragon can fight well outside the 5x5 grid, so it is created at the server's wide range too.
-            // Not a stand-in (FormId set): outside the loaded cells the game deletes it at once, and it would be remade every frame.
-            const auto& cSpawnRequest = m_world.get<WaitingFor3D>(entity).SpawnRequest;
-            const bool isDragon = cSpawnRequest.IsDragon && cSpawnRequest.FormId == GameId{};
-            if (GridCellCoords::IsCellInGridCell(characterCoords, playerCoords, isDragon))
+        // A copy whose base changed is no longer ours: the game reused its id for one of its own actors (see ClaimCopyId).
+        if (pCached && remoteComponent.CachedBaseId != 0)
+        {
+            const auto* pCachedActor = Cast<Actor>(pCached);
+            if (!pCachedActor || !pCachedActor->baseForm || pCachedActor->baseForm->formID != remoteComponent.CachedBaseId)
             {
-                // The id lookup can return a freed copy (EngineFixesVR's FormCaching), and casting it faults.
-                // So the object is checked to be a live game object first; a dead one counts as no copy.
-                TESForm* pCached = TESForm::GetById(remoteComponent.CachedRefId);
-                if (pCached && !IsLiveGameObject(pCached))
-                {
-                    spdlog::warn("Cached copy {:X} of remote character {:X} no longer resolves to a live object; making a fresh one",
-                                 remoteComponent.CachedRefId, remoteComponent.Id);
-                    remoteComponent.CachedRefId = 0;
-                    pCached = nullptr;
-                }
-
-                // A copy whose base changed is no longer ours: the game reused its id for one of its own actors (see ClaimCopyId).
-                if (pCached && remoteComponent.CachedBaseId != 0)
-                {
-                    const auto* pCachedActor = Cast<Actor>(pCached);
-                    if (!pCachedActor || !pCachedActor->baseForm || pCachedActor->baseForm->formID != remoteComponent.CachedBaseId)
-                    {
-                        spdlog::warn("Copy {:X} of server character {:X} is gone; its id now names another actor (base {:X}, the copy's was {:X}). A new copy is made",
-                                     remoteComponent.CachedRefId, remoteComponent.Id, pCachedActor && pCachedActor->baseForm ? pCachedActor->baseForm->formID : 0,
-                                     remoteComponent.CachedBaseId);
-                        remoteComponent.CachedRefId = 0;
-                        remoteComponent.CachedBaseId = 0;
-                        pCached = nullptr;
-                    }
-                }
-
-                auto* pActor = Cast<Actor>(pCached);
-                if (!pActor)
-                {
-                    // A character that cannot be built here is retried every 5 s, not every frame.
-                    static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_nextAttempt;
-                    const auto cNow = std::chrono::steady_clock::now();
-                    auto& nextAttempt = s_nextAttempt[remoteComponent.Id];
-                    if (cNow < nextAttempt)
-                        continue;
-                    if (s_nextAttempt.size() > 1024)
-                        s_nextAttempt.clear();
-
-                    // A copy gone within two seconds of being made would be removed again, so it waits like a failed one.
-                    static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_madeAt;
-                    if (s_madeAt.size() > 1024)
-                        s_madeAt.clear();
-                    if (const auto cMade = s_madeAt.find(remoteComponent.Id); cMade != s_madeAt.end() && cNow - cMade->second < std::chrono::seconds(2))
-                    {
-                        spdlog::info("Copy of server character {:X} made {} ms ago is gone again; next try in 5 s", remoteComponent.Id,
-                                     std::chrono::duration_cast<std::chrono::milliseconds>(cNow - cMade->second).count());
-                        s_madeAt.erase(cMade);
-                        s_nextAttempt[remoteComponent.Id] = cNow + std::chrono::seconds(5); // not nextAttempt: the map may have been cleared above
-                        continue;
-                    }
-
-                    pActor = CreateCharacterForEntity(entity);
-                    if (!pActor)
-                    {
-                        s_nextAttempt[remoteComponent.Id] = cNow + std::chrono::seconds(5);
-                        continue;
-                    }
-                    s_madeAt[remoteComponent.Id] = cNow;
-
-                    remoteComponent.CachedRefId = pActor->formID;
-                    remoteComponent.CachedBaseId = CopyRegistry::IsOwnCopy(pActor->formID) && pActor->baseForm ? pActor->baseForm->formID : 0;
-                    ClaimCopyId(entity, pActor->formID);
-                }
-
-                pActor->MoveTo(PlayerCharacter::Get()->parentCell, interpolationComponent.Position);
+                spdlog::warn("Copy {:X} of server character {:X} is gone; its id now names another actor (base {:X}, the copy's was {:X}). A new copy is made",
+                             remoteComponent.CachedRefId, remoteComponent.Id, pCachedActor && pCachedActor->baseForm ? pCachedActor->baseForm->formID : 0,
+                             remoteComponent.CachedBaseId);
+                remoteComponent.CachedRefId = 0;
+                remoteComponent.CachedBaseId = 0;
+                pCached = nullptr;
             }
         }
+
+        auto* pActor = Cast<Actor>(pCached);
+        if (!pActor)
+        {
+            // A character that cannot be built here is retried every 5 s, not every frame.
+            static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_nextAttempt;
+            const auto cNow = std::chrono::steady_clock::now();
+            auto& nextAttempt = s_nextAttempt[remoteComponent.Id];
+            if (cNow < nextAttempt)
+                continue;
+            if (s_nextAttempt.size() > 1024)
+                s_nextAttempt.clear();
+
+            // A copy gone within two seconds of being made would be removed again, so it waits like a failed one.
+            static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_madeAt;
+            if (s_madeAt.size() > 1024)
+                s_madeAt.clear();
+            if (const auto cMade = s_madeAt.find(remoteComponent.Id); cMade != s_madeAt.end() && cNow - cMade->second < std::chrono::seconds(2))
+            {
+                spdlog::info("Copy of server character {:X} made {} ms ago is gone again; next try in 5 s", remoteComponent.Id,
+                             std::chrono::duration_cast<std::chrono::milliseconds>(cNow - cMade->second).count());
+                s_madeAt.erase(cMade);
+                s_nextAttempt[remoteComponent.Id] = cNow + std::chrono::seconds(5); // not nextAttempt: the map may have been cleared above
+                continue;
+            }
+
+            pActor = CreateCharacterForEntity(entity);
+            if (!pActor)
+            {
+                s_nextAttempt[remoteComponent.Id] = cNow + std::chrono::seconds(5);
+                continue;
+            }
+            s_madeAt[remoteComponent.Id] = cNow;
+
+            remoteComponent.CachedRefId = pActor->formID;
+            remoteComponent.CachedBaseId = CopyRegistry::IsOwnCopy(pActor->formID) && pActor->baseForm ? pActor->baseForm->formID : 0;
+            ClaimCopyId(entity, pActor->formID);
+        }
+
+        // Indoors a copy already in the player's cell is left to get its 3D there: a MoveTo drops an actor's 3D for a frame.
+        // Outdoors it is moved every frame until its 3D comes, as before.
+        if (cPlayerOutdoors || pActor->parentCell != pPlayer->parentCell)
+            pActor->MoveTo(pPlayer->parentCell, interpolationComponent.Position);
     }
 }
 
