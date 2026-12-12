@@ -1,6 +1,7 @@
 #pragma once
 #include "Structs/Inventory.h"
 #include "Structs/ActorData.h"
+#include <Copies/QuestTwins.h>
 
 struct NotifyClash;
 struct NotifyArrowNocked;
@@ -161,7 +162,32 @@ private:
 
     void RequestServerAssignment(entt::entity aEntity) const noexcept;
     void RunNotAnnounced() const noexcept;
-    void CancelServerAssignment(entt::entity aEntity, uint32_t aFormId, Actor* apActor) const noexcept;
+    /**
+     * Release a tracked actor's server character: handed on to another player, or as deleted when this game did away with it.
+     *
+     * @param aEntity Its entity.
+     * @param aFormId Its form id.
+     * @param apActor The actor itself, null once the game has freed it.
+     * @param aGoneForEveryone True to release it as deleted whatever its state (QuestTwins).
+     */
+    void CancelServerAssignment(entt::entity aEntity, uint32_t aFormId, Actor* apActor, bool aGoneForEveryone = false) const noexcept;
+    /**
+     * Release a tracked actor's server character and stop tracking it here.
+     *
+     * @param aEntity Its entity.
+     * @param aFormId Its form id.
+     * @param apActor The actor, or null once the game has freed it.
+     * @param aGoneForEveryone True to release it as deleted for everybody (CancelServerAssignment).
+     */
+    void StopTracking(entt::entity aEntity, uint32_t aFormId, Actor* apActor, bool aGoneForEveryone) const noexcept;
+    /**
+     * Hide this game's own actor behind another game's actor for the same quest alias (QuestTwins), as a ghost.
+     *
+     * @param acGiveWay The actor and its twin.
+     */
+    void GiveWayToQuestTwin(const QuestTwins::GiveWay& acGiveWay) const noexcept;
+    //! Every two seconds: this game's own actors that give way to the party leader's for the same quest alias.
+    void RunQuestTwins() const noexcept;
     void DeleteRemoteEntityComponents(entt::entity aEntity) const noexcept;
     void ClaimCopyId(entt::entity aEntity, uint32_t aFormId) const noexcept;
     void DeclineOwnership(uint32_t aServerId, uint32_t aOwnershipEpoch) const noexcept;

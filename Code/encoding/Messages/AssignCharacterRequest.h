@@ -10,6 +10,7 @@
 #include <Structs/Factions.h>
 #include <Structs/QuestLog.h>
 #include <Structs/ActorData.h>
+#include <Structs/QuestAliasKey.h>
 
 using TiltedPhoques::String;
 
@@ -30,7 +31,7 @@ struct AssignCharacterRequest final : ClientMessage
     bool operator==(const AssignCharacterRequest& acRhs) const noexcept
     {
         return GetOpcode() == acRhs.GetOpcode() && Cookie == acRhs.Cookie && ReferenceId == acRhs.ReferenceId && FormId == acRhs.FormId && CellId == acRhs.CellId && WorldSpaceId == acRhs.WorldSpaceId && Position == acRhs.Position && Rotation == acRhs.Rotation && ChangeFlags == acRhs.ChangeFlags &&
-               AppearanceBuffer == acRhs.AppearanceBuffer && FactionsContent == acRhs.FactionsContent && LatestAction == acRhs.LatestAction && FaceTints == acRhs.FaceTints && QuestContent == acRhs.QuestContent && IsDragon == acRhs.IsDragon && IsMount == acRhs.IsMount && IsPlayerSummon == acRhs.IsPlayerSummon && IsFollower == acRhs.IsFollower && LeveledNpcPickId == acRhs.LeveledNpcPickId;
+               AppearanceBuffer == acRhs.AppearanceBuffer && FactionsContent == acRhs.FactionsContent && LatestAction == acRhs.LatestAction && FaceTints == acRhs.FaceTints && QuestContent == acRhs.QuestContent && IsDragon == acRhs.IsDragon && IsMount == acRhs.IsMount && IsPlayerSummon == acRhs.IsPlayerSummon && IsFollower == acRhs.IsFollower && LeveledNpcPickId == acRhs.LeveledNpcPickId && QuestAlias == acRhs.QuestAlias;
     }
 
     uint32_t Cookie{};
@@ -53,4 +54,6 @@ struct AssignCharacterRequest final : ClientMessage
     //! The actor is this player's follower, so the server knows before anyone else is sent it.
     bool IsFollower{};
     ActorData CurrentActorData{};
+    //! The quest alias that made this temporary actor in the sender's game, if one did.
+    QuestAliasKey QuestAlias{};
 };

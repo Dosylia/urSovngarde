@@ -54,6 +54,9 @@ struct Player
     // Whether the player plays flat Skyrim rather than Skyrim VR, as its game said when connecting.
     [[nodiscard]] bool IsFlat() const noexcept { return m_flat; }
     void SetFlat(bool aFlat) noexcept { m_flat = aFlat; }
+    //! A watcher has no character (the session recorder): it is never in a party, a sleep vote or the choice of an NPC's owner.
+    [[nodiscard]] bool IsWatcher() const noexcept { return m_watcher; }
+    void SetWatcher(bool aWatcher) noexcept { m_watcher = aWatcher; }
 
     void Send(const ServerMessage& acServerMessage, TiltedPhoques::EPacketFlags aFlags = TiltedPhoques::kReliable) const;
     // For voice: a lost packet is a short gap, never a delay behind a resend.
@@ -98,5 +101,6 @@ private:
     String m_place;
     bool m_hiddenFromPublicPage{false};
     bool m_flat{false};
+    bool m_watcher{false};
     bool m_voiceEnabled{false};
 };

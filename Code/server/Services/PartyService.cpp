@@ -140,7 +140,8 @@ void PartyService::CreateParty(Player* const player) noexcept
         {
             for (Player* otherPlayer : m_world.GetPlayerManager())
             {
-                if (otherPlayer->GetId() != player->GetId())
+                // A watcher (the session recorder) is never put in a party: it would show in its list and count in its votes.
+                if (otherPlayer->GetId() != player->GetId() && !otherPlayer->IsWatcher())
                 {
                     party.Members.push_back(otherPlayer);
                     otherPlayer->GetParty().JoinedPartyId = partyId;
@@ -286,7 +287,7 @@ void PartyService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
 
     GameServer::Get()->SendToPlayers(notify, acEvent.pPlayer);
 
-    if (m_parties.size() == 1 && GameServer::Get()->AllowsAutoPartyJoin())
+    if (m_parties.size() == 1 && GameServer::Get()->AllowsAutoPartyJoin() && !acEvent.pPlayer->IsWatcher())
     {
         for (Player* player : m_world.GetPlayerManager())
         {
@@ -308,7 +309,7 @@ void PartyService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
         
     }
 
-    if (m_parties.empty() && bAutoPartyCreate && !GameServer::Get()->IsPublicServer() && !IsPlayerInParty(acEvent.pPlayer))
+    if (m_parties.empty() && bAutoPartyCreate && !GameServer::Get()->IsPublicServer() && !IsPlayerInParty(acEvent.pPlayer) && !acEvent.pPlayer->IsWatcher())
     {
         spdlog::info("[PartyService]: No party on the server, creating one for {}", acEvent.pPlayer->GetId());
         CreateParty(acEvent.pPlayer);

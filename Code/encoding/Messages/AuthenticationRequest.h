@@ -24,7 +24,7 @@ struct AuthenticationRequest final : ClientMessage
     {
         return GetOpcode() == achRhs.GetOpcode() && DiscordId == achRhs.DiscordId && SKSEActive == achRhs.SKSEActive && MO2Active == achRhs.MO2Active && Token == achRhs.Token && Version == achRhs.Version && Protocol == achRhs.Protocol && UserMods == achRhs.UserMods && Username == achRhs.Username &&
                WorldSpaceId == achRhs.WorldSpaceId && CellId == achRhs.CellId && Level == achRhs.Level
-            && PlayerTime == achRhs.PlayerTime && HideFromPublicPage == achRhs.HideFromPublicPage && IsFlat == achRhs.IsFlat;
+            && PlayerTime == achRhs.PlayerTime && HideFromPublicPage == achRhs.HideFromPublicPage && IsFlat == achRhs.IsFlat && IsWatcher == achRhs.IsWatcher;
     }
 
     uint64_t DiscordId{};
@@ -44,4 +44,6 @@ struct AuthenticationRequest final : ClientMessage
     bool HideFromPublicPage{};
     //! The player plays flat Skyrim, not Skyrim VR.
     bool IsFlat{};
+    //! A watcher with no character, such as the session recorder: never in a party, a sleep vote or the choice of an NPC's owner.
+    bool IsWatcher{};
 };

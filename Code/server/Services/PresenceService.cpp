@@ -69,7 +69,8 @@ TiltedPhoques::Vector<Player*> PresenceService::NextOwners(const entt::entity aE
         {
             for (Player* pPlayer : m_world.GetPlayerManager())
             {
-                if (pPlayer == acOwner.GetOwner() || IsSilent(pPlayer, aNow) != cSilentToo)
+                // A watcher has no game to run an NPC in.
+                if (pPlayer == acOwner.GetOwner() || pPlayer->IsWatcher() || IsSilent(pPlayer, aNow) != cSilentToo)
                     continue;
                 if (std::find(acOwner.InvalidOwners.begin(), acOwner.InvalidOwners.end(), pPlayer) != acOwner.InvalidOwners.end())
                     continue;

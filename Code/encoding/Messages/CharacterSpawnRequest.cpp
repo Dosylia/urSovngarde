@@ -25,6 +25,9 @@ void CharacterSpawnRequest::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter)
     Serialization::WriteBool(aWriter, IsDragon);
     Serialization::WriteVarInt(aWriter, FollowerOfPlayerId);
     Serialization::WriteBool(aWriter, RevivedSinceDeath);
+    QuestAlias.Serialize(aWriter);
+    if (QuestAlias.IsSet())
+        Serialization::WriteVarInt(aWriter, MadeByPlayerId);
 }
 
 void CharacterSpawnRequest::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -65,4 +68,6 @@ void CharacterSpawnRequest::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReade
     IsDragon = Serialization::ReadBool(aReader);
     FollowerOfPlayerId = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
     RevivedSinceDeath = Serialization::ReadBool(aReader);
+    QuestAlias.Deserialize(aReader);
+    MadeByPlayerId = QuestAlias.IsSet() ? Serialization::ReadVarInt(aReader) & 0xFFFFFFFF : 0;
 }

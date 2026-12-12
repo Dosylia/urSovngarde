@@ -631,6 +631,8 @@ private:
     bool m_healthRestorePending = false;
     uint32_t m_reconnects{};
     bool m_leftParty = false;
+    // How many shared time skips everyone agreed on since this bot joined ("timeskipsagreed").
+    uint32_t m_timeSkipsAgreed = 0;
 
     // Testing controls. The point of these is that a run says pass or fail by itself, and collects only what the
     // script asked for, instead of leaving someone to read a log afterwards and guess.

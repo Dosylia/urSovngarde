@@ -5,6 +5,7 @@
 #include <Helpers/PerfScope.h>
 #include <Copies/CopyRegistry.h>
 #include <Copies/Takeover.h>
+#include <Copies/QuestTwins.h>
 #include <Copies/PlayerLook.h>
 #include "Forms/TESWorldSpace.h"
 #include "Services/PapyrusService.h"
@@ -711,6 +712,25 @@ void EnableGhost(const uint32_t aGhostFormId) noexcept
         StopHiding(pGhost);
     s_releasedGhosts.push_back(aGhostFormId);
     spdlog::info("Ghost: reference {:X} is a normal local creature again{}", aGhostFormId, pGhost ? "" : " (not loaded)");
+}
+
+/**
+ * Leave a quest twin's ghost switched off as its stand-in is deleted by the game that ran it: no ghost any more, now off as this game's own.
+ * Its hidden mark goes, so a save keeps it off. Only one switched off already: any other comes back as a ghost does, when its stand-in goes.
+ *
+ * @param aGhostFormId The ghost's form id.
+ */
+void LeaveGhostOff(const uint32_t aGhostFormId) noexcept
+{
+    Actor* pGhost = Cast<Actor>(TESForm::GetById(aGhostFormId));
+    if (!pGhost || !pGhost->IsDisabled() || !pGhost->GetExtension())
+    {
+        spdlog::info("QuestTwins: the leader's actor that stood in for {:X} was deleted; this game's own is not switched off here, so it comes back", aGhostFormId);
+        return;
+    }
+    CopyRegistry::ForgetGhost(aGhostFormId);
+    pGhost->GetExtension()->SetHiddenHere(false);
+    spdlog::info("QuestTwins: the leader's actor that stood in for {:X} was deleted by its game; this game's own stays switched off", aGhostFormId);
 }
 
 // Another player's follower is shown on a copy, and this game's own reference stays as its save has it.
@@ -1632,6 +1652,10 @@ void CharacterService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept
             pExtension->Reconciliation = ActorExtension::ReconciliationStage::None;
     }
 
+    // Freed by the game: its temporary id will name another actor, which must not be taken for this hidden one.
+    if (!acEvent.pActor && QuestTwins::ForgetFreedActor(acEvent.FormId))
+        spdlog::info("QuestTwins: actor {:X} of this game, hidden behind the leader's, was freed by the game; forgotten", acEvent.FormId);
+
     m_pendingLeveledConforms.erase(acEvent.FormId);
     m_conformEquipment.erase(acEvent.FormId);
     InterpolationSystem::Forget(acEvent.FormId);
@@ -1649,15 +1673,7 @@ void CharacterService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept
     const auto cId = *cActorEntity;
 
     auto& formIdComponent = view.get<FormIdComponent>(cId);
-    CancelServerAssignment(*cActorEntity, formIdComponent.Id, acEvent.pActor);
-
-    m_world.remove<EarlyAnimationBufferComponent>(cId);
-
-    if (m_world.all_of<FormIdComponent>(cId))
-        m_world.remove<FormIdComponent>(cId);
-
-    if (m_world.orphan(cId))
-        m_world.destroy(cId);
+    StopTracking(cId, formIdComponent.Id, acEvent.pActor, false);
 
     VRBodySync::ClearRemotePose(acEvent.FormId);
 
@@ -1694,6 +1710,7 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     RunNotAnnounced();
     RunRevivalsOnSwitchOn();
     RunGhostChecks();
+    RunQuestTwins();
     SpawnReveal::Tick();
     RunFollowerReclaims();
     RunLeaderClaims();
@@ -1862,6 +1879,7 @@ void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEve
     m_world.clear<WaitingForAssignmentComponent, LocalComponent, RemoteComponent>();
 
     ReleaseAllGhosts();
+    QuestTwins::Forget();
     s_releasedGhosts.clear();
     s_hiddenFollowers.clear();
     for (const auto& [formId, pickFormId] : m_pendingLeveledConforms)
@@ -2173,6 +2191,8 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
         spdlog::warn("Ignored spawn for actor {:X} because the ownership epoch is invalid", acMessage.ServerId);
         return;
     }
+
+    QuestTwins::Note(acMessage);
 
     auto remoteView = m_world.view<RemoteComponent>();
     const auto cExistingEntity = Utils::FindById<RemoteComponent>(remoteView, acMessage.ServerId);
@@ -3010,6 +3030,11 @@ void CharacterService::OnRemoveCharacter(const NotifyRemoveCharacter& acMessage)
             ProcessNewEntity(*cOwnEntity);
     }
 
+    // The leader's actor for a quest alias deleted by its game: this game's own, hidden behind it, stays off as its quest left it.
+    if (acMessage.Gone)
+        if (const uint32_t cGhost = QuestTwins::GhostLeftOffWhenGone(acMessage.ServerId, acMessage.DeletedByOwner))
+            LeaveGhostOff(cGhost);
+
     // A character the leader switched off leaves the server while its owner still runs it.
     // Its owner lets go of it here, so that the actor can be announced again when it is switched back on.
     if (acMessage.Gone)
@@ -3132,15 +3157,7 @@ void CharacterService::OnNotifyRespawn(const NotifyRespawn& acMessage) const noe
 
     auto& formIdComponent = view.get<FormIdComponent>(cId);
 
-    CancelServerAssignment(*cActorEntity, formIdComponent.Id, Cast<Actor>(TESForm::GetById(formIdComponent.Id)));
-
-    m_world.remove<EarlyAnimationBufferComponent>(cId);
-
-    if (m_world.all_of<FormIdComponent>(cId))
-        m_world.remove<FormIdComponent>(cId);
-
-    if (m_world.orphan(cId))
-        m_world.destroy(cId);
+    StopTracking(cId, formIdComponent.Id, Cast<Actor>(TESForm::GetById(formIdComponent.Id)), false);
 
     RequestRespawn request;
     request.ActorId = acMessage.ActorId;
@@ -3869,6 +3886,8 @@ void CharacterService::RequestServerAssignment(const entt::entity aEntity) const
         spdlog::info("No leveled pick recoverable for temp base {:X} (actor {:X}), identity sync unavailable", pNpc->formID, pActor->formID);
     }
 
+    message.QuestAlias = QuestTwins::KeyOf(m_world, pActor);
+
     if (pNpc->IsTemporary())
         pNpc = pNpc->GetTemplateBase();
 
@@ -3899,8 +3918,15 @@ void CharacterService::RequestServerAssignment(const entt::entity aEntity) const
     }
 }
 
-// apActor is the actor itself, null once the game has freed it: its id may already name another object.
-void CharacterService::CancelServerAssignment(const entt::entity aEntity, const uint32_t aFormId, Actor* apActor) const noexcept
+/**
+ * Release a tracked actor's server character: handed on to another player, or as deleted when this game did away with it.
+ *
+ * @param aEntity Its entity.
+ * @param aFormId Its form id.
+ * @param apActor The actor itself, null once the game has freed it: its id may already name another object.
+ * @param aGoneForEveryone True to release it as deleted whatever its state: this game hides it behind another game's actor (QuestTwins).
+ */
+void CharacterService::CancelServerAssignment(const entt::entity aEntity, const uint32_t aFormId, Actor* apActor, const bool aGoneForEveryone) const noexcept
 {
     // Gone from the game, so its id may be given to an actor of the game's own next. See s_lastConnectionCopies.
     s_lastConnectionCopies.erase(aFormId);
@@ -4071,11 +4097,15 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
         request.OwnershipEpoch = localComponent.OwnershipEpoch;
         request.Reason = OwnershipReleaseReason::Relinquish;
 
-        // A temporary actor marked deleted while its cell is still loaded was deleted on purpose, as by a script.
+        // A temporary actor deleted or switched off while its cell is still loaded was done away with on purpose, as by a script's Delete or Disable.
         // Handed to another player it would live on there, so it is released as deleted instead.
         // One already freed is let go as before: the game also frees those of a cell left by a door or a teleport, for a player still there to take on.
         const TESObjectCELL* pCell = apActor ? apActor->GetParentCellEx() : nullptr;
-        const bool cDeletedHere = cTemporaryId && apActor && apActor->IsDeleted() && pCell && pCell->IsAttached() && !IsProcessExiting();
+        // Only this game's own actor counts, switched off by the game or a script: a copy taken over from another game goes back to it,
+        // and one our own code switched off (OffByOurCode) is no script's doing.
+        const bool cSwitchedOff = cGameMade && apActor && !apActor->IsDeleted() && IsSwitchedOffByThisGame(apActor);
+        const bool cDoneAwayWithHere = cTemporaryId && apActor && (apActor->IsDeleted() || cSwitchedOff) && pCell && pCell->IsAttached();
+        const bool cDeletedHere = (aGoneForEveryone || cDoneAwayWithHere) && !IsProcessExiting();
         if (cDeletedHere)
             request.Reason = OwnershipReleaseReason::Deleted;
 
@@ -4102,7 +4132,12 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
         }
 
         if (cDeletedHere)
-            spdlog::info("Deleted: local actor {:X}, server id {:X}, was deleted here; released as deleted", aFormId, request.ServerId);
+        {
+            const char* cpWhat = cSwitchedOff ? "switched off" : "deleted";
+            if (aGoneForEveryone)
+                cpWhat = "hidden behind another game's actor";
+            spdlog::info("Deleted: local actor {:X}, server id {:X}, was {} here; released as deleted", aFormId, request.ServerId, cpWhat);
+        }
         else
             spdlog::info(
                 "Transferring ownership of local actor, server id: {:X}, epoch: {}, worldspace: {:X}, cell: {:X}, position: "
@@ -4122,6 +4157,79 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
         }
 
         m_world.remove<LocalAnimationComponent, LocalComponent>(aEntity);
+    }
+}
+
+/**
+ * Release a tracked actor's server character and stop tracking it here.
+ *
+ * @param aEntity Its entity.
+ * @param aFormId Its form id.
+ * @param apActor The actor, or null once the game has freed it.
+ * @param aGoneForEveryone True to release it as deleted for everybody (CancelServerAssignment).
+ */
+void CharacterService::StopTracking(const entt::entity aEntity, const uint32_t aFormId, Actor* apActor, const bool aGoneForEveryone) const noexcept
+{
+    CancelServerAssignment(aEntity, aFormId, apActor, aGoneForEveryone);
+
+    m_world.remove<EarlyAnimationBufferComponent>(aEntity);
+
+    if (m_world.all_of<FormIdComponent>(aEntity))
+        m_world.remove<FormIdComponent>(aEntity);
+
+    if (m_world.orphan(aEntity))
+        m_world.destroy(aEntity);
+}
+
+/**
+ * Hide this game's own actor behind another game's actor for the same quest alias (QuestTwins), as a ghost.
+ * Only one this game runs, or has not announced: one waiting for its server id is taken at a later check, and one another game runs is that game's.
+ *
+ * @param acGiveWay The actor and its twin.
+ */
+void CharacterService::GiveWayToQuestTwin(const QuestTwins::GiveWay& acGiveWay) const noexcept
+{
+    Actor* pOwn = Cast<Actor>(TESForm::GetById(acGiveWay.OwnFormId));
+    if (!pOwn)
+        return;
+    const auto view = m_world.view<FormIdComponent>();
+    const auto cEntity = Utils::FindByFormId(view, acGiveWay.OwnFormId);
+    if (cEntity && !m_world.all_of<LocalComponent>(*cEntity))
+        return;
+
+    CopyRegistry::SetStandIn(acGiveWay.OwnFormId, acGiveWay.TwinFormId);
+    // Only a loaded one now, as StandInForForeignCreature; one not loaded is hidden once it loads (ProcessNewEntity).
+    if (pOwn->GetNiNode() && !pOwn->IsDeleted() && !pOwn->IsStillLoading())
+        HideGhost(pOwn);
+    if (cEntity)
+        StopTracking(*cEntity, acGiveWay.OwnFormId, pOwn, true);
+    QuestTwins::NoteGaveWay(acGiveWay);
+
+    spdlog::info("QuestTwins: actor {:X} of this game gives way to {:X} (server id {:X}), the party leader's for the same quest alias; it is hidden here", acGiveWay.OwnFormId,
+                 acGiveWay.TwinFormId, acGiveWay.TwinServerId);
+}
+
+/**
+ * Every two seconds: this game's own actors that give way to the party leader's for the same quest alias,
+ * and those hidden before that come back because the party or its leader changed.
+ */
+void CharacterService::RunQuestTwins() const noexcept
+{
+    constexpr auto cEvery = std::chrono::seconds(2);
+    static std::chrono::steady_clock::time_point s_next{};
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cNow < s_next)
+        return;
+    s_next = cNow + cEvery;
+
+    const QuestTwins::Changes cChanges = QuestTwins::FindChanges(m_world);
+    for (const auto& giveWay : cChanges.GiveWays)
+        GiveWayToQuestTwin(giveWay);
+    for (const uint32_t cOwnFormId : cChanges.TakeBacks)
+    {
+        CopyRegistry::ForgetGhost(cOwnFormId);
+        EnableGhost(cOwnFormId);
+        spdlog::info("QuestTwins: actor {:X} of this game no longer gives way (the party or its leader changed); shown again", cOwnFormId);
     }
 }
 

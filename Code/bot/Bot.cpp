@@ -669,6 +669,8 @@ void Bot::SendAuthentication() noexcept
     request.Username = m_options.Name.c_str();
     request.Level = 1;
     request.IsFlat = m_options.Flat;
+    // An unseen bot only watches: the server keeps it out of parties, sleep votes and NPC ownership.
+    request.IsWatcher = m_options.Unseen;
 
     Mods::Entry skyrim{};
     skyrim.Filename = "Skyrim.esm";
@@ -1734,7 +1736,13 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
 
     if (opcode == NotifyTimeSkip::Opcode)
     {
-        AnswerTimeSkip(static_cast<const NotifyTimeSkip&>(acMessage));
+        const auto& cNotice = static_cast<const NotifyTimeSkip&>(acMessage);
+        if (cNotice.SkipEvent == NotifyTimeSkip::Event::kAgreed)
+        {
+            ++m_timeSkipsAgreed;
+            spdlog::info("Time skip: everyone agreed, {:.2f} h", cNotice.Hours);
+        }
+        AnswerTimeSkip(cNotice);
         return;
     }
 
@@ -2172,6 +2180,23 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
     if (name == "log")
     {
         spdlog::info("[script] {}", Join(args));
+        return true;
+    }
+
+    // "timeskip <hours>": this bot presses OK in the Sleep/Wait menu for that long, as a player's game confirms a shared skip.
+    if (name == "timeskip")
+    {
+        float hours = 0.f;
+        if (args.empty() || !ParseFloat(args[0], hours))
+        {
+            spdlog::warn("Line {}: timeskip needs its hours", acCommand.Line);
+            return true;
+        }
+        RequestTimeSkip request{};
+        request.SkipStep = RequestTimeSkip::Step::kConfirm;
+        request.Hours = hours;
+        SendMsg(request);
+        spdlog::info("[script] Time skip: confirmed {:.2f} h", hours);
         return true;
     }
 
@@ -3758,6 +3783,27 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "enter <hex world space> <x> <y> <z>": goes outdoors into another world space at that point, as a teleport there would.
+    // A bot follows its host only through cell entries the server relays in range, never across world spaces, so a script
+    // that sends the player into another world space sends the bot there with this.
+    if (name == "enter")
+    {
+        uint32_t worldSpaceId = 0;
+        glm::vec3 position{};
+        if (args.size() < 4 || !ParseHex(args[0], worldSpaceId) || !ParseFloat(args[1], position.x) || !ParseFloat(args[2], position.y) || !ParseFloat(args[3], position.z))
+        {
+            spdlog::error("[script] enter needs a hex world space and x y z, e.g. 'enter D45F0 136590 43240 -12185'");
+            return true;
+        }
+        m_worldSpace = Skyrim(worldSpaceId);
+        m_position = position;
+        m_walkTarget = position;
+        m_cell = GameId{}; // a synthetic one for the grid square (SendCellEntry)
+        SendCellEntry();
+        spdlog::info("[script] entered world space {:X} at ({:.0f})", worldSpaceId, position);
+        return true;
+    }
+
     if (name == "teleport")
     {
         float x = 0.f, y = 0.f;
@@ -4027,6 +4073,17 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
                 request.LeveledNpcPickId = Skyrim(hexId);
             else if (args[i] == "base" && ParseHex(args[i + 1], hexId))
                 request.FormId = Skyrim(hexId);
+        }
+        // "npc temp <base> alias <hex quest> <alias id>": made by that quest alias's "create a reference", as a real game
+        // reports the intro's Headsman (QuestTwins), so a party member's own actor for that alias gives way to this one.
+        for (size_t i = 1; i + 2 < args.size(); ++i)
+        {
+            uint32_t questId = 0;
+            if (args[i] == "alias" && ParseHex(args[i + 1], questId))
+            {
+                request.QuestAlias.QuestId = Skyrim(questId);
+                request.QuestAlias.AliasId = static_cast<uint32_t>(std::strtoul(args[i + 2].c_str(), nullptr, 10));
+            }
         }
         SendMsg(request);
         m_npcPosition = m_position;
@@ -5107,6 +5164,16 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
         if (op == ">") return count > wanted;
         if (op == "<") return count < wanted;
         return std::nullopt;
+    }
+
+    // "timeskipsagreed <op> <n>": how many shared time skips everyone agreed on since this bot joined.
+    if (what == "timeskipsagreed" && acArgs.size() > 2)
+    {
+        float wanted = 0.f;
+        if (!ParseFloat(acArgs[2], wanted))
+            return std::nullopt;
+        aOutWhy = fmt::format("{} time skip(s) agreed", m_timeSkipsAgreed);
+        return BotParse::Compare(acArgs[1], static_cast<float>(m_timeSkipsAgreed), wanted);
     }
 
     if (what == "actors")

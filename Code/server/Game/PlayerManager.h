@@ -50,12 +50,12 @@ struct PlayerManager
     uint32_t Count() const noexcept;
 
     /**
-     * List the server ids of every connected player, loading ones and those in the main menu included.
+     * List the server ids of every connected player who plays, loading ones and those in the main menu included: watchers left out.
      *
      * @param apLeaving A player who is disconnecting, still listed, and must not count; null when nobody is.
      * @return Their server ids.
      */
-    std::vector<uint32_t> ListIds(const Player* apLeaving = nullptr) const noexcept;
+    std::vector<uint32_t> ListPlayingIds(const Player* apLeaving = nullptr) const noexcept;
 
     template <class T> void ForEach(const T& acFunctor) noexcept
     {

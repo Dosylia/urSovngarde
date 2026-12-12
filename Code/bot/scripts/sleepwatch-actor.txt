@@ -1,0 +1,10 @@
+# The watcher side of sleepwatch-watcher.txt: an unseen bot, as the session recorder is, that never answers a sleep vote.
+# Its checks are on the other side; it only has to stay connected while the vote runs.
+
+unseen
+log sleepwatch unseen watcher
+waitfor connected 45
+wait 40
+expect connected
+log done
+stop

@@ -609,22 +609,26 @@ function Write-RigQuit([string]$what) {
     try { Add-Content -LiteralPath (Join-Path $clientDir 'logs\rig-quits.log') -Value $line } catch { }
 }
 
+# Quit the rig's game if it runs: the game's own quit first, a stop when it does not go.
+function Stop-RigGame {
+    if (-not (Test-Running $gamePattern)) { return }
+    # The game's own quit. A kill would leave a crash report that reads like a real crash later.
+    # Its time goes to logs\rig-quits.log beside the client's log, so that a crash block there can be matched to the rig's quit.
+    Write-RigQuit 'the rig sent qqq to the game'
+    try { Invoke-Tool 'console' @{ action = 'exec'; command = 'qqq' } 8 | Out-Null } catch { }
+    try { Wait-Until { -not (Test-Running $gamePattern) } 40 'the game to quit' }
+    catch {
+        Write-Host 'The game did not quit on its own; stopping it.' -ForegroundColor Yellow
+        Write-RigQuit 'the game did not quit on its own; the rig stopped it'
+        Get-Process $gameProcess -ErrorAction SilentlyContinue | Stop-Process -Force
+    }
+}
+
 function Stop-Everything {
     $state = $null
     if (Test-Path $stateFile) { $state = Get-Content $stateFile -Raw | ConvertFrom-Json }
 
-    if (Test-Running $gamePattern) {
-        # The game's own quit. A kill would leave a crash report that reads like a real crash later.
-        # Its time goes to logs\rig-quits.log beside the client's log, so that a crash block there can be matched to the rig's quit.
-        Write-RigQuit 'the rig sent qqq to the game'
-        try { Invoke-Tool 'console' @{ action = 'exec'; command = 'qqq' } 8 | Out-Null } catch { }
-        try { Wait-Until { -not (Test-Running $gamePattern) } 40 'the game to quit' }
-        catch {
-            Write-Host 'The game did not quit on its own; stopping it.' -ForegroundColor Yellow
-            Write-RigQuit 'the game did not quit on its own; the rig stopped it'
-            Get-Process $gameProcess -ErrorAction SilentlyContinue | Stop-Process -Force
-        }
-    }
+    Stop-RigGame
 
     if ($state -and $state.startedServer) { Get-Process urSovngardeServer, SkyrimTogetherServer -ErrorAction SilentlyContinue | Stop-Process -Force }
     if (-not (Test-Running $gamePattern)) { Close-RigMo2 }
@@ -634,6 +638,8 @@ function Stop-Everything {
     }
     Restore-SelectedProfile
 
+    # A game Mod Organizer was still starting when this began has appeared since: it goes too, or the saves stay aside.
+    Stop-RigGame
     Restore-Saves
     if (-not (Test-Running $gamePattern)) { Restore-Connect }
     Restore-Prefs

@@ -1,0 +1,48 @@
+# A quest that creates an actor as it starts creates one in each game: a party member's own gives way to the leader's.
+#
+#   python Tools\VR\live-check.py live-quest-twin
+#   python Tools\VR\live-check.py --expect-fail live-quest-twin     on a build without the change: must be RED
+#
+# In the Helgen intro each game made its own Headsman, Priestess and Thalmor for the quest's aliases, and showed the
+# other game's too: two of each (play, 2026-12-12).
+# Here the bot leads the party and owns a fighter made for alias 0 of ArenaWagerFighterQuest (DC9DF), which creates
+# its fighter (base 90CFA) at a fixed marker (21491); then the player's game starts that quest and makes its own.
+# A run counts only when (REQUIRE): the player's game shows the bot's fighter as a copy, and created its own.
+party lead
+log live quest twin
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+
+log -- the game drops its connection (F6), so the party passes to the bot; then it connects again, as a member
+log DO f6
+wait 10
+log DO f6
+wait 15
+
+log DO god on
+log -- the player goes to the fighter's marker, in a world space of its own (D45F0), and the bot there too: it cannot follow across world spaces
+log DO papyrus ObjectReference MoveTo 14 21491 f:0 f:0 f:0 b:false
+wait 20
+enter D45F0 136690 43240 -12185
+wait 5
+waitfor known other 60
+wait 5
+
+log DO logmark
+log -- the leader's game made its own fighter for the quest's alias
+npc temp 90CFA alias DC9DF 0
+wait 8
+
+log -- the player's game starts the quest, which creates its own fighter at the marker
+log DO console startquest ArenaWagerFighterQuest
+wait 10
+
+log REQUIRE logged CharacterSpawnRequest, server id: [0-9A-F]+, form id: FF[0-9A-F]+, local base [0-9A-F]+ \(
+log REQUIRE logged Spawn Actor: FF[0-9A-F]+, and NPC
+log CHECK logged QuestTwins: actor [0-9A-F]+ of this game gives way to [0-9A-F]+
+log CHECK logged Deleted: local actor [0-9A-F]+, server id [0-9A-F]+, was hidden behind another game's actor here; released as deleted
+log CHECK game alive
+log done
+stop

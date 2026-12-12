@@ -28,6 +28,23 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
 
+- **Helgen intro: one Headsman, one Priestess, one set of Thalmor (a protocol change: every player and the server need build 9fa1119 or later, uncommitted).** Play the intro together, in a party.
+  Each game made its own set when it started the intro (quest aliases that "create a reference"), and showed the other game's too: two of each (12-12 17:50).
+  Now a party member's own actor for such an alias is hidden behind the party leader's, as a ghost, and its server character is released; the leader always keeps its own.
+  It comes back when the leader's actor leaves this game, or when the party or its leader changes; when the leader's game deletes its actor, the member's stays off.
+  Rig: `live-quest-twin` (the bot leads and owns a fighter made for ArenaWagerFighterQuest's alias 0; the game starts that quest and makes its own): red on e4ce557 (the check switched off: two fighters, nothing gives way), green on 9fa1119. Unit tests `[quest-twins]`.
+  Not seen in play. In play, check: the member sees one Headsman and one Priestess, and the intro still moves on for the member. Log: `QuestTwins: actor X of this game gives way to Y`.
+  Known limits: a leader's actor rebuilt here (cell reload) shows the member's own for up to 2 s; a leader who reconnects gets a new player id, so actors made before no longer match; the rig used a quest fighter, not the intro itself.
+- **Helgen intro: a Thalmor its own game's script switches off is gone for everyone (uncommitted).** The script disabled each game's Thalmor, and the other game took them over alive, so they fought next to the carts (12-12).
+  Now a temporary actor its own game switched off while its cell is loaded is released as deleted, not handed over.
+  Rig: `live-temp-disable` red on c61ad5e, green on e4c0b98; `live-activate-temp` and `live-copy-abandon` still pass. Not seen in play.
+- **The recorder is a watcher, not a player (a protocol change, uncommitted).** It joined the party, the sleep vote ("Waiting for Recorder") and was handed NPCs (12-12).
+  Now a watcher is left out of the party, the sleep vote, NPC hand-overs, the hour count and the public page.
+  Rig: bot pair `sleepwatch` red then green; `live-record-unseen` green on 9fa1119. Not seen in play.
+- **Crash 12-12 17:51:59 (player 1, Helgen): a rider died while its horse had no AI process.** Not fixed, not reproduced.
+  `Actor::Kill` (0x14060C340) knocks the dead rider's mount with force 0 so the rider falls off, and calls its process's `KnockExplosion` (0x140686920) without checking for one; the process was null.
+  The rider was most likely the Thalmor FF001BF0 that player 1's game had taken over from player 2's, the hand-over the entry above stops. Which horse it was, and why it had no process, is not in the log.
+
 - **NPC presence report, step 1 (a protocol change: every player and the server need the same new build).** Nothing to do in play: fight NPCs as usual, ideally three or four players at a bandit camp.
   Each game tells the server every 2 s which NPCs it has loaded, as its own, a copy or a stand-in; nothing about ownership changes yet. Afterwards read the server log:
   `Presence: removing actor X after ... while another game still has it loaded` is a drop that step 2 (server only: never remove an NPC a game still has, hand it only to a game that has it) would have prevented;
@@ -1206,6 +1223,7 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       got the other's as copies: twice the enemies. Player 2 found no loot on them; the log does not show why. The Helgen keep door stayed locked
       for player 1 and opened for player 2, each game running its own scene.
       Again 2026-11-14 15:40: player 2's copy of the keep scene (4E1E2) stayed at phase 15, waiting on Ralof, a copy there; the door the host's scene opened never opened for player 2. A relayed stage does not move a scene's phase.
+      2026-12-12: the doubled actors a quest creates as it starts (Headsman, Priestess, Thalmor) are now hidden in a member's game behind the leader's; see "one Headsman" under the next play session. Spawns a script makes later (PlaceAtMe) are not covered.
 - [ ] **A lantern moved by hand showed nothing on the other side** (2026-10-24 19:28, outdoors east of Windhelm). Neither game logged a world-object
       move, and which lantern, and what kind of object, is not known. Other carried objects do show (`WorldObject: X was put down over there`).
       Not confirmed either way.

@@ -150,6 +150,9 @@ void CharacterService::Serialize(World& aRegistry, entt::entity aEntity, Charact
         apSpawnRequest->LeveledNpcPickId = characterComponent.LeveledNpcPickId.Id;
     }
 
+    apSpawnRequest->QuestAlias = characterComponent.QuestAlias;
+    apSpawnRequest->MadeByPlayerId = characterComponent.QuestAliasMadeBy;
+
     const auto* pMovementComponent = aRegistry.try_get<MovementComponent>(aEntity);
     if (pMovementComponent)
     {
@@ -524,7 +527,7 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
     if (message.Reason == OwnershipReleaseReason::Deleted && !m_world.all_of<FormIdComponent>(cEntity))
     {
         spdlog::info("Removing actor {:X}: player {:X}'s game, which ran it, deleted it", message.ServerId, acMessage.pPlayer->GetId());
-        m_world.GetDispatcher().trigger(CharacterRemoveEvent(message.ServerId));
+        m_world.GetDispatcher().trigger(CharacterRemoveEvent(message.ServerId, true));
         return;
     }
 
@@ -584,6 +587,7 @@ void CharacterService::OnCharacterRemoveEvent(const CharacterRemoveEvent& acEven
     NotifyRemoveCharacter response;
     response.ServerId = acEvent.ServerId;
     response.Gone = true;
+    response.DeletedByOwner = acEvent.DeletedByOwner;
 
     for (auto pPlayer : m_world.GetPlayerManager())
         pPlayer->Send(response);
@@ -1186,6 +1190,12 @@ void CharacterService::CreateCharacter(const PacketEvent<AssignCharacterRequest>
     characterComponent.SetDragon(message.IsDragon);
     characterComponent.SetMount(message.IsMount);
     characterComponent.SetPlayerSummon(message.IsPlayerSummon);
+    // Only a temporary actor: a placed reference is one and the same in every game already.
+    if (isTemporary && message.QuestAlias.IsSet())
+    {
+        characterComponent.QuestAlias = message.QuestAlias;
+        characterComponent.QuestAliasMadeBy = acMessage.pPlayer->GetId();
+    }
 
     // Known before anyone else is sent the character, so no other game ever shows her on its own reference.
     if (!isCustom && message.IsFollower && !message.CurrentActorData.IsDead)
@@ -1465,7 +1475,7 @@ void CharacterService::TransferToNextOwner(const entt::entity aEntity, const Own
     {
         bool seen = false;
         for (Player* pPlayer : m_world.GetPlayerManager())
-            seen = seen || (pPlayer != pOwner && pPlayer->GetCellComponent().IsInRange(cellIdComponent, characterComponent.IsDragon()));
+            seen = seen || (pPlayer != pOwner && !pPlayer->IsWatcher() && pPlayer->GetCellComponent().IsInRange(cellIdComponent, characterComponent.IsDragon()));
         if (aReason == OwnershipTransferReason::Relinquish && seen)
         {
             spdlog::info("Follower: actor {:X} left behind by player {:X}; stays theirs and stands where she is", World::ToInteger(aEntity), pOwner->GetId());

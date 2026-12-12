@@ -1,0 +1,46 @@
+# A unique NPC that died here only as a copy stands up again when this game takes it over: its owner had it alive.
+#
+#   python Tools\VR\live-check.py live-takeover-copy-death
+#   python Tools\VR\live-check.py --expect-fail live-takeover-copy-death     on a build without the change: must be RED
+#
+# In the Helgen intro, Lokir's copy died in one game during the cart ride while its owner's game had him alive.
+# That game later took him over and kept him dead for everyone, which would break the execution scene (play, 2026-12-12).
+# Here the bot takes Ralof (2BF9E, unique) as its NPC; this game kills its copy; the bot lets him go and this game takes him over.
+# The bot leads the party (this game drops its connection and comes back), or this game, as leader, would claim Ralof first.
+# A run counts only when (REQUIRE) the bot did lead, the copy was dead here, and this game took Ralof over with the server's Ralof alive.
+party lead
+log live takeover copy death
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+
+log -- the game drops its connection (F6), so the party passes to the bot; then it connects again, as a member
+log DO f6
+wait 10
+log DO f6
+wait 15
+waitfor known other 60
+wait 5
+log REQUIRE bot logged info\] Leading the party
+stay
+
+log -- the bot's Ralof beside the player; this game's copy of him dies here only
+npc 2BF9E
+waitfor owned == 1 20
+wait 8
+log REQUIRE ref 2BF9E near player 1500
+log DO papyrus Actor KillSilent 2BF9E none
+wait 4
+log REQUIRE papyrus Actor IsDead 2BF9E is true
+
+log -- the bot lets Ralof go: this game takes him over
+log DO logmark
+release any
+wait 10
+log REQUIRE logged (Keeping actor 2BF9E dead although the server has it alive|Takeover: 2BF9E died here only as a copy)
+log CHECK logged Takeover: 2BF9E died here only as a copy; it stands up
+log CHECK papyrus Actor IsDead 2BF9E is false
+log CHECK game alive
+log done
+stop
