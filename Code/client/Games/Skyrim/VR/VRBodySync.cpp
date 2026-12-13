@@ -4,6 +4,7 @@
 #include <Games/Skyrim/VR/BodyScale.h>
 #include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
+#include <Games/Skyrim/VR/LegLocalDiag.h>
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
 #include <Games/Skyrim/VR/PoseReplay.h>
 #include <Games/Skyrim/VR/VRHaptics.h>
@@ -773,6 +774,21 @@ struct Rig
     // Every node and flattened bone of the skeleton, each once, for the whole-body offset in PoseActor.
     // Empty when the skeleton root was not found.
     std::vector<RigBone> Body;
+    // One node of the bones the pose does not drive, for RebuildStanceFromAnimation.
+    struct StanceBone
+    {
+        RigBone Bone;
+        // Its parent's place in StanceNodes; -1 when the parent is not one of them (it is then not rebuilt).
+        int32_t Parent = -1;
+        // True for a skeleton bone ("NPC ..."), which the walk animation moves through its local transform.
+        // Any other node (a physics bone of a skirt, a cloak or a tail, a sheathed weapon) only moves along with its parent.
+        bool Animated = true;
+    };
+    // The bones the pose does not drive, below the upper body (the skeleton root, NPC COM, the waist, the pelvis, the legs), for RebuildStanceFromAnimation.
+    // Nodes in Body's order, each parent before its children.
+    std::vector<StanceBone> StanceNodes;
+    // The flattened bones of the same part that have no node, each with its parent's flattened bone.
+    std::vector<std::pair<RigBone, uint8_t*>> StanceEntries;
     // The weapon attach nodes ("SHIELD" left, "WEAPON" right) and everything below them, for PlaceWeapons.
     // Empty on a side that has none.
     std::array<RigBone, 2> Attach{};
@@ -898,6 +914,72 @@ void CollectNodeDescendants(void* apNode, std::vector<void*>& aOut, uint32_t aDe
     });
 }
 
+#ifdef SKYRIMVR
+/**
+ * Whether a node is a bone of the skeleton itself, which the walk animation moves: its name starts with "NPC ".
+ *
+ * @param apNode The node.
+ * @return True for a skeleton bone; false for a physics bone, a sheathed weapon's node or any other node added to the body.
+ */
+bool IsSkeletonBone(void* apNode) noexcept
+{
+    const char* pName = GetName(apNode);
+    return pName && std::strncmp(pName, "NPC ", 4) == 0;
+}
+
+/**
+ * List the bones of a rig the pose does not drive: everything in Rig::Body outside NPC Spine1 and what hangs from it, particle systems left out.
+ * Worked out once per 3D for RebuildStanceFromAnimation, which runs every frame end.
+ *
+ * @param aRig The rig, its Bones, Descendants and Body already found.
+ * @param aParentField Where a flattened bone keeps its parent's index (BoneArrayInfo::ParentField).
+ * @param aCount How many flattened bones the array holds.
+ */
+void ListStanceBones(Rig& aRig, const int aParentField, const uint32_t aCount) noexcept
+{
+    const RigBone& cSpine = aRig.Bones[VRPose::kSpine1];
+    if (!cSpine.pNode)
+        return;
+    std::unordered_set<const void*> upperBody{cSpine.pNode};
+    if (cSpine.pEntry)
+        upperBody.insert(cSpine.pEntry);
+    for (const RigBone& below : aRig.Descendants[VRPose::kSpine1])
+    {
+        if (below.pNode)
+            upperBody.insert(below.pNode);
+        if (below.pEntry)
+            upperBody.insert(below.pEntry);
+    }
+
+    std::unordered_map<const void*, int32_t> placeOf;
+    for (const RigBone& bone : aRig.Body)
+    {
+        if (bone.pNode)
+        {
+            if (upperBody.count(bone.pNode) || IsParticleSystem(bone.pNode))
+                continue;
+            const auto cParent = placeOf.find(At<void*>(bone.pNode, kParentOffset));
+            placeOf.emplace(bone.pNode, static_cast<int32_t>(aRig.StanceNodes.size()));
+            aRig.StanceNodes.push_back(Rig::StanceBone{bone, cParent != placeOf.end() ? cParent->second : -1, IsSkeletonBone(bone.pNode)});
+            continue;
+        }
+        if (!bone.pEntry || upperBody.count(bone.pEntry) || aParentField < 0 || !aRig.pBoneArray)
+            continue;
+        const int16_t cParent = ReadEntryIndex(bone.pEntry, aParentField);
+        if (cParent >= 0 && static_cast<uint32_t>(cParent) < aCount)
+            aRig.StanceEntries.emplace_back(bone, aRig.pBoneArray + static_cast<uint32_t>(cParent) * kBoneEntrySize);
+    }
+}
+#endif
+
+/**
+ * Find a copy's bones under its 3D root: the posed bones, what hangs from each, the whole skeleton, the weapon attach nodes, the magic nodes and the fingers.
+ *
+ * @param apRoot The copy's 3D root.
+ * @param aRig Filled in; Valid only when the bones were found.
+ * @param aLog False to keep quiet about what was not found.
+ * @return True when the rig can be posed.
+ */
 bool ResolveRig(void* apRoot, Rig& aRig, bool aLog = true) noexcept
 {
     aRig = Rig{};
@@ -1028,6 +1110,12 @@ bool ResolveRig(void* apRoot, Rig& aRig, bool aLog = true) noexcept
         s_helpersNoted = true;
         spdlog::info("VRBodySync: a copy's finger bones found through helper bones under root {}; {}", apRoot, DescribeFingerSearch(cLeft, cRight));
     }
+#ifdef SKYRIMVR
+    ListStanceBones(aRig, parentField, count);
+    if (aLog)
+        spdlog::info("VRBodySync: under root {}, {} nodes and {} flattened bones without a node stand on the walk animation", apRoot, aRig.StanceNodes.size(),
+                     aRig.StanceEntries.size());
+#endif
     aRig.Valid = true;
     return true;
 }
@@ -1413,6 +1501,23 @@ template <class TVisit> void ForEachBelowMagicNodes(const Rig& acRig, TVisit&& a
 }
 
 /**
+ * Work out where an object is in the world from its parent's world transform and its own local one, as the game's update does.
+ *
+ * @param acParent The parent's world transform.
+ * @param acLocal The object's local transform.
+ * @return The object's world transform.
+ */
+NiTransform WorldFromLocal(const NiTransform& acParent, const NiTransform& acLocal) noexcept
+{
+    const glm::mat3 cParentRotation = ToGlm(acParent.rotate);
+    NiTransform world{};
+    world.rotate = FromGlm(cParentRotation * ToGlm(acLocal.rotate));
+    world.translate = FromGlm(ToGlm(acParent.translate) + cParentRotation * (ToGlm(acLocal.translate) * acParent.scale));
+    world.scale = acParent.scale * acLocal.scale;
+    return world;
+}
+
+/**
  * Put everything below the magic nodes where its own local transform says, under its parent as posed: a readied spell's art, on the hand.
  * The game does not keep these objects in step with their magic node, so they are placed from the parent rather than turned with the arm.
  * Called once the arms and hands are final for the frame.
@@ -1422,18 +1527,95 @@ template <class TVisit> void ForEachBelowMagicNodes(const Rig& acRig, TVisit&& a
 void PlaceBelowMagicNodes(const Rig& acRig) noexcept
 {
     ForEachBelowMagicNodes(acRig, [](void* pObject) {
-        void* pParent = At<void*>(pObject, kParentOffset);
-        if (!pParent)
-            return;
-        const NiTransform& cParent = At<NiTransform>(pParent, kWorldOffset);
-        const NiTransform& cLocal = At<NiTransform>(pObject, kLocalOffset);
-        const glm::mat3 cParentRotation = ToGlm(cParent.rotate);
-        NiTransform& world = At<NiTransform>(pObject, kWorldOffset);
-        world.rotate = FromGlm(cParentRotation * ToGlm(cLocal.rotate));
-        world.translate = FromGlm(ToGlm(cParent.translate) + cParentRotation * (ToGlm(cLocal.translate) * cParent.scale));
-        world.scale = cParent.scale * cLocal.scale;
+        if (void* pParent = At<void*>(pObject, kParentOffset))
+            At<NiTransform>(pObject, kWorldOffset) = WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(pObject, kLocalOffset));
     });
 }
+
+#ifdef SKYRIMVR
+/**
+ * Move one bone as part of a piece of the body that moves as one, from where the piece's first bone was to where it is now.
+ *
+ * @param acBone The bone; its node's and flattened bone's world transforms are both written.
+ * @param acFrom The piece's first bone before the move.
+ * @param acTo The same bone after it.
+ */
+void MoveWithPiece(const RigBone& acBone, const NiTransform& acFrom, const NiTransform& acTo) noexcept
+{
+    if (!acBone.pNode && !acBone.pEntry)
+        return;
+    const glm::mat3 cTurn = ToGlm(acTo.rotate) * glm::transpose(ToGlm(acFrom.rotate));
+    const float cGrow = acFrom.scale > 0.0001f ? acTo.scale / acFrom.scale : 1.f;
+    NiTransform world = acBone.World();
+    world.rotate = FromGlm(cTurn * ToGlm(world.rotate));
+    world.translate = FromGlm(ToGlm(acTo.translate) + cTurn * ((ToGlm(world.translate) - ToGlm(acFrom.translate)) * cGrow));
+    world.scale *= cGrow;
+    acBone.WriteWorld(world);
+}
+
+/**
+ * Build the bones the pose does not drive again from their local transforms, which the animation writes each frame and the pose replay leaves alone.
+ * Nodes go parents first: a skeleton bone from its parent node and its own local; any other node moves along with its parent,
+ * so a skirt's or a tail's physics keeps the shape it has. Flattened bones without a node go from their parent's flattened bone.
+ *
+ * @param acRig The copy's rig.
+ */
+void RebuildLowerBody(const Rig& acRig) noexcept
+{
+    // Where each node was before this rebuild, for the ones that move along with their parent; the frame end runs on one thread.
+    static std::vector<NiTransform> s_before;
+    s_before.resize(acRig.StanceNodes.size());
+    for (size_t i = 0; i < acRig.StanceNodes.size(); ++i)
+    {
+        const Rig::StanceBone& cStance = acRig.StanceNodes[i];
+        s_before[i] = cStance.Bone.World();
+        if (cStance.Animated)
+        {
+            if (void* pParent = At<void*>(cStance.Bone.pNode, kParentOffset))
+                cStance.Bone.WriteWorld(WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(cStance.Bone.pNode, kLocalOffset)));
+        }
+        else if (cStance.Parent >= 0)
+            MoveWithPiece(cStance.Bone, s_before[cStance.Parent], acRig.StanceNodes[cStance.Parent].Bone.World());
+    }
+    for (const auto& [bone, pParentEntry] : acRig.StanceEntries)
+        bone.WriteWorld(WorldFromLocal(*reinterpret_cast<const NiTransform*>(pParentEntry + kBoneEntryWorld),
+                                       *reinterpret_cast<const NiTransform*>(bone.pEntry + kBoneEntryLocal)));
+}
+
+/**
+ * Seat the upper body, which the pose drives, on the waist as it is now: NPC Spine1 goes where its local transform puts it under the waist,
+ * and everything below it moves with it as one piece.
+ *
+ * @param acRig The copy's rig.
+ */
+void SeatUpperBodyOnWaist(const Rig& acRig) noexcept
+{
+    const RigBone& cSpine = acRig.Bones[VRPose::kSpine1];
+    void* pWaist = cSpine.pNode ? At<void*>(cSpine.pNode, kParentOffset) : nullptr;
+    if (!pWaist)
+        return;
+    const NiTransform cFrom = cSpine.World();
+    const NiTransform cTo = WorldFromLocal(At<NiTransform>(pWaist, kWorldOffset), At<NiTransform>(cSpine.pNode, kLocalOffset));
+    for (const RigBone& below : acRig.Descendants[VRPose::kSpine1])
+        MoveWithPiece(below, cFrom, cTo);
+    MoveWithPiece(cSpine, cFrom, cTo);
+}
+
+/**
+ * Put the walk animation's stance back under a living copy's pose, before the hip offset and the pose are written, which then start from it.
+ * The pose replay writes every bone back after the game's update, so a frame end otherwise finds the last one's bones, legs included.
+ * The lower body is built again from the animation, then the upper body is seated on it, so the legs walk and the torso rides the hips.
+ *
+ * @param acRig The copy's rig.
+ */
+void RebuildStanceFromAnimation(const Rig& acRig) noexcept
+{
+    if (acRig.StanceNodes.empty())
+        return;
+    RebuildLowerBody(acRig);
+    SeatUpperBodyOnWaist(acRig);
+}
+#endif
 
 /**
  * Put the copy's weapons where its owner holds them (VRPose::HasWeapons), once the hands are already placed.
@@ -4303,8 +4485,25 @@ void OnFrameEnd() noexcept
         const bool cPosedJustBefore = cWatchKeep && rig.PelvisLeftAt != 0 && rig.PelvisLeftAt + 1 == s_frameEndNumber;
         const bool cStillWhereLeft = cPosedJustBefore && glm::distance(OnRoot(pRoot, keptPelvis.World().translate), rig.PelvisLeft) < cLeftAloneWithin;
 
+        // TEMPORARY (LegLocalDiag): whether the walk animation still moves the legs underneath the replay, read before the pose is written.
+        if (pCount && !isBody)
+        {
+            const RigBone& calf = rig.Bones[VRPose::kLeftCalf];
+            if (calf.pNode || calf.pEntry)
+                LegLocalDiag::Note(pActor, calf.pNode ? &At<NiTransform>(calf.pNode, kLocalOffset) : nullptr,
+                                   calf.pEntry ? reinterpret_cast<const NiTransform*>(calf.pEntry + kBoneEntryLocal) : nullptr, pActor->position.x, pActor->position.y);
+        }
+
         // Its place for this frame, kept by the interpolation, is given now, so the pose below is the last thing written to it before it is drawn.
         PosedCopyPlacement::GiveKeptPlace(pActor);
+
+#ifdef SKYRIMVR
+        // A living copy without leg trackers stands on its walk animation, which the pose replay would otherwise hold in one stride.
+        // A body its owner moves is placed whole below, and leg trackers pose the legs themselves.
+        // A copy knocked into its ragdoll is left to the ragdoll's physics.
+        if (!isBody && !pose.HasRootPosition && !pose.HasLegs && !pActor->actorState.IsInKnockRagdoll())
+            RebuildStanceFromAnimation(rig);
+#endif
 
         // The root is placed first, so the bone world transforms below are built on the right origin.
         // Like the bones, it is written at the renderer's frame end, after the local ragdoll's turn, so the ragdoll cannot drag it back.
@@ -4364,6 +4563,17 @@ void OnFrameEnd() noexcept
         PoseActor(rig, pose, worldOffset);
         if (pCount)
             ++pCount->Posed;
+        // TEMPORARY (LegLocalDiag): the foot against the pelvis as this frame end leaves them, which the replay draws.
+        if (pCount && !isBody)
+        {
+            const RigBone& foot = rig.Bones[VRPose::kLeftFoot];
+            const RigBone& hips = rig.Bones[VRPose::kPelvis];
+            if ((foot.pNode || foot.pEntry) && (hips.pNode || hips.pEntry))
+            {
+                const glm::vec3 cFootOnHips = ToGlm(foot.World().translate) - ToGlm(hips.World().translate);
+                LegLocalDiag::NoteFoot(formId, cFootOnHips.x, cFootOnHips.y, cFootOnHips.z);
+            }
+        }
         if (cWatchKeep)
         {
             if (cPosedJustBefore)
