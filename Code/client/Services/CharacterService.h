@@ -128,6 +128,13 @@ struct CharacterService
     void OnNotifyActorTeleport(const NotifyActorTeleport& acMessage) noexcept;
     void OnPartyJoinedEvent(const PartyJoinedEvent& acEvent) noexcept;
 
+    /**
+     * Bring an actor this game now has into the shared world.
+     * Another game's: as party leader, it is asked for at once when near this player and not riding, or later (RunLeaderClaims).
+     * This game's own: announced to the server, unless it is a ghost, a removed copy or one given to another player.
+     *
+     * @param aEntity The actor's entity.
+     */
     void ProcessNewEntity(entt::entity aEntity) const noexcept;
 
 #ifdef SKYRIMVR
@@ -207,7 +214,10 @@ private:
     void RestoreConformedWeapons(Actor* apActor) noexcept;
     // This player's followers owned by another player, asked for back once they are near this player.
     void RunFollowerReclaims() const noexcept;
-    // As party leader, claims a copy left unclaimed on arrival for being far from this player, once it comes near.
+    /**
+     * As party leader, ask once a second for the copies left unclaimed on arrival: each once it is near this player and has not ridden for a while.
+     * One that came far from this player is asked for when it comes near; one riding in its owner's game, once it has been still or off its seat (RiderClaimRule).
+     */
     void RunLeaderClaims() const noexcept;
     // Tells the server who became, or stopped being, this player's follower.
     void RunFollowerReports() const noexcept;

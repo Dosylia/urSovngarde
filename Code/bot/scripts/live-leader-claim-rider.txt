@@ -1,0 +1,67 @@
+# The party leader's game takes an NPC that rides in its owner's game only once it has been off its seat or still for 2 s.
+#
+#   python Tools\VR\live-check.py live-leader-claim-rider
+#   python Tools\VR\live-check.py --expect-fail live-leader-claim-rider     on a build without the fix: must be RED
+#
+# A cart's driver and its prisoners taken by the leader's game while the cart drove died within a second of the hand-over.
+# Here the bot's Ralof (2BF9E, a reference of Skyrim.esm) is announced 7500 units in front of the player, and this game, leading, keeps him a copy.
+# His copy is set riding (bIsRiding, as on a horse) and comes within 6000 units at 300 to 700 units a second: he is not asked for while he rides.
+# He gets off (bIsRiding cleared), and 2 s later he is asked for.
+# The bot moves him no more once he is near: on a build without the fix this game owns him by then, and a move would find him no longer the bot's.
+# The case of a seat that stops while he sits on it is the unit test's (Code/tests/rider_claim.cpp).
+# A run counts only when (REQUIRE) this game leads, its own Ralof is the copy, not a stand-in, and the copy rides.
+log live leader claim rider
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+stay
+log REQUIRE bot logged info\] In the party of player \d+ as a member
+
+log -- the bot's Ralof, 7500 units in front of the player
+infront 7500
+wait 1
+npc 2BF9E
+waitfor owned == 1 20
+wait 10
+log REQUIRE logged CharacterSpawnRequest, server id: \w+, form id: 2BF9E,
+log REQUIRE absent Stand-in: reference 2BF9E
+log CHECK absent Sending ownership claim for actor 2BF9E
+expect owned == 1
+
+log -- his copy rides
+log DO papyrus ObjectReference SetAnimationVariableBool npc s:bIsRiding b:true
+wait 2
+log REQUIRE papyrus ObjectReference GetAnimationVariableBool npc s:bIsRiding is true
+
+log -- he rides towards the player, 300 units a second, from 7200 to 6300 units in front, then 700 to 5600
+infront 7200
+npcmove here
+wait 1
+infront 6900
+npcmove here
+wait 1
+infront 6600
+npcmove here
+wait 1
+infront 6300
+npcmove here
+wait 1
+log REQUIRE papyrus ObjectReference GetAnimationVariableBool npc s:bIsRiding is true
+infront 5600
+npcmove here
+wait 5
+log CHECK logged LeaderClaim: actor 2BF9E \(server id \w+\) rides in its owner's game
+log CHECK absent Sending ownership claim for actor 2BF9E
+expect owned == 1
+
+log -- he gets off his seat, and this game asks for him 2 s later
+log DO papyrus ObjectReference SetAnimationVariableBool npc s:bIsRiding b:false
+wait 6
+log CHECK logged LeaderClaim: actor 2BF9E \(server id \w+\) has been still or off its seat for 2 s; asked for now
+log CHECK logged Sending ownership claim for actor 2BF9E with server id \w+; it came within 6000 units of this player
+log CHECK logged Gained ownership of actor \w+ \(form 2BF9E\)
+log CHECK game alive
+wait 2
+log done
+stop

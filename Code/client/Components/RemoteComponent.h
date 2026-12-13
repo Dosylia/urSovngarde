@@ -6,6 +6,8 @@
 
 #include <Structs/Inventory.h>
 
+#include <chrono>
+
 struct RemoteComponent
 {
     RemoteComponent(uint32_t aId, uint32_t aRefId, uint32_t aOwnershipEpoch) noexcept
@@ -28,4 +30,6 @@ struct RemoteComponent
     bool DeadAtOwner{};
     //! The party leader's game did not claim it on arrival, as it was far from this player; it is claimed once it comes near (CharacterService::RunLeaderClaims).
     bool ClaimWhenNear{};
+    //! When that claim last found it riding (RiderClaimRule); the claim waits until it has been still or off its seat for a while.
+    std::chrono::steady_clock::time_point LastRodeAt{};
 };

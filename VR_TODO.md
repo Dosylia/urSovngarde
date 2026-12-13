@@ -226,8 +226,11 @@ his scene never finishes. Use an alternate start, or connect after the intro.
 - **Leave an interior while the other player stays in it, then walk straight back in (O-15 item 1).** The other player is there at once, not after a minute.
   In play 2026-12-12 player 1 was invisible to player 2 for about 75 s after this; fixed in the uncommitted client of 2026-12-12 (`RunSpawnUpdates` places a waiting copy of a player indoors), rig `live-copy-interior-return` red before, green after; not seen in play.
   If not: in the returning player's log, the other player's `CharacterSpawnRequest` just after the load out, and no `SpawnReveal: copy ...` once back inside.
-- **A cart ride of an alternate start together, such as Alternate Perspective's Helgen (O-15 item 3).** The drivers sit, and the ride goes on to Helgen.
-  On 2026-12-12 the driver stood and the intro stalled (MQ101 stage 42 waits for his `ExitCartEnd`); cause unknown. TEMPORARY `SeatDiag:` lines in both logs:
+- **A cart ride of an alternate start together, such as Alternate Perspective's Helgen (O-15 item 3, O-19).** The drivers and prisoners stay seated all the way, and the ride goes on to Helgen.
+  On 2026-12-13 the leader's game took the riders over mid-ride as each came within 6000 units, and each died or got up within a second; the intro then waited at MQ101 stage 42 for the dead driver's `ExitCartEnd`.
+  Fixed in the uncommitted client of 2026-12-13: the leader's game asks for such an NPC only once it has been off its seat or still for 2 s; rig `live-leader-claim-rider` red before, green after; not seen in play.
+  Not covered: a hand-over the server makes by itself (on 2026-12-12 the driver changed game that way as the ride began, with no claim line), and escorts on foot.
+  If not: in the leader's log, `LeaderClaim: actor X (server id Y) rides in its owner's game` and `... has been still or off its seat for 2 s; asked for now` against the ride's times. TEMPORARY `SeatDiag:` lines in both logs:
   `SeatDiag: NPC X becomes a copy here (...)` and `1 s after becoming a copy` (the sit state as a game gives the driver up), `after this game ran 'IdleCartDriverExit' on it (taken|refused)` and `5 s after 'IdleCartDriverExit'` (did the exit finish, was a fight on).
 
 If there is time:
