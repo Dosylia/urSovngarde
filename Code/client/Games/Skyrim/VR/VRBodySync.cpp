@@ -3928,8 +3928,10 @@ void LogSpellArt(const uint32_t aFormId, const Rig& acRig, const std::chrono::st
             const char* pName = GetName(pChild);
             const float cOff = glm::length(ToGlm(At<NiTransform>(pChild, kWorldOffset).translate) - cMagicAt);
             const NiTransform& cLocal = At<NiTransform>(pChild, kLocalOffset);
+            // A spell's light hangs here too, and a light is no node: it has no children to count.
             size_t below = 0;
-            ForEachChild(pChild, [&below](void*) { ++below; });
+            if (void* pChildNode = AsNode(pChild))
+                ForEachChild(pChildNode, [&below](void*) { ++below; });
             children += fmt::format("{}'{}' {:.0f} from it, local ({:.1f}) scale {:.2f}, {} below", children.empty() ? "" : ", ", pName ? pName : "", cOff, cLocal.translate,
                                     cLocal.scale, below);
         });

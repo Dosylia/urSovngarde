@@ -28,6 +28,15 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
 
+- [ ] **Another VR player's copy slides (seen 2026-12-13 08:20 by both players on 7382ddec). Cause not found; the rig does not show it.**
+  Thought first: the pose replay keeps every bone, legs too, so the walk animation would never reach them (PoseKeepDiag: every frame end finds the bones where the last one left them).
+  The rig says otherwise: on 7382ddec a posed copy replaying a real walk swings its feet 45-47 units against its pelvis (`live-copy-walk-posed`), as walking legs do.
+  A change that builds the legs and waist again from the animation each frame end, and seats the upper body on them, was built and is green on the rig (feet 53, chest within 9 of the hips, `live-spell-hand-art` and `live-pose-kept` pass); it is kept aside, not in the tree, as the rig cannot show the bug it would fix.
+  `live-copy-walk-posed` now records a real walk (the walk key), keeps the copy in view so it stays posed, reads it during the playback, and checks `copy feet moving` and `copy chest on hips`: a guard, not a red test.
+  From play: legs still while the body moved, only walking tried; no sliding on e3ea6cb the evening before, when arms grew and shrank instead. So it came with the changes between e3ea6cb and 7382ddec, most likely the arm fix there (the root no longer written back for a living player; kept bones carried along with the root).
+- **Crash 2026-12-13 08:27 (player 1): another player readied Healing, and its light under the copy's hand crashed the game. Fixed (3379352, FUS and MGO), not committed.**
+  Our own TEMPORARY SpellArtDiag counted the children of every object under the magic nodes; a light has none, and its colour was read as a child list (`VRBodySync::LogSpellArt`). Now only a node's children are counted.
+  Rig: `live-spell-heal-light` (the bot readies Healing in both hands while its copy is posed): red on 7382ddec (the game crashed at 0x1459374BC, as in play), green on 3379352 (the light is listed under the hand, the game goes on). `live-spell-hand-art` passes.
 - **Helgen intro: one Headsman, one Priestess, one set of Thalmor (a protocol change: every player and the server need build 9fa1119 or later, uncommitted).** Play the intro together, in a party.
   Each game made its own set when it started the intro (quest aliases that "create a reference"), and showed the other game's too: two of each (12-12 17:50).
   Now a party member's own actor for such an alias is hidden behind the party leader's, as a ghost, and its server character is released; the leader always keeps its own.

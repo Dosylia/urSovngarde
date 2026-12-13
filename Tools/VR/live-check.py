@@ -68,6 +68,9 @@ Checks:
     copy feet still <s> [<limit>] | copy feet moving <s>                  watches the copy's feet against its pelvis:
                                                                           planted (it stands) or swinging (its legs
                                                                           walk, on the spot or not)
+    copy chest on hips <s> [<limit>]                                      watches the copy's upper chest against its
+                                                                          pelvis: it must stay within limit units of
+                                                                          its place (default 15)
     ref <hex> feet still <s> [<limit>] | ref <hex> feet moving <s>        the same for an actor of the game's own
 
 A line `log DO console <command>` runs that console command in the game at that point of the script, and
@@ -238,7 +241,7 @@ CAPTURES = os.path.join(GAME_ROOT, 'overwrite', 'SKSE', 'Plugins', 'devbench', '
 ALL = ['live-copy', 'live-npc', 'live-walk', 'live-equip',
        'live-copy-quiet', 'live-copy-removed', 'live-copy-bleedout', 'live-copy-knockdown', 'live-protected-copy-dies', 'live-protected-kill',
        'live-death', 'live-dead-stays-dead', 'live-corpse-moving', 'live-corpse-owner-alive', 'live-body-owner', 'live-body-take', 'live-body-hold',
-       'live-pvp-spell-perks', 'live-pvp-spell-elements', 'live-spell-hand-art', 'live-revive-giveup', 'live-loss-playback', 'live-menu-hold', 'live-rename-load',
+       'live-pvp-spell-perks', 'live-pvp-spell-elements', 'live-spell-hand-art', 'live-spell-heal-light', 'live-revive-giveup', 'live-loss-playback', 'live-menu-hold', 'live-rename-load',
        'live-map-marker', 'live-marker-not-relayed', 'live-quest-hold', 'live-quest-item', 'live-quest-item-copy', 'live-ref-enable-leader',
        'live-copy-door-race', 'live-copy-through-door', 'live-door-copy-load', 'live-door-range', 'live-npc-indoors',
        'live-teleport-far', 'live-world-object', 'live-npc-grace-outdoors', 'live-load', 'live-door-state']
@@ -764,6 +767,29 @@ def feet_check(form, kind, seconds, limit=8.0):
     swing = max(spans)
     ok = swing <= limit if kind == 'still' else swing >= 30.0
     return ok, 'actor %s: a foot moved at most %.0f units against the pelvis in %d samples' % (form, swing, min(len(v) for v in offsets.values()))
+
+
+def chest_on_hips_check(form, seconds, limit):
+    """"chest on hips": how far the upper chest (Spine2) strays from where it sits on the pelvis, sampled that long.
+
+    The offset from pelvis to chest is read at each sample, turned into the body's own frame (across, ahead, up) by its heading,
+    so a body turning round is not counted; it passes when the offsets spread by no more than limit units.
+    A torso that drifts off the hips, or a waist that stretches as the legs change height, spreads them; a body that leans keeps them close."""
+    end = time.time() + seconds
+    offsets = []
+    while time.time() < end:
+        pelvis = node_world(form, 'NPC Pelvis [Pelv]')
+        chest = node_world(form, 'NPC Spine2 [Spn2]')
+        heading = papyrus('ObjectReference', 'GetAngleZ', form)
+        if pelvis and chest and isinstance(heading, (int, float)):
+            east, north, up = (c - p for c, p in zip(chest, pelvis))
+            # A heading of 0 faces north and grows clockwise.
+            turn = math.radians(heading)
+            offsets.append((east * math.cos(turn) - north * math.sin(turn), east * math.sin(turn) + north * math.cos(turn), up))
+    if len(offsets) < 5:
+        return False, 'actor %s: its pelvis and chest could not be read' % form
+    spread = max(math.dist(a, b) for a in offsets for b in offsets)
+    return spread <= limit, 'actor %s: the chest strayed at most %.0f units from its place on the pelvis in %d samples (limit %.0f)' % (form, spread, len(offsets), limit)
 
 
 def form_of_server_id(server_id):
@@ -1925,6 +1951,9 @@ class Run:
                         detail = 'actor %s moved in %d samples, %d of them with a speed in its animation graph (%.0f%%, top %.0f)' % (form, moving, legs, share, top)
                 elif what == 'feet':
                     ok, detail = feet_check(form, words[2], float(words[3]) if len(words) > 3 else 3.0, float(words[4]) if len(words) > 4 else 8.0)
+                elif what == 'chest':
+                    # "copy chest on hips <s> <limit>"
+                    ok, detail = chest_on_hips_check(form, float(words[4]) if len(words) > 4 else 3.0, float(words[5]) if len(words) > 5 else 15.0)
                 elif what in ('infaction', 'notinfaction'):
                     # "npc infaction <hex>": the game's copy is in that faction (Actor.IsInFaction).
                     inside = papyrus('Actor', 'IsInFaction', form, [{'form': '0x' + words[2]}])

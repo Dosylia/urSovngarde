@@ -1,0 +1,34 @@
+# Another VR player readies Healing: its copy's hands carry the spell's light, and the game goes on.
+#
+#   python Tools\VR\live-check.py live-spell-heal-light
+#   python Tools\VR\live-check.py --expect-fail live-spell-heal-light     on a build without the change: must be RED
+#
+# Healing hangs a light under each magic node ('MagicLightHealHand01 PtLight'), and a light has no children.
+# The spell art's log counted the children of everything under the magic nodes, a light's too, and read its colour as a child list (play, 2026-12-13).
+# Here this bot plays the player's stream back as its own character, so its copy here is posed, with Healing readied in both hands.
+log live spell heal light
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+log -- this bot plays it back as its own character, with Healing readied in both hands
+equip 12FCC spell
+equip 12FCC left spell
+draw on
+handtargets -2 -18 38 8 -16 40
+log DO logmark
+replay me 3
+wait 14
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ \w+ magic node \d+ from the hand; \d below it: .*PtLight
+log SHOT healing on the copy's hands
+wait 4
+log CHECK game alive
+wait 3
+log done
+stop

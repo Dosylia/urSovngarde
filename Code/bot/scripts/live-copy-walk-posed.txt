@@ -5,6 +5,8 @@
 # The bot records the player walking (DO walk) and plays it back as its own character, so its copy here is posed from
 # a VR pose while it moves. VRBodySync says every 5 s how far the drawn body (the 3D root) is from the actor, across
 # and in height. A body left behind, floating or sinking shows there.
+# Without leg trackers the walk animation moves its legs: its feet must swing while it walks, not hold one stride as it slides,
+# and its upper body must stay on its hips as they move.
 log live copy walk posed
 waitfor connected 45
 expect known me
@@ -13,17 +15,29 @@ wait 5
 
 log DO papyrus ObjectReference MoveTo 14 copy f:60 f:0 f:0 b:false
 wait 3
-# The copy is posed only within 100 units of the rig's headset, which does not turn: the walk stays inside that.
-log -- recording the player's stream while the player walks 80 units out and back
+# The copy is posed only while the rig's headset, which does not turn, sees it: the player walks ahead and back, facing one way,
+# so in the playback the copy walks ahead of the player and stays in view, posed, while its legs are read.
+# Three seconds each way, as a recording starts from standing and the walk takes a moment to get going.
+log -- recording the player's stream while the player walks out and back on its own legs (the walk key, so the stream carries a walk)
+log DO key w 3000
+log DO key s 3000
 log DO walk 0 8 0 10 0.3
 log DO walk 0 -8 0 10 0.3
 capture other 16
 wait 1
+# Walking back is slower than walking ahead, so the player ends past the walk's start; stepping further back puts the whole walk
+# in front of the headset, where the copy stays posed: a copy out of view is the game's to animate, and would walk whatever the replay does.
+log DO key s 2500
+wait 4
 log -- this bot plays it back as its own character
 handtargets -2 -18 38 8 -16 40
 log DO logmark
+# The bot's replay holds its script until it ends, so the copy is read while it walks by checks the driver runs meanwhile.
+log DO sleep 1
+log CHECK copy feet moving 6
+log CHECK copy chest on hips 8 15
 replay me 2
-wait 30
+wait 3
 log CHECK logged VRBodySync: actor [0-9A-F]+ body -- .* root \d from the reference across
 log CHECK absent VRBodySync: actor [0-9A-F]+ body -- .* root \d\d+ from the reference across
 log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
