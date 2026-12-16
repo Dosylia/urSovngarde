@@ -1,5 +1,6 @@
 #include <Services/TradeService.h>
 
+#include <Services/TradeAskService.h>
 #include <Services/TradeItems.h>
 #include <Services/MenuService.h>
 #include <Services/TransportService.h>
@@ -107,6 +108,8 @@ void TradeService::Answer(const uint32_t aInviterId, const bool aAccept) noexcep
     answer.Accept = aAccept;
     m_transport.Send(answer);
     spdlog::info("Trade: {} player {}'s invitation", aAccept ? "accepted" : "declined", aInviterId);
+    // Answered here or in the menu, the invitation's box closes.
+    m_world.ctx().at<TradeAskService>().Answered(aInviterId);
 }
 
 /**
@@ -227,7 +230,7 @@ void TradeService::Cancel() noexcept
 }
 
 /**
- * Note an invitation and tell the player.
+ * Note an invitation and show it in the menu; TradeAskService asks the player.
  *
  * @param acMessage Who asks.
  */
@@ -236,7 +239,6 @@ void TradeService::OnInvite(const NotifyTradeInvite& acMessage) noexcept
     m_inviterId = acMessage.InviterId;
     spdlog::info("Trade: player {} asks to trade, {} ms to answer", acMessage.InviterId, acMessage.ExpiresInMs);
     TradePage::SendInvited(acMessage.InviterId);
-    Utils::ShowModHudMessage("A player asks to trade with you: open the menu to answer");
 }
 
 /**
@@ -302,8 +304,10 @@ void TradeService::OnEnd(const NotifyTradeEnd& acMessage) noexcept
     if (acMessage.TradeId == m_tradeId)
         ForgetOpenTrade();
     spdlog::info("Trade: trade {} with player {} ended: {}", acMessage.TradeId, acMessage.PartnerId, DescribeTradeEnd(acMessage.Reason));
+    // A declined invitation is told by TradeAskService, with the other player's name.
     const char* cpWhat = acMessage.TradeId ? "Trade ended" : "Trade invitation ended";
-    Utils::ShowModHudMessage(fmt::format("{}: {}", cpWhat, DescribeTradeEnd(acMessage.Reason)).c_str());
+    if (acMessage.TradeId || acMessage.Reason != TradeEnd::kDeclined)
+        Utils::ShowModHudMessage(fmt::format("{}: {}", cpWhat, DescribeTradeEnd(acMessage.Reason)).c_str());
     TradePage::SendEnded(acMessage.Reason, acMessage.PartnerId, acMessage.TradeId);
 }
 

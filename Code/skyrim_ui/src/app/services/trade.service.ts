@@ -50,11 +50,6 @@ export class TradeService implements OnDestroy {
     skyrimtogether.off('tradeEnded');
   }
 
-  /** Ask a player to trade. */
-  public invite(playerId: number): void {
-    skyrimtogether.tradeInvite(playerId);
-  }
-
   /** Answer one player's invitation. */
   public answer(inviterId: number, accept: boolean): void {
     skyrimtogether.tradeAnswer(inviterId, accept);

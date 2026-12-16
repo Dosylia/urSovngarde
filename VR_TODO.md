@@ -28,6 +28,13 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
 
+- [ ] **Trading starts by talking (T-263): built 1ef92b4, on FUS and MGO (client, menu, server), not committed; rig green, not seen in play.**
+  Activating another player opens the game's message box with their name, "Let's trade" and "Never mind"; an invitation opens a box for the invited player, "X wants to trade with you", Trade or Not now, once they are out of menus and loading screens.
+  Trade opens the trade window for both; Not now tells the inviter "X said not now". The player list's Trade button is gone. On flat no box opens yet: activating invites at once, as before.
+  Rig on 1ef92b4: `live-trade-activate` (talk, Never mind, then Let's trade), `live-trade-ask` (the box, Not now, Trade with the real Activate key, a box that waits for an open inventory), `live-trade-window` and `live-trade-decline` pass; the red half was not run on the old build (its checks read log lines and a box only this change makes).
+  Known limit: a box closes itself (its "no" pressed through the game) only when it is the box shown; one still queued behind a game box shows later, and pressing it does nothing.
+  Play check: talk to the other player, press Let's trade; the other player gets the box in front of them without opening a menu; Trade opens the window on both sides. If pressing Let's trade or Trade behaves like Never mind or Not now, the button numbering is off (log line `ChoiceBox: the game answered with N`).
+
 - [ ] **Another VR player's copy slides (seen 2026-12-13 08:20 by both players on 7382ddec). Cause found in play logs (f3276f7, MGO, 16:46-16:48); fixed in 6abb428 (FUS and MGO, client and server), not committed, not seen in play yet.**
   Rig on 6abb428 (cannot be red for this): `live-copy-walk-posed` (feet up to 75 units, chest within 9 of the hips), `live-pose-kept`, `live-copy-size`, `live-spell-hand-art`, `live-spell-heal-light`, `live-copy-weapon-swap` all pass.
   Play check: walk side by side in view; the copy's legs walk, and its `LegLocalDiag` lines show the foot moving while the copy is in view and travelling.

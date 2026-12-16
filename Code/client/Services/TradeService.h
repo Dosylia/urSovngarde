@@ -99,7 +99,7 @@ struct TradeService
 
 private:
     /**
-     * Note an invitation and tell the player.
+     * Note an invitation and show it in the menu; TradeAskService asks the player.
      *
      * @param acMessage Who asks.
      */

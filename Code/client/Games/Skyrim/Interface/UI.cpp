@@ -470,16 +470,33 @@ void* UI::MessageQueue() noexcept
     return s_queue.Get() ? *s_queue.Get() : nullptr;
 }
 
+#ifdef SKYRIMVR
+/**
+ * Make a UI message's data from the queue's own factory, as the game does before queueing it.
+ *
+ * @param acpName The data's type name ("HUDData", "MessageBoxData").
+ * @return The data, from the game's heap; null when the queue or the factory is missing.
+ */
+void* UI::CreateMessageData(const char* acpName) noexcept
+{
+    TP_THIS_FUNCTION(TCreateUIMessageData, void*, void, const BSFixedString*);
+    POINTER_SKYRIMSE(TCreateUIMessageData, s_createData, 80061, 80061);
+    void* pQueue = MessageQueue();
+    if (!pQueue || !s_createData.Get())
+        return nullptr;
+    BSFixedString name(acpName);
+    return TiltedPhoques::ThisCall(s_createData, pQueue, &name);
+}
+#endif
+
 void UI::SetEnemyMeterTarget(uint32_t aHandle, uint16_t aLevel)
 {
 #ifdef SKYRIMVR
     // The message the game sends from its hit handling (SE 0x1408D5130+0x284, VR +0x902ed4), queued as an update for WSEnemyMeters.
     // A HUDData from the queue's factory: type 0xB at +0x10, level at +0x20, flag bytes 1,1 at +0x22, actor handle at +0x28 (0 clears).
     // EnemyHealth::Update then shows the meter itself.
-    TP_THIS_FUNCTION(TCreateUIMessageData, void*, void, const BSFixedString*);
-    POINTER_SKYRIMSE(TCreateUIMessageData, s_createData, 80061, 80061);
     void* pQueue = MessageQueue();
-    if (!pQueue || !s_createData.Get() || !UIMessageQueue__AddMessage_Real)
+    if (!pQueue || !UIMessageQueue__AddMessage_Real)
         return;
 
     // The meter menu has to be open: the journal or the console rebuilds the HUD's sub-menus, and WSEnemyMeters is briefly gone.
@@ -510,8 +527,7 @@ void UI::SetEnemyMeterTarget(uint32_t aHandle, uint16_t aLevel)
         return;
     }
 
-    BSFixedString dataName("HUDData");
-    void* pData = TiltedPhoques::ThisCall(s_createData, pQueue, &dataName);
+    void* pData = CreateMessageData("HUDData");
     if (!pData)
         return;
     auto* pBytes = static_cast<uint8_t*>(pData);

@@ -344,7 +344,7 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
   private holdMockExchange = false;
 
   /** Open a trade with the invited player straight away, with a few made-up stacks; the partner adds one a moment later. */
-  tradeInvite(playerId: number): void {
+  private openMockTrade(playerId: number): void {
     this.mockTrade = {
       tradeId: 1,
       partnerId: playerId,
@@ -375,7 +375,7 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
   /** Accepting opens a trade with the inviter; declining ends the invitation. */
   tradeAnswer(inviterId: number, accept: boolean): void {
     if (accept) {
-      this.tradeInvite(inviterId);
+      this.openMockTrade(inviterId);
     } else {
       this.emit('tradeEnded', 'DECLINED', inviterId, 0);
     }
@@ -487,7 +487,7 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
       }
       this.active = true;
       this.emit('activate');
-      this.tradeInvite(partner.id);
+      this.openMockTrade(partner.id);
       if (scene === 'empty' && this.mockTrade) {
         this.mockTrade.partner = [];
         this.emitMockTrade();

@@ -32,6 +32,7 @@
 #include <Services/VRConnectService.h>
 #include <Services/LauncherLinkService.h>
 #include <Services/SteamFriendsService.h>
+#include <Services/TradeAskService.h>
 #include <Services/TradeService.h>
 #include <Services/VoiceService.h>
 #include <Services/PlayerMarkerService.h>
@@ -81,6 +82,7 @@ World::World()
     ctx().emplace<LauncherLinkService>(*this, m_dispatcher);
     ctx().emplace<SteamFriendsService>(*this, m_dispatcher, m_transport);
     ctx().emplace<TradeService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<TradeAskService>(*this, m_dispatcher);
 
     BehaviorVar::Get()->Init();
 }

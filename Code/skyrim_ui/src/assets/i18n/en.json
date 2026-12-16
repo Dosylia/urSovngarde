@@ -83,8 +83,7 @@
       },
       "INVITE": "Invite",
       "MUTE": "Mute",
-      "UNMUTE": "Unmute",
-      "TRADE": "Trade"
+      "UNMUTE": "Unmute"
     },
     "PLAYER_MANAGER": {
       "PLAYER_LIST": "Players",

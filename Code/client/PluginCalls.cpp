@@ -6,6 +6,7 @@
 #include <Games/ActorExtension.h>
 #include <Interface/Menus/ContainerMenuTake.h>
 #include <UI/Banner/VRBanner.h>
+#include <Games/Skyrim/Interface/ChoiceBox.h>
 #include <Services/TradeService.h>
 #include <Services/ActorValueService.h>
 #include <Services/CalendarService.h>
@@ -359,6 +360,21 @@ __declspec(dllexport) bool urSovngarde_ReviveActor(uint32_t aFormId) noexcept
 __declspec(dllexport) bool urSovngarde_TakeContainerMenuItem(uint32_t aBaseId) noexcept
 {
     AddCall([aBaseId] { ContainerMenuTake::TakeItem(aBaseId); });
+    return true;
+}
+
+/**
+ * Press a button of our open choice box (talking to a player, or a trade invitation), as the player would: for the test rig.
+ *
+ * @param aButton The button's index, from 0.
+ * @return True, once the press is queued.
+ */
+__declspec(dllexport) bool urSovngarde_ChoiceBoxAnswer(uint32_t aButton) noexcept
+{
+    AddCall([aButton] {
+        if (!ChoiceBox::AnswerForTest(aButton))
+            spdlog::warn("ChoiceBox: no box of ours is open; button {} not pressed", aButton);
+    });
     return true;
 }
 

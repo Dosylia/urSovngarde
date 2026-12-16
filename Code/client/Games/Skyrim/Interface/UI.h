@@ -75,6 +75,16 @@ public:
      */
     static void* MessageQueue() noexcept;
 
+#ifdef SKYRIMVR
+    /**
+     * Make a UI message's data from the queue's own factory, as the game does before queueing it.
+     *
+     * @param acpName The data's type name ("HUDData", "MessageBoxData").
+     * @return The data, from the game's heap; null when the queue or the factory is missing.
+     */
+    static void* CreateMessageData(const char* acpName) noexcept;
+#endif
+
     BSFixedString* LookupMenuNameByInstance(IMenu* apMenu);
 
 public:

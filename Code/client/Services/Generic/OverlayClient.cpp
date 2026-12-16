@@ -165,7 +165,7 @@ void OverlayClient::ProcessConnectMessage(CefRefPtr<CefListValue> aEventArgs)
 
 /**
  * Pass one of the trade window's calls to the trade service, on the game's thread.
- * tradeInvite (player id), tradeAnswer (inviter id, accept), tradeOffer ("index:count,..." of the listed stacks), tradeConfirm (accept), tradeCancel.
+ * tradeAnswer (inviter id, accept), tradeOffer ("index:count,..." of the listed stacks), tradeConfirm (accept), tradeCancel.
  *
  * @param acEventName The call's name.
  * @param aEventArgs Its arguments.
@@ -173,12 +173,7 @@ void OverlayClient::ProcessConnectMessage(CefRefPtr<CefListValue> aEventArgs)
 void OverlayClient::ProcessTradeMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs)
 {
     auto& runner = World::Get().GetRunner();
-    if (acEventName == "tradeInvite")
-    {
-        const uint32_t cPlayerId = static_cast<uint32_t>(aEventArgs->GetInt(0));
-        runner.Queue([cPlayerId]() { World::Get().ctx().at<TradeService>().Invite(cPlayerId); });
-    }
-    else if (acEventName == "tradeAnswer")
+    if (acEventName == "tradeAnswer")
     {
         const uint32_t cInviterId = static_cast<uint32_t>(aEventArgs->GetInt(0));
         const bool cAccept = aEventArgs->GetBool(1);

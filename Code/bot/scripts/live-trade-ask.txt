@@ -1,0 +1,71 @@
+# An invitation asks the invited player in a box in front of them, without opening any menu: Trade opens the trade, Not now declines.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-ask
+#
+# 1. The bot asks; the player's game shows the box with the bot's name; the player presses Not now; the bot hears "declined".
+# 2. The bot asks again; the player presses Trade with the game's own key (Activate on the first button), through the game's own answer to the box; the trade opens.
+# 3. The bot asks while the player's inventory is open: the box waits; once the inventory closes it opens, and the player presses Not now.
+# (The server refuses an invitation in combat, so a fight never reaches the box.)
+# The urSovngarde menu is closed before each invitation: an open one shows the invitation itself, and the box waits for it to close.
+# Red before the box: the invitation was only a HUD line, and no box was asked ("Trade: asked whether to trade" never logged).
+log live trade ask
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log 1. the bot asks; the player answers not now in the box
+log DO export urSovngarde_SetMenuOpen 0
+wait 1
+log DO logmark
+trade invite other
+wait 3
+log CHECK logged Trade: asked whether to trade with player \d+ \('.+'\)
+log CHECK logged ChoiceBox: asked '.+ wants to trade with you' with 2 buttons
+log CHECK menu open MessageBoxMenu
+log SHOT live-trade-ask-box
+log DO export urSovngarde_ChoiceBoxAnswer 1
+waitfor tradeend declined 15
+expect not tradeopen
+wait 2
+log CHECK menu closed MessageBoxMenu
+
+log 2. the bot asks again; the player presses Trade with the Activate key
+log DO export urSovngarde_SetMenuOpen 0
+wait 1
+log DO logmark
+trade invite other
+wait 3
+log CHECK menu open MessageBoxMenu
+log DO key e 200
+waitfor tradeopen 15
+wait 3
+log CHECK logged ChoiceBox: the game answered with \d+: button 0$
+log CHECK logged Trade: accepted player \d+'s invitation
+log CHECK logged Trade: trade \d+ at revision \d+
+log CHECK menu closed MessageBoxMenu
+trade cancel
+waitfor tradeend cancelled 15
+wait 2
+
+log 3. the bot asks while the player's inventory is open: the box waits until it closes
+log DO export urSovngarde_SetMenuOpen 0
+wait 1
+log DO logmark
+log DO menu open InventoryMenu
+wait 2
+trade invite other
+wait 3
+log CHECK logged Trade: the invitation from player \d+ waits \(in the world true, in combat false, down false, a game menu open true
+log CHECK menu closed MessageBoxMenu
+log DO menu close InventoryMenu
+wait 4
+log CHECK logged Trade: asked whether to trade with player \d+
+log CHECK menu open MessageBoxMenu
+log DO export urSovngarde_ChoiceBoxAnswer 1
+waitfor tradeend declined 15
+wait 2
+log CHECK game alive
+log done
+stop

@@ -8,7 +8,7 @@
 
 #include <World.h>
 #include <Services/PapyrusService.h>
-#include <Services/TradeService.h>
+#include <Services/TradeAskService.h>
 #include <Events/ActivateEvent.h>
 #include <Events/InventoryChangeEvent.h>
 #include <Events/DroppedItemEvents.h>
@@ -1788,11 +1788,11 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
             spdlog::info("Follower: copy {:X} is another player's follower; activating her does nothing here", pTarget->formID);
             return false;
         }
-        // Another player cannot be talked to; activating them asks them to trade instead.
+        // Another player is talked to through our own box (TradeAskService), not the game's dialogue: "Let's trade" or "Never mind".
         if (pTargetExtension && pTargetExtension->IsRemotePlayer() && !pTarget->IsDead())
         {
             const uint32_t cFormId = pTarget->formID;
-            World::Get().GetRunner().Queue([cFormId] { World::Get().ctx().at<TradeService>().InviteByFormId(cFormId); });
+            World::Get().GetRunner().Queue([cFormId] { World::Get().ctx().at<TradeAskService>().Talk(cFormId); });
             return false;
         }
     }

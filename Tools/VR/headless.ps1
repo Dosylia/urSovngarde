@@ -262,8 +262,23 @@ function Close-RigMo2 {
     $rigMo2 = @(Get-Mo2Processes | Where-Object { $_.Own -and ($_.Multiple -or $started -contains $_.Id) })
     if ($rigMo2.Count -eq 0) { return }
     foreach ($entry in $rigMo2) { $process = Get-Process -Id $entry.Id -ErrorAction SilentlyContinue; if ($process) { $process.CloseMainWindow() | Out-Null } }
-    try { Wait-Until { -not ($rigMo2 | Where-Object { Get-Process -Id $_.Id -ErrorAction SilentlyContinue }) } 15 "the rig's Mod Organizer to close" }
+    # After the game, Root Builder clears the files it copied and rewrites its record; ended in the middle, the record is left empty.
+    # An empty record makes Root Builder fail before every launch, so Mod Organizer starts nothing until it is moved aside.
+    try { Wait-Until { -not ($rigMo2 | Where-Object { Get-Process -Id $_.Id -ErrorAction SilentlyContinue }) } 120 "the rig's Mod Organizer to close" }
     catch { $rigMo2 | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } }
+}
+
+# Root Builder's record of the files it copied into the game folder, one per game version.
+# An empty one (Mod Organizer ended while writing it) makes Root Builder fail before every launch: no game starts at all.
+# Moved aside, Root Builder starts a fresh record at the next launch.
+function Repair-RootBuilderRecord {
+    $dataRoot = Join-Path $fusRoot 'plugins\data\RootBuilder'
+    if (-not (Test-Path -LiteralPath $dataRoot)) { return }
+    Get-ChildItem -LiteralPath $dataRoot -Recurse -Filter 'RootBuilderModData.json' -File | Where-Object { $_.Length -eq 0 } | ForEach-Object {
+        $aside = '{0}.empty-{1}' -f $_.Name, (Get-Date -Format 'yyyyMMdd-HHmmss')
+        Rename-Item -LiteralPath $_.FullName -NewName $aside
+        Write-Host "Root Builder's record $($_.FullName) was empty (Mod Organizer ended while writing it); moved aside as $aside, so the game can start." -ForegroundColor Yellow
+    }
 }
 
 # The Mod Organizers of this instance a start caused: running a moment after it and not before, kept in the run's state for Close-RigMo2.
@@ -746,6 +761,7 @@ try {
     Close-RigMo2
     Select-RigProfile $rigProfileDir
     Clear-StalePluginCheck
+    Repair-RootBuilderRecord
     $mo2Running = @(Get-Mo2Processes)
     $ownPrimary = @($mo2Running | Where-Object { $_.Own -and -not $_.Multiple })
     $mo2Options = if ($mo2Running.Count -gt 0 -and $ownPrimary.Count -eq 0) { '--multiple ' } else { '' }

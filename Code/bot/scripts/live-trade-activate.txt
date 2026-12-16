@@ -1,19 +1,34 @@
-# Activating another player's character asks them to trade, instead of the "Talk" that does nothing.
+# Activating another player's character talks to them: a box with their name, "Let's trade" and "Never mind"; "Let's trade" asks them to trade.
 # ticket: T-263
 #
 #   python Tools\VR\live-check.py live-trade-activate
 #
-# The player activates the bot's character; the bot receives a trade invitation, accepts it, and cancels the trade.
-# Red without the activation: the game starts its own talk with the copy, and no invitation reaches the bot.
+# 1. The player activates the bot's character and presses "Never mind": no invitation.
+# 2. The player activates it again and presses "Let's trade": the bot receives the invitation, accepts it, and cancels the trade.
+# Red before the box: activating invited at once, and no box was asked ("ChoiceBox: asked" never logged).
 log live trade activate
 waitfor connected 45
 expect known me
 waitfor known other 40
 wait 5
 
-log -- the player activates the bot's character
+log 1. the player talks to the bot's character and says never mind
 log DO logmark
 log DO papyrus ObjectReference Activate copy 14 b:false
+wait 2
+log CHECK logged ChoiceBox: asked '.+' with 2 buttons
+log CHECK menu open MessageBoxMenu
+log DO export urSovngarde_ChoiceBoxAnswer 1
+wait 3
+expect tradeinvites == 0
+log CHECK logged Trade: talking to [0-9A-F]+, the player chose never mind
+log CHECK menu closed MessageBoxMenu
+
+log 2. the player talks to the bot's character again and asks to trade
+log DO logmark
+log DO papyrus ObjectReference Activate copy 14 b:false
+wait 2
+log DO export urSovngarde_ChoiceBoxAnswer 0
 waitfor tradeinvites >= 1 15
 
 log -- the bot accepts, so the trade opens on both sides, then cancels it
@@ -24,6 +39,7 @@ trade cancel
 waitfor tradeend cancelled 15
 
 wait 2
+log CHECK logged Trade: talking to [0-9A-F]+, the player chose to trade
 log CHECK logged Trade: asked player \d+ to trade
 log CHECK logged Trade: trade \d+ at revision \d+
 log CHECK logged Trade: trade \d+ with player \d+ ended: cancelled

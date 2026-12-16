@@ -541,9 +541,6 @@ interface SkyrimTogether {
    */
   createPartyInvite(playerId: number): void;
 
-  /** Ask a player to trade. */
-  tradeInvite(playerId: number): void;
-
   /** Accept or decline one player's trade invitation. */
   tradeAnswer(inviterId: number, accept: boolean): void;
 
