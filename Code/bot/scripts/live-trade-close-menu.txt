@@ -1,0 +1,79 @@
+# A trade that opened the urSovngarde menu closes it when it ends; a menu the player opened stays open.
+#
+#   python Tools\VR\live-check.py live-trade-close-menu
+#   python Tools\VR\live-check.py --expect-fail live-trade-close-menu     on a build without the fix: must be RED
+#
+# Players had to close the menu by hand after every trade.
+# 1. The menu is closed; the bot asks; the player presses Trade in the box, which opens the menu; both accept; the swap runs and the menu closes.
+# 2. The menu is closed; the bot asks; the player presses Trade; the bot cancels: the menu closes, and the player's game cancels nothing itself.
+# 3. The player opens the menu first and accepts in its popup; the bot cancels: the menu stays open.
+# A run counts only when (REQUIRE): the player starts with one iron dagger, and the trade opened the menu.
+log live trade close menu
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger, with the menu closed
+log DO console player.removeitem 1397E 100
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log DO export urSovngarde_SetMenuOpen 0
+wait 2
+
+log 1. the bot asks; the player presses Trade; both accept; the menu closes
+log DO logmark
+trade invite other
+wait 3
+log REQUIRE menu open MessageBoxMenu
+log DO export urSovngarde_ChoiceBoxAnswer 0
+waitfor tradeopen 15
+wait 3
+log REQUIRE logged MenuService: opened on the
+log DO page click .trade-row Iron Dagger
+waitfor tradepartneritems == 1 15
+trade confirm
+wait 4
+log DO page click .trade .menu-button.primary | Accept
+waitfor tradereceived >= 1 20
+waitfor tradeend completed 5
+wait 3
+log CHECK logged Trade: closed the menu that trade \d+ opened
+log CHECK logged MenuService: closed on the
+log CHECK ref 14 count 1397E 0
+
+log 2. asked again; the player presses Trade; the bot cancels: the menu closes too
+log DO export urSovngarde_SetMenuOpen 0
+wait 2
+log DO logmark
+trade invite other
+wait 3
+log DO export urSovngarde_ChoiceBoxAnswer 0
+waitfor tradeopen 15
+wait 3
+trade cancel
+waitfor tradeend cancelled 15
+wait 3
+log CHECK logged Trade: closed the menu that trade \d+ opened
+log CHECK absent Trade: cancelled trade
+
+log 3. the player opens the menu and accepts in its popup; the bot cancels: the menu stays open
+log DO export urSovngarde_SetMenuOpen 1
+wait 2
+log DO logmark
+trade invite other
+wait 3
+log DO page click .notification-popup.invitation button | Accept
+waitfor tradeopen 15
+wait 2
+trade cancel
+waitfor tradeend cancelled 15
+wait 3
+log CHECK absent Trade: closed the menu
+log CHECK absent MenuService: closed on the
+log DO export urSovngarde_SetMenuOpen 0
+log CHECK game alive
+log done
+stop

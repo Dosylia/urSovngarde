@@ -120,7 +120,7 @@ private:
     void OnHandOver(const NotifyTradeHandOver& acMessage) noexcept;
 
     /**
-     * Forget the ended trade and tell the player why it ended.
+     * Forget the ended trade, tell the player why it ended, and close the menu the trade opened.
      *
      * @param acMessage The trade and the reason.
      */
@@ -154,6 +154,14 @@ private:
      * The server never opens a trade in combat; when the menu cannot open now (a loading screen), the HUD says so instead.
      */
     void ShowNewTrade() noexcept;
+
+    /**
+     * Close the menu a trade opened, now that the trade has ended; the HUD has said how it ended.
+     * The page must be told of the end first, so its trade window closes without cancelling anything.
+     *
+     * @param aTradeId The trade that ended.
+     */
+    void CloseMenuOpenedForTrade(uint32_t aTradeId) noexcept;
 
     /**
      * Forget the open trade and the offer drafted for it.
@@ -195,6 +203,7 @@ private:
     std::deque<NotifyTradeHandOver> m_steps; // steps waiting for the player to be in the world
     uint32_t m_inviterId{};                  // the player of the last invitation
     uint32_t m_tradeId{};                    // the open or exchanging trade; 0 for none
+    bool m_menuOpenedForTrade{};             // the open trade opened the menu, which closes when it ends
     bool m_saidWaiting{};                    // the log said steps wait for the player, until they run
     uint32_t m_revision{};                   // the revision of the last state seen
     TradeOffer m_draft{};                    // the offer the player is putting together

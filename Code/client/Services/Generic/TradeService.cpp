@@ -295,12 +295,13 @@ bool TradeService::BeginEscrow(const uint64_t aToken) noexcept
 }
 
 /**
- * Forget the ended trade and tell the player why it ended.
+ * Forget the ended trade, tell the player why it ended, and close the menu the trade opened.
  *
  * @param acMessage The trade and the reason.
  */
 void TradeService::OnEnd(const NotifyTradeEnd& acMessage) noexcept
 {
+    const bool cCloseMenu = acMessage.TradeId && acMessage.TradeId == m_tradeId && m_menuOpenedForTrade;
     if (acMessage.TradeId == m_tradeId)
         ForgetOpenTrade();
     spdlog::info("Trade: trade {} with player {} ended: {}", acMessage.TradeId, acMessage.PartnerId, DescribeTradeEnd(acMessage.Reason));
@@ -309,6 +310,8 @@ void TradeService::OnEnd(const NotifyTradeEnd& acMessage) noexcept
     if (acMessage.TradeId || acMessage.Reason != TradeEnd::kDeclined)
         Utils::ShowModHudMessage(fmt::format("{}: {}", cpWhat, DescribeTradeEnd(acMessage.Reason)).c_str());
     TradePage::SendEnded(acMessage.Reason, acMessage.PartnerId, acMessage.TradeId);
+    if (cCloseMenu)
+        CloseMenuOpenedForTrade(acMessage.TradeId);
 }
 
 /**
@@ -348,9 +351,27 @@ void TradeService::OnDisconnected(const DisconnectedEvent& acEvent) noexcept
 void TradeService::ShowNewTrade() noexcept
 {
     MenuService& menu = m_world.ctx().at<MenuService>();
-    if (menu.IsOpen() || menu.Open(MenuService::kInGame))
+    m_menuOpenedForTrade = false;
+    if (menu.IsOpen())
         return;
-    Utils::ShowModHudMessage("A trade is open: open the menu to trade");
+    m_menuOpenedForTrade = menu.Open(MenuService::kInGame);
+    if (!m_menuOpenedForTrade)
+        Utils::ShowModHudMessage("A trade is open: open the menu to trade");
+}
+
+/**
+ * Close the menu a trade opened, now that the trade has ended; the HUD has said how it ended.
+ * The page must be told of the end first, so its trade window closes without cancelling anything.
+ *
+ * @param aTradeId The trade that ended.
+ */
+void TradeService::CloseMenuOpenedForTrade(const uint32_t aTradeId) noexcept
+{
+    MenuService& menu = m_world.ctx().at<MenuService>();
+    if (!menu.IsOpen())
+        return;
+    menu.Close();
+    spdlog::info("Trade: closed the menu that trade {} opened", aTradeId);
 }
 
 /**
@@ -359,6 +380,7 @@ void TradeService::ShowNewTrade() noexcept
 void TradeService::ForgetOpenTrade() noexcept
 {
     m_tradeId = 0;
+    m_menuOpenedForTrade = false;
     m_draft.Entries.clear();
 }
 
