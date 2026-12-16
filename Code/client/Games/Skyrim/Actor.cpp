@@ -15,6 +15,7 @@
 #include <Games/Memory.h>
 #include <Combat/CombatController.h>
 #include <CrashHandler.h>
+#include <Copies/NpcHitDiag.h>
 #include <Copies/RecentModelChanges.h>
 #include <Copies/SceneLines.h>
 
@@ -1492,6 +1493,10 @@ bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bo
                 realDamage = cReported;
             }
         }
+
+        // TEMPORARY (NpcHitDiag): whether NPCs' hits reach this player.
+        if (const ActorExtension* pExNpcHitter = apHitter ? apHitter->GetExtension() : nullptr; pExNpcHitter && !pExNpcHitter->IsPlayer())
+            NpcHitDiag::NoteHitOnPlayer(apHitter->formID, realDamage);
 
         World::Get().GetRunner().Trigger(HealthChangeEvent(apThis->formID, -realDamage));
         return TiltedPhoques::ThisCall(RealDamageActor, apThis, aDamage, apHitter, aKillMove);

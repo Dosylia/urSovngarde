@@ -18,6 +18,7 @@
 
 #include <Components.h>
 #include <World.h>
+#include <Copies/NpcHitDiag.h>
 #include <Copies/Takeover.h>
 
 #include <Forms/TESObjectCELL.h>
@@ -149,6 +150,9 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         // TEMPORARY: kept to show what state an NPC copy's graph was left in.
         if (!cPlayerCopy)
             Takeover::NoteReplay(apActor->formID, first.EventName.c_str(), result != 0);
+        // TEMPORARY (NpcHitDiag): whether an NPC copy near this player attacks here.
+        if (const PlayerCharacter* pPlayer = PlayerCharacter::Get(); !cPlayerCopy && pPlayer)
+            NpcHitDiag::NoteReplay(apActor->formID, first.EventName.c_str(), glm::distance(glm::vec3(apActor->position), glm::vec3(pPlayer->position)), result != 0);
 
         // TEMPORARY diagnostic for remote NPCs sliding while the game refuses most of their moveStart and turnStop replays.
         // For one refused replay per 10 s, it logs everything the refusal could depend on. Remove once understood.

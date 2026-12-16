@@ -4,6 +4,7 @@
 #include <Helpers/Throttle.h>
 #include <Helpers/PerfScope.h>
 #include <Copies/CopyRegistry.h>
+#include <Copies/NpcHitDiag.h>
 #include <Copies/Takeover.h>
 #include <Copies/QuestTwins.h>
 #include <Copies/PlayerLook.h>
@@ -1720,6 +1721,9 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     RunPendingLines();
     RunSceneLines();
     Takeover::Run(m_world);
+    // TEMPORARY (NpcHitDiag).
+    NpcHitDiag::Report();
+    NpcHitDiag::NoteTargets(m_world);
 
     {
         PerfScope perfScope("CharacterService::RunFactionsUpdates");

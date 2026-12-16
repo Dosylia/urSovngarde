@@ -1,0 +1,41 @@
+# TEMPORARY (NpcHitDiag): a line each time an NPC this game runs turns its fight onto a player, off one, or from one player to the other.
+#
+#   python Tools\VR\live-check.py live-npc-fight-switch
+#
+# In play a spider the host's game ran fought one player, then the other, and the second was never hurt; no line said whom it fought when.
+# A bear of this game's is set on the player, then on the bot's character while the player goes unseen (tdetect).
+# A run counts only when (REQUIRE): the bear fights the player, then the bot's character.
+log live npc fight switch
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+stay
+log DO logmark
+log DO god on
+log DO combat on
+
+log -- a bear of this game's, set on the player
+log DO place 23A8A
+wait 6
+log DO papyrus Actor StartCombat placed 14
+wait 3
+log REQUIRE placed fights player
+log CHECK logged NpcHitDiag: \w+ \([^)]*\) now fights player \d+ \(this player\), \d+ units away, before
+
+log -- the player unseen, the bear is set on the bot's character
+log DO console tdetect
+log DO papyrus Actor StartCombat placed copy
+wait 6
+log REQUIRE placed fights copy
+log CHECK logged NpcHitDiag: \w+ \([^)]*\) now fights player \d+, \d+ units away, before player \d+ \(this player\)
+
+log DO console tdetect
+log DO papyrus Actor Kill placed 14
+log DO combat off
+wait 3
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop
