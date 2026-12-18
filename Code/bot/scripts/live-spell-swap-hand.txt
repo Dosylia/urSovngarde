@@ -1,0 +1,49 @@
+# A VR player's copy keeps its spells on its hands after a stretch without a pose, with spells swapped in it.
+#
+#   python Tools\VR\live-check.py live-spell-swap-hand
+#
+# In play, the other player's spells were drawn about 20 units off its copy's hands for half a minute.
+# A frame without a pose lets the game move the hands back to its animation while the magic nodes stay where the pose left them.
+# The setup is live-spell-hand-art's: the bot replays the player's own stream as its character, 50 units in front of the headset.
+# The bot replays it, swaps spells and a sword while its copy has no pose (as a player in a menu), then replays it again.
+# SpellArtDiag says, every 5 s, how far each magic node is drawn from the hand; a healthy copy holds it about 10 units away.
+log live spell swap hand
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+additem 9F25C 1
+log -- this bot plays it back as its own character, with Flames readied in both hands
+equip 12FCD spell
+equip 12FCD left spell
+draw on
+handtargets -2 -18 38 8 -16 40
+replay me 2
+log -- no pose for a while, spells and a sword swapped in it
+wait 3
+equip 12FCC spell
+wait 2
+equip 9F25C
+wait 2
+equip 12FCC left spell
+wait 2
+equip 12FCD spell
+wait 3
+log DO logmark
+log -- posed again
+replay me 3
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ left magic node \d+ from the hand
+log CHECK absent SpellArtDiag: copy [0-9A-F]+ \w+ magic node (1[6-9]|[2-9]\d|\d{3,}) from the hand
+log SHOT spells on the copy's hands after the swaps
+wait 4
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop

@@ -41,12 +41,43 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   Completed, declined or cancelled: the trade window and the menu close (`Trade: closed the menu that trade N opened`); a menu the player opened before the trade stays open.
   Rig: `live-trade-close-menu` red on bd97e189, green on a041513 (a completed and a cancelled trade close the menu, no cancel of its own is sent, a menu the player opened stays); `live-trade-window` ok.
 
-- [ ] **Trading starts by talking (T-263): built 1ef92b4, on FUS and MGO (client, menu, server), not committed; rig green, not seen in play.**
+- [ ] **Another VR player's spells drawn off its copy's hands (play 2026-12-16 20:10-20:11 on bd97e189: smoke off at first, then the whole spell). Fixed in 5108412 (FUS and MGO, client), not committed, not seen in play.**
+  Player 1's log: from 20:10:53 to 20:11:28 the copy's magic nodes sat 31 and 33 units from its hands instead of 10, while its hands were where its owner held them.
+  Cause: the pose carried each magic node along with the hand, and since the pose replay each frame end starts from the last one's transforms; a frame without a pose (out of view, the owner in a menu, the bot's replay ending) let the hand move back to the animation without it, and the gap stayed until the copy was next unposed.
+  Now `PlaceBelowMagicNodes` puts each magic node where its own local transform puts it under the hand as posed, every frame end, before the spell art is hung from it.
+  `SpellArtDiag` now also says how far each magic node is from where its local puts it (about 0 when placed).
+  Rig: `live-spell-swap-hand` (the bot replays the player's stream, swaps spells and a sword while its copy has no pose, then replays again): red on 71139b9 (magic nodes 64 and 69 units off the hands for 20 s), green on 5108412 (every reading 8 units); `live-spell-hand-art` and `live-spell-heal-light` pass.
+  `live-spell-hand-art` had shown the same jump (62 and 68 units) and passed, as it checks only the art against the magic node.
+  Not explained by these logs: the sword "several seconds" late or a spell shown instead (20:14). Its weapon was placed in the hand from 20:13:28; from 20:13:57 its owner was in the journal and sent no new pose, so the copy stood still as it should.
+  Rig on the fixed build: `live-hands`, `live-copy-size`, `live-weapon-grip`, `live-pose-kept`, `live-copy-weapon-swap`, `live-sword-pause`, `live-torch-hand`, `live-blade` pass; `live-copy-walk-posed` failed once (chest 25 from the hips), then passed twice on the build before the fix and twice on the fixed one; `live-weapon-grip-left` was invalid (the rig could not switch on left-handed mode).
+  Play check: ready spells, open and close a menu, walk out of view and back; the spells stay in the copy's hands. Log: `SpellArtDiag: ... magic node N from the hand` stays about 10.
+- [ ] **A sword equipped while the copy's hands are out stayed in its sheath (screenshot 2026-12-16: a spell in the copy's left hand, the sword at its hip). Fixed on the rig, not committed, not seen in play.**
+  Two causes, both measured on the rig (`WeaponNodeDiag`, TEMPORARY: what hangs below each weapon and sheath node, every 5 s per copy):
+  the copy's own AI asked every second to put its weapon away (`Actor::DrawWeaponMagicHands`), its graph refused the sheathe, and it sat in "wantToSheathe";
+  and a weapon equipped on a copy whose hands are out is hung in its sheath, and only the equip animation's draw event moves it to the hand, which a copy never plays.
+  Now `CopySheatheGuard` (Character's vtable slot for DrawWeaponMagicHands) refuses a copy's sheathe unless this game forces it, as the owner's own sheathe does (`SetWeaponDrawnEx`).
+  And `PlayerCopyWeapon` moves a weapon its owner holds drawn from the copy's sheath to its hand after a second, with the game's own call from that draw event (Actor virtual 0x5B0): no animation, no sound.
+  Rig: `live-sword-from-spell` (Flames in both hands, then the sword equipped with the hands out) red before (the sword under WeaponSword for 25 s), green now (under WEAPON, 7 units from the hand, 2 s after the equip).
+  `live-sword-pause`, `live-copy-weapon-swap` (whose swords also sat in sheaths before; never checked), `live-spell-swap-hand`, `live-weapon-grip` pass.
+  Tried and dropped on the way: a forced draw at the equip, a take-back of the asked-for sheathe, a sheathe-then-draw, and a guard on the ActorState setter (it refused the end of every real sheathe).
+  Known gap: a copy whose owner has not drawn or sheathed since the copy came (it arrived drawn, or after a reconnection) is not checked until its owner does.
+  Play check: with spells ready, swap one hand to a sword; the other player sees the sword in the hand within about 2 s. Sheathe; the copy sheathes. Log: `PlayerCopyWeapon: copy X showed Y in its sheath ... moved to its hand`, and `CopySheatheGuard:` lines.
+
+- [ ] **Trading starts by talking (T-263): committed in bd97e189, on FUS and MGO (client, menu, server); rig green, not seen in play.**
   Activating another player opens the game's message box with their name, "Let's trade" and "Never mind"; an invitation opens a box for the invited player, "X wants to trade with you", Trade or Not now, once they are out of menus and loading screens.
   Trade opens the trade window for both; Not now tells the inviter "X said not now". The player list's Trade button is gone. On flat no box opens yet: activating invites at once, as before.
   Rig on 1ef92b4: `live-trade-activate` (talk, Never mind, then Let's trade), `live-trade-ask` (the box, Not now, Trade with the real Activate key, a box that waits for an open inventory), `live-trade-window` and `live-trade-decline` pass; the red half was not run on the old build (its checks read log lines and a box only this change makes).
   Known limit: a box closes itself (its "no" pressed through the game) only when it is the box shown; one still queued behind a game box shows later, and pressing it does nothing.
   Play check: talk to the other player, press Let's trade; the other player gets the box in front of them without opening a menu; Trade opens the window on both sides. If pressing Let's trade or Trade behaves like Never mind or Not now, the button numbering is off (log line `ChoiceBox: the game answered with N`).
+
+- [ ] **On MGO the sliding fix warped another player's copy (play 2026-12-17 19:41 on 6dbe082: hands twisted and far off, a giant weapon, the body growing, a hand at infinity). Guarded, rig-tested on FUS only, not seen in play.**
+  MGO's skeleton (XPMSE) hangs NPC Spine1 below "CME Spine [Spn0]" and "CME UBody", helper nodes between the waist and the skeleton root.
+  The walk animation's rebuild (665a8aeb) only carries such nodes and seated the whole upper body on "CME Spine" each frame: the hips sat 122-129 units off on average and the error compounded.
+  Both logs: 166-211 nodes on the rebuild's list (16-22 on FUS), copy hands 10-20 units from the owner's, a hand rotation stretched 1.5 times; MGO's log has no rebuild line before 2026-12-17, so this was its first run there.
+  Now `StanceRebuildUnderstands` leaves the list empty, so the copy is posed as before 665a8aeb (legs may slide), when a node between NPC Spine1 and the skeleton root is not an "NPC" bone or Spine1 has no flattened bone; it logs once which.
+  The rig has no XPMSE skeleton: on FUS the check stays quiet (17-18 nodes listed) and `live-copy-walk-posed`, `live-hands`, `live-copy-size`, `live-pose-kept`, `live-sword-from-spell`, `live-spell-swap-hand` pass.
+  Play check on MGO: walk side by side; the copy keeps its shape. Log: `VRBodySync: the walk animation's rebuild is off for a copy's skeleton: ... CME Spine [Spn0]`.
+  Still open: sliding on MGO, which needs the rebuild to rebuild the CME nodes too, and a rig profile with MGO's skeleton so body changes are tested on it.
 
 - [ ] **Another VR player's copy slides (seen 2026-12-13 08:20 by both players on 7382ddec). Cause found in play logs (f3276f7, MGO, 16:46-16:48); fixed in 6abb428 (FUS and MGO, client and server), not committed, not seen in play yet.**
   Rig on 6abb428 (cannot be red for this): `live-copy-walk-posed` (feet up to 75 units, chest within 9 of the hips), `live-pose-kept`, `live-copy-size`, `live-spell-hand-art`, `live-spell-heal-light`, `live-copy-weapon-swap` all pass.

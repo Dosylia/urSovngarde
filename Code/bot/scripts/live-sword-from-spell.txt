@@ -1,0 +1,40 @@
+# A VR player's copy holds the sword its owner equips in place of a readied spell.
+#
+#   python Tools\VR\live-check.py live-sword-from-spell
+#
+# In play, the other player swapped a readied spell for a sword; its copy kept a spell in the other hand and the sword in its sheath.
+# The setup is live-spell-hand-art's: the bot replays the player's own stream as its character, 50 units in front of the headset.
+# The bot readies Flames in both hands, then equips a sword in its right hand with its hands still out, then replays again.
+# PhysicsProbe says, every 5 s, how far the copy's right weapon node is from its hand and what hangs below it.
+log live sword from spell
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+additem 9F25C 1
+log -- this bot plays it back as its own character, with Flames readied in both hands
+equip 12FCD spell
+equip 12FCD left spell
+draw on
+handtargets -2 -18 38 8 -16 40
+replay me 1
+log -- the sword in the right hand, the hands still out
+equip 9F25C
+wait 3
+log DO logmark
+replay me 2
+log CHECK logged PhysicsProbe: actor [0-9A-F]+ right weapon drawn at .*from the right hand, below it now: .*9F25C
+log CHECK absent PhysicsProbe: actor [0-9A-F]+ right weapon drawn at .*from the right hand, below it now: nothing
+log SHOT the copy's sword in its right hand, Flames in its left
+wait 4
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop

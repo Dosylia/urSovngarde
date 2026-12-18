@@ -10,6 +10,9 @@
 #include <Actor.h>
 #include <Games/ActorExtension.h>
 #include <Games/Skyrim/Interface/UI.h>
+#ifdef SKYRIMVR
+#include <Games/Skyrim/VR/VRBodySync.h>
+#endif
 
 namespace
 {
@@ -25,6 +28,10 @@ struct Wanted
     bool DrewWhilePaused{};
     // Since when this game has run again, for that draw.
     std::chrono::steady_clock::time_point RunningSince{};
+    // Since when the copy has shown its weapon in a sheath while it and its owner have it drawn; empty while it does not.
+    std::chrono::steady_clock::time_point InSheathSince{};
+    // Moves from a sheath to the hand since the sheath was last seen empty: a move that never takes is not tried forever.
+    uint32_t HandMovesSinceEmpty{};
 };
 
 bool IsPaused() noexcept
@@ -37,6 +44,64 @@ TiltedPhoques::Map<uint32_t, Wanted> s_wanted;
 // The last frame this game was paused.
 // The owner sends its state on a half-second poll once the draw is done, so the draw's animation came up to about 1.5 s before the state.
 std::chrono::steady_clock::time_point s_lastPaused{};
+
+#ifdef SKYRIMVR
+/**
+ * Move a weapon's 3D from its sheath to the hand, as the game's draw animation event does: the weapon state, graph and sounds are left alone.
+ * It calls Actor's virtual at byte 0x5B0 (SE 36383), which may queue the move: the weapon is under the hand a moment later.
+ *
+ * @param apActor The actor.
+ * @param apWeapon The weapon in its right hand.
+ */
+void MoveRightWeaponToHand(Actor* apActor, TESForm* apWeapon) noexcept
+{
+    constexpr size_t cAttachWeaponSlot = 0xB6;
+    using TAttachWeapon = void(Actor* apThis, TESForm* apWeapon, bool aToHand, bool aLeftHand);
+    auto** ppVtable = *reinterpret_cast<void***>(apActor);
+    reinterpret_cast<TAttachWeapon*>(ppVtable[cAttachWeaponSlot])(apActor, apWeapon, true, false);
+}
+
+/**
+ * Put a weapon its owner holds drawn into the copy's hand once the copy has shown it in its sheath for a second while drawn.
+ * The game hangs a weapon equipped on a drawn copy in its sheath, and only its equip animation, which a copy never plays, moves it to the hand.
+ *
+ * @param apActor The copy.
+ * @param aWanted Its owner's state and this step's own timer and count.
+ * @param aState The copy's weapon state.
+ * @param aDown Whether the copy is down or dying.
+ * @param aNow This run's time.
+ */
+void MoveWeaponOutOfSheath(Actor* apActor, Wanted& aWanted, const ActorState::WeaponState aState, const bool aDown, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    constexpr uint32_t cMostMoves = 3;
+    const bool cWatched = aWanted.Drawn && apActor && apActor->GetNiNode() && apActor->GetExtension()->IsRemotePlayer() && !aDown &&
+                          aState == ActorState::WeaponState::Drawn;
+    const bool cStuckInSheath = cWatched && VRBodySync::HasWeaponInSheath(apActor);
+    if (!cStuckInSheath)
+    {
+        aWanted.InSheathSince = {};
+        if (cWatched)
+            aWanted.HandMovesSinceEmpty = 0;
+        return;
+    }
+    if (aWanted.HandMovesSinceEmpty >= cMostMoves)
+        return;
+    if (aWanted.InSheathSince == std::chrono::steady_clock::time_point{})
+    {
+        aWanted.InSheathSince = aNow;
+        return;
+    }
+    TESForm* pWeapon = apActor->GetEquippedWeapon(1);
+    if (aNow - aWanted.InSheathSince < std::chrono::seconds(1) || !pWeapon || pWeapon->formType != FormType::Weapon)
+        return;
+
+    aWanted.InSheathSince = {};
+    ++aWanted.HandMovesSinceEmpty;
+    spdlog::info("PlayerCopyWeapon: copy {:X} showed {:X} in its sheath for a second, drawn as its owner has it; moving it to its hand (try {} of {})", apActor->formID,
+                 pWeapon->formID, aWanted.HandMovesSinceEmpty, cMostMoves);
+    MoveRightWeaponToHand(apActor, pWeapon);
+}
+#endif
 } // namespace
 
 namespace PlayerCopyWeapon
@@ -76,6 +141,7 @@ void Run(World& aWorld, const bool aConnected) noexcept
         {
             it.value().MismatchSince = {};
             it.value().RunningSince = {};
+            it.value().InSheathSince = {};
         }
         return;
     }
@@ -101,6 +167,10 @@ void Run(World& aWorld, const bool aConnected) noexcept
         const bool cSettled = cState == ActorState::WeaponState::Sheathed || cState == ActorState::WeaponState::Drawn;
         // A copy down or dying does not draw; its weapon comes with getting up, or not at all.
         const bool cDown = pActor && (pActor->actorState.IsDeadOrDying() || pActor->actorState.IsBleedingOut() || pActor->actorState.IsKnockedDown());
+
+#ifdef SKYRIMVR
+        MoveWeaponOutOfSheath(pActor, wanted, cState, cDown, cNow);
+#endif
 
         // A copy down, or one with a draw already queued (it arrived, or changed hands), gets its weapon that way.
         if (wanted.DrewWhilePaused && (cDown || characterService.IsWeaponDrawQueued(cFormId)))

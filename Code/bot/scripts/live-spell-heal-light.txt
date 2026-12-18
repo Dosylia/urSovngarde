@@ -25,7 +25,7 @@ handtargets -2 -18 38 8 -16 40
 log DO logmark
 replay me 3
 wait 14
-log CHECK logged SpellArtDiag: copy [0-9A-F]+ \w+ magic node \d+ from the hand; \d below it: .*PtLight
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ \w+ magic node \d+ from the hand \(\d+ from where its local puts it\); \d below it: .*PtLight
 log SHOT healing on the copy's hands
 wait 4
 log CHECK game alive

@@ -26,9 +26,9 @@ handtargets -2 -18 38 8 -16 40
 log DO logmark
 replay me 3
 wait 14
-log CHECK logged SpellArtDiag: copy [0-9A-F]+ left magic node \d+ from the hand; 1 below it: 'MagicLeft' \d from it
-log CHECK logged SpellArtDiag: copy [0-9A-F]+ right magic node \d+ from the hand; 1 below it: 'MagicRight' \d from it
-log CHECK absent SpellArtDiag: copy [0-9A-F]+ \w+ magic node \d+ from the hand; 1 below it: 'Magic\w+' \d\d+ from it
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ left magic node \d+ from the hand \(\d+ from where its local puts it\); 1 below it: 'MagicLeft' \d from it
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ right magic node \d+ from the hand \(\d+ from where its local puts it\); 1 below it: 'MagicRight' \d from it
+log CHECK absent SpellArtDiag: copy [0-9A-F]+ \w+ magic node \d+ from the hand \(\d+ from where its local puts it\); 1 below it: 'Magic\w+' \d\d+ from it
 log SHOT spell art on the copy's hands
 wait 4
 log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use

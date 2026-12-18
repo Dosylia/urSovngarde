@@ -929,8 +929,51 @@ bool IsSkeletonBone(void* apNode) noexcept
 }
 
 /**
+ * Whether the walk animation's rebuild understands a rig's skeleton.
+ * The rebuild builds again only the skeleton bones ("NPC ...") between NPC Spine1 and the skeleton root from their locals, and seats the upper body on Spine1's parent.
+ * Another node on that chain (a helper node of some skeletons) would only be carried, and the upper body seated on a waist that drifts further each frame.
+ * Without a flattened bone for Spine1, the upper body's helper bones cannot be told from the legs', and the rebuild would set them to the animation.
+ * A rig it does not understand keeps the pose as it did before the rebuild existed, legs and all; logged once.
+ *
+ * @param acRig The rig, its Bones found.
+ * @return True when the rebuild may run on it.
+ */
+bool StanceRebuildUnderstands(const Rig& acRig) noexcept
+{
+    constexpr uint32_t cMostWaistNodes = 16;
+    const RigBone& cSpine = acRig.Bones[VRPose::kSpine1];
+    const char* pWhy = nullptr;
+    void* pOdd = nullptr;
+    if (!cSpine.pEntry)
+        pWhy = "NPC Spine1 has no flattened bone";
+    else
+    {
+        void* pAt = At<void*>(cSpine.pNode, kParentOffset);
+        uint32_t hops = 0;
+        for (; pAt && pAt != acRig.SkeletonRoot.pNode && hops < cMostWaistNodes; pAt = At<void*>(pAt, kParentOffset), ++hops)
+            if (!IsSkeletonBone(pAt))
+            {
+                pWhy = "a node between NPC Spine1 and the skeleton root is not a skeleton bone";
+                pOdd = pAt;
+                break;
+            }
+        if (!pWhy && pAt != acRig.SkeletonRoot.pNode)
+            pWhy = "NPC Spine1 does not hang below the skeleton root within a few nodes";
+    }
+    static bool s_logged = false;
+    if (pWhy && !s_logged)
+    {
+        s_logged = true;
+        const char* pOddName = pOdd ? GetName(pOdd) : nullptr;
+        spdlog::warn("VRBodySync: the walk animation's rebuild is off for a copy's skeleton: {}{}{}; its legs are left to the pose", pWhy, pOddName ? ": " : "",
+                     pOddName ? pOddName : "");
+    }
+    return pWhy == nullptr;
+}
+
+/**
  * List the bones of a rig the pose does not drive: everything in Rig::Body outside NPC Spine1 and what hangs from it, particle systems left out.
- * Worked out once per 3D for RebuildStanceFromAnimation, which runs every frame end.
+ * Worked out once per 3D for RebuildStanceFromAnimation, which runs every frame end; left empty for a skeleton the rebuild does not understand.
  *
  * @param aRig The rig, its Bones, Descendants and Body already found.
  * @param aParentField Where a flattened bone keeps its parent's index (BoneArrayInfo::ParentField).
@@ -939,7 +982,7 @@ bool IsSkeletonBone(void* apNode) noexcept
 void ListStanceBones(Rig& aRig, const int aParentField, const uint32_t aCount) noexcept
 {
     const RigBone& cSpine = aRig.Bones[VRPose::kSpine1];
-    if (!cSpine.pNode)
+    if (!cSpine.pNode || !StanceRebuildUnderstands(aRig))
         return;
     std::unordered_set<const void*> upperBody{cSpine.pNode};
     if (cSpine.pEntry)
@@ -1519,14 +1562,18 @@ NiTransform WorldFromLocal(const NiTransform& acParent, const NiTransform& acLoc
 }
 
 /**
- * Put everything below the magic nodes where its own local transform says, under its parent as posed: a readied spell's art, on the hand.
+ * Put the magic nodes and everything below them where their own local transforms say, under their parents as posed: a readied spell's art, on the hand.
  * The game does not keep these objects in step with their magic node, so they are placed from the parent rather than turned with the arm.
+ * The magic node itself is placed too, since carried with the arm it can stay off the hand for as long as the copy stays posed.
  * Called once the arms and hands are final for the frame.
  *
  * @param acRig The copy's rig.
  */
 void PlaceBelowMagicNodes(const Rig& acRig) noexcept
 {
+    for (const RigBone& magic : acRig.Magic)
+        if (void* pParent = magic.pNode ? At<void*>(magic.pNode, kParentOffset) : nullptr)
+            magic.WriteWorld(WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(magic.pNode, kLocalOffset)));
     ForEachBelowMagicNodes(acRig, [](void* pObject) {
         if (void* pParent = At<void*>(pObject, kParentOffset))
             At<NiTransform>(pObject, kWorldOffset) = WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(pObject, kLocalOffset));
@@ -4118,10 +4165,51 @@ void LogSpellArt(const uint32_t aFormId, const Rig& acRig, const std::chrono::st
             children += fmt::format("{}'{}' {:.0f} from it, local ({:.1f}) scale {:.2f}, {} below", children.empty() ? "" : ", ", pName ? pName : "", cOff, cLocal.translate,
                                     cLocal.scale, below);
         });
+        // Where the magic node's own local transform puts it under its parent as drawn now; far from where it is drawn means its offset from the hand went stale.
+        void* pParent = At<void*>(pMagic, kParentOffset);
+        const glm::vec3 cLocalSays = pParent ? ToGlm(WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(pMagic, kLocalOffset)).translate) : cMagicAt;
         if (count > 0)
-            spdlog::info("SpellArtDiag: copy {:X} {} magic node {:.0f} from the hand; {} below it: {}", aFormId, side ? "right" : "left",
-                         glm::length(cMagicAt - ToGlm(hand.World().translate)), count, children);
+            spdlog::info("SpellArtDiag: copy {:X} {} magic node {:.0f} from the hand ({:.0f} from where its local puts it); {} below it: {}", aFormId,
+                         side ? "right" : "left", glm::length(cMagicAt - ToGlm(hand.World().translate)), glm::length(cMagicAt - cLocalSays), count, children);
     }
+}
+
+/**
+ * TEMPORARY (WeaponNodeDiag): log, every 5 s per copy, its weapon state, the weapons it holds, and what hangs below each node a weapon is drawn or sheathed on.
+ * Says where a weapon equipped on a copy hangs: in a hand, in a sheath, or nowhere.
+ *
+ * @param aFormId The copy's form id.
+ * @param apActor The copy.
+ * @param apRoot The copy's 3D root.
+ * @param aNow This frame's time.
+ */
+void LogWeaponNodes(const uint32_t aFormId, Actor* apActor, void* apRoot, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_nextLog;
+    auto& nextLog = s_nextLog[aFormId];
+    if (aNow < nextLog)
+        return;
+    nextLog = aNow + std::chrono::seconds(5);
+
+    constexpr std::array<const char*, 9> cNodeNames{"WEAPON", "SHIELD", "WeaponSword", "WeaponDagger", "WeaponAxe", "WeaponMace", "WeaponBack", "WeaponBow", "WeaponStaff"};
+    std::string nodes;
+    for (const char* pNodeName : cNodeNames)
+    {
+        void* pNode = FindShallowest(apRoot, pNodeName);
+        if (!pNode || !AsNode(pNode))
+            continue;
+        std::string below;
+        ForEachChild(pNode, [&below](void* pChild) {
+            const char* pName = GetName(pChild);
+            below += fmt::format("{}'{}'", below.empty() ? "" : " ", pName ? pName : "");
+        });
+        if (!below.empty())
+            nodes += fmt::format("{}{}: {}", nodes.empty() ? "" : "; ", pNodeName, below);
+    }
+    const TESForm* pLeft = apActor->GetEquippedWeapon(0);
+    const TESForm* pRight = apActor->GetEquippedWeapon(1);
+    spdlog::info("WeaponNodeDiag: copy {:X} weapon state {}, left {:X}, right {:X}; {}", aFormId, ActorState::WeaponStateName(apActor->actorState.GetWeaponState()),
+                 pLeft ? pLeft->formID : 0, pRight ? pRight->formID : 0, nodes.empty() ? "nothing below its weapon nodes" : nodes);
 }
 
 /**
@@ -4608,6 +4696,7 @@ void OnFrameEnd() noexcept
             RecordDrawnPose(formId, pActor, rig);
 #endif
         // Where the drawn weapon is, with its axes, for the rig's physics tests (live-check "DO drop ... onto copy weapon").
+        // Also how far the attach node is from the right hand and what hangs below it now: a sword left in its sheath leaves it empty.
         if (rig.Attach[1].pNode && !rig.AttachBelow[1].empty())
         {
             static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_nextWeaponLog;
@@ -4617,10 +4706,21 @@ void OnFrameEnd() noexcept
                 nextWeaponLog = now + std::chrono::seconds(5);
                 const NiTransform& weapon = rig.Attach[1].World();
                 const glm::mat3 axes = ToGlm(weapon.rotate);
-                spdlog::info("PhysicsProbe: actor {:X} right weapon drawn at ({:.1f}); its x axis ({:.2f}), y ({:.2f}), z ({:.2f})",
-                             formId, weapon.translate, axes[0], axes[1], axes[2]);
+                const RigBone& rightHand = rig.Bones[VRPose::kRightHand];
+                const float cFromHand = rightHand.pNode || rightHand.pEntry ? glm::distance(ToGlm(weapon.translate), ToGlm(rightHand.World().translate)) : -1.f;
+                std::string below;
+                ForEachChild(rig.Attach[1].pNode, [&below](void* pChild) {
+                    const char* pName = GetName(pChild);
+                    below += fmt::format("{}'{}'", below.empty() ? "" : ", ", pName ? pName : "");
+                });
+                spdlog::info("PhysicsProbe: actor {:X} right weapon drawn at ({:.1f}); its x axis ({:.2f}), y ({:.2f}), z ({:.2f}); {:.0f} from the right hand, below it now: {}",
+                             formId, weapon.translate, axes[0], axes[1], axes[2], cFromHand, below.empty() ? "nothing" : below);
             }
         }
+#ifdef SKYRIMVR
+        if (!isBody)
+            LogWeaponNodes(formId, pActor, pRoot, now);
+#endif
 
         // Hands as shown, measured after posing against the owner's own numbers, both relative to the 3D root in its own space.
         // A difference in z is a hand at the wrong height; in x or y, one too far forward or out to the side.
@@ -4704,6 +4804,34 @@ bool IsRigParked(const PlayerCharacter* apPlayer) noexcept
 
     const glm::vec2 cOffset(pHmdTransform->translate.x - apPlayer->position.x, pHmdTransform->translate.y - apPlayer->position.y);
     return glm::length(cOffset) > cMaxPlaySpace;
+}
+
+/**
+ * Whether a weapon hangs first in one of the sheaths a right-hand weapon is put in (sword, dagger, axe, mace, back), as the game's draw moves it from there.
+ * The draw moves the sheath's first child slot only, so a scabbard ("Scb") or an empty first slot does not count.
+ * A skeleton's weapon styles (XPMSE: sword on the back, left hip, ...) move these same nodes under another parent, so the names find the sheath in every style.
+ *
+ * @param apActor The actor.
+ * @return True when such a sheath's first slot holds a weapon; false without one, or without 3D.
+ */
+bool HasWeaponInSheath(Actor* apActor) noexcept
+{
+    constexpr std::array<const char*, 5> cSheaths{"WeaponSword", "WeaponDagger", "WeaponAxe", "WeaponMace", "WeaponBack"};
+    void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
+    if (!pRoot)
+        return false;
+    for (const char* pSheathName : cSheaths)
+    {
+        void* pSheath = FindShallowest(pRoot, pSheathName);
+        if (!pSheath || !AsNode(pSheath))
+            continue;
+        const ChildSlots cSlots = ChildSlotsOf(AsNode(pSheath));
+        void* pFirst = cSlots.pSlots && cSlots.Count > 0 ? cSlots.pSlots[0] : nullptr;
+        const char* pName = pFirst ? GetName(pFirst) : nullptr;
+        if (pFirst && (!pName || _stricmp(pName, "Scb") != 0))
+            return true;
+    }
+    return false;
 }
 
 std::string DescribeBody(Actor* apActor) noexcept
