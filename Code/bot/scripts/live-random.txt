@@ -1,0 +1,225 @@
+# Random play, seed 1, 8 rounds: written by Tools\VR\random_play.py, so do not edit; write it again.
+# The referee judges the other player's copy all the way; a rule it breaks fails the run.
+# max runtime: 1200
+log live random play, seed 1
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO god on
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log REQUIRE copy 3d
+
+log -- step: round 1, a sword and a dagger, drawn
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO console player.additem 12EB7 1
+log DO console player.additem 1397E 1
+log DO console player.equipitem 12EB7 1 right
+log DO console player.equipitem 1397E 1 left
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO swing right 0.20 0.20 1.20 -0.21 300 hold 120000
+wait 2
+additem 12EB7 1
+additem 1397E 1
+equip 12EB7
+equip 1397E left
+draw on
+capture other 8
+wait 1
+handlift 10
+log DO logmark
+replay me 1
+wait 2
+handlift 0
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: round 2, a sword and a dagger, drawn
+log DO key d 1900
+wait 3
+log DO papyrus ObjectReference MoveTo 14 copy f:90 f:0 f:0 b:false
+wait 3
+log DO console player.additem 12EB7 1
+log DO console player.additem 1397E 1
+log DO console player.equipitem 12EB7 1 right
+log DO console player.equipitem 1397E 1 left
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO swing right 0.30 0.30 1.00 -0.21 300 hold 120000
+wait 2
+additem 12EB7 1
+additem 1397E 1
+equip 12EB7
+equip 1397E left
+draw on
+capture other 8
+wait 1
+handlift 10
+log DO logmark
+replay me 1
+wait 2
+handlift 0
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: round 3, a sword and flames, put away
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO console player.additem 12EB7 1
+log DO console player.addspell 12FCD
+log DO console player.equipitem 12EB7 1 right
+log DO console player.equipspell 12FCD left
+wait 2
+log DO papyrus Actor SheatheWeapon 14
+wait 4
+log DO swing right 0.15 0.15 1.26 -0.30 300 hold 120000
+wait 2
+additem 12EB7 1
+equip 12EB7
+equip 12FCD left spell
+draw off
+capture other 8
+wait 1
+handlift -20
+log DO logmark
+replay me 2
+wait 2
+handlift 0
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: round 4, a sword and a dagger, put away
+log DO papyrus ObjectReference MoveTo 14 copy f:90 f:0 f:0 b:false
+wait 3
+log DO console player.additem 12EB7 1
+log DO console player.additem 1397E 1
+log DO console player.equipitem 12EB7 1 right
+log DO console player.equipitem 1397E 1 left
+wait 2
+log DO papyrus Actor SheatheWeapon 14
+wait 4
+log DO swing right 0.19 0.19 1.18 -0.20 300 hold 120000
+wait 2
+additem 12EB7 1
+additem 1397E 1
+equip 12EB7
+equip 1397E left
+draw off
+capture other 8
+wait 1
+log DO logmark
+replay me 1
+wait 2
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: round 5, a sword and a dagger, drawn
+log DO papyrus ObjectReference MoveTo 14 copy f:70 f:0 f:0 b:false
+wait 3
+log DO console player.additem 12EB7 1
+log DO console player.additem 1397E 1
+log DO console player.equipitem 12EB7 1 right
+log DO console player.equipitem 1397E 1 left
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO swing right 0.34 0.34 1.17 -0.12 300 hold 120000
+wait 2
+additem 12EB7 1
+additem 1397E 1
+equip 12EB7
+equip 1397E left
+draw on
+capture other 8
+wait 1
+handlift 10
+log DO logmark
+replay me 1
+wait 2
+handlift 0
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: round 6, a sword and a dagger, drawn
+log DO papyrus ObjectReference MoveTo 14 copy f:70 f:0 f:0 b:false
+wait 3
+log DO console player.additem 12EB7 1
+log DO console player.additem 1397E 1
+log DO console player.equipitem 12EB7 1 right
+log DO console player.equipitem 1397E 1 left
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO swing right 0.17 0.17 1.13 -0.16 300 hold 120000
+wait 2
+additem 12EB7 1
+additem 1397E 1
+equip 12EB7
+equip 1397E left
+draw on
+capture other 8
+wait 1
+handlift 10
+log DO logmark
+replay me 2
+wait 2
+handlift 0
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: round 7, flames in both hands, drawn
+log DO papyrus ObjectReference MoveTo 14 copy f:60 f:0 f:0 b:false
+wait 3
+log DO console player.addspell 12FCD
+log DO console player.equipspell 12FCD left
+log DO console player.equipspell 12FCD right
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO swing right 0.21 0.21 1.24 -0.12 300 hold 120000
+wait 2
+equip 12FCD spell
+equip 12FCD left spell
+draw on
+capture other 8
+wait 1
+handlift 20
+log DO logmark
+replay me 2
+wait 2
+handlift 0
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: round 8, flames in both hands, drawn
+log DO key a 1800
+wait 3
+log DO papyrus ObjectReference MoveTo 14 copy f:80 f:0 f:0 b:false
+wait 3
+log DO console player.addspell 12FCD
+log DO console player.equipspell 12FCD left
+log DO console player.equipspell 12FCD right
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO swing right 0.28 0.28 1.15 -0.12 300 hold 120000
+wait 2
+equip 12FCD spell
+equip 12FCD left spell
+draw on
+capture other 8
+wait 1
+handlift 20
+log DO logmark
+replay me 2
+wait 2
+handlift 0
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+log DO god off
+log -- the session's save again, so what was taken up here is not carried into the next script
+log DO load last
+log DO waitfor inworld 90
+wait 3
+log done
+stop

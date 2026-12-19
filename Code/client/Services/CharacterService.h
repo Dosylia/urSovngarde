@@ -43,6 +43,7 @@ struct SubtitleEvent;
 struct NotifySubtitle;
 struct NotifyActorTeleport;
 struct PartyJoinedEvent;
+struct PartyLeadChangedEvent;
 
 struct Actor;
 struct World;
@@ -73,11 +74,12 @@ struct CharacterService
     void LeaderSwitchedOn(uint32_t aFormId) noexcept;
     // Revives the bodies that asked to while switched off, once they are on and have their 3D.
     void RunRevivalsOnSwitchOn() noexcept;
-    // A loaded game has each reference as its save has it, so what is disabled now is not this game's hiding.
-    // One still enabled is hidden again by the ghost checks, and enabling one the save disabled would be wrong.
+    /**
+     * A loaded game has each reference as its save has it, so what is disabled now is not this game's hiding.
+     * One still enabled is hidden again by the ghost checks, and enabling one the save disabled would be wrong.
+     * The server is sent what the player now carries, after the inventory changes already waiting to be sent.
+     */
     void OnGameLoaded() noexcept;
-    // Brings the server's copy of an actor's inventory in line with this game's, one entry at a time.
-    void SendInventoryDifference(Actor* apActor, uint32_t aServerId, uint32_t aOwnershipEpoch, const Inventory& acServerInventory) const noexcept;
 
     void OnActorAdded(const ActorAddedEvent& acEvent) noexcept;
     void OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept;
@@ -126,7 +128,27 @@ struct CharacterService
     void OnSubtitleEvent(const SubtitleEvent& acEvent) noexcept;
     void OnNotifySubtitle(const NotifySubtitle& acMessage) noexcept;
     void OnNotifyActorTeleport(const NotifyActorTeleport& acMessage) noexcept;
+    /**
+     * As party leader, take up every actor this game has: another game's are asked for, at once or once near (ProcessNewEntity).
+     */
+    void ClaimAllActors() const noexcept;
+    /**
+     * A party joined as its leader takes over the actors around this player.
+     *
+     * @param acEvent The party joined.
+     */
     void OnPartyJoinedEvent(const PartyJoinedEvent& acEvent) noexcept;
+    /**
+     * A lead that passed to this player takes over the actors around them, as joining as leader does.
+     * The claims wait kLeadTakeoverAfter: a leader who left has its actors handed on after the news of the new lead, and a claim made before is refused.
+     *
+     * @param acEvent The lead passing to another player.
+     */
+    void OnPartyLeadChanged(const PartyLeadChangedEvent& acEvent) noexcept;
+    /**
+     * Claim the actors around this player once a lead taken over is due (OnPartyLeadChanged), and this player still leads.
+     */
+    void RunLeadTakeover() noexcept;
 
     /**
      * Bring an actor this game now has into the shared world.
@@ -244,6 +266,11 @@ private:
      */
     void RunSpawnUpdates() const noexcept;
     void RunExperienceUpdates() noexcept;
+    /**
+     * Draw or sheathe the copies queued for it, each in two passes: the game's own weapon drawing does not always take at once.
+     *
+     * @param acUpdateEvent The update, for the time since the last one.
+     */
     void ApplyCachedWeaponDraws(const UpdateEvent& acUpdateEvent) noexcept;
 
     World& m_world;
@@ -276,6 +303,11 @@ private:
     };
 
     Map<uint32_t, WeaponDrawData> m_weaponDrawUpdates{};
+
+    //! How long after this player takes the lead the actors around them are claimed.
+    static constexpr std::chrono::seconds kLeadTakeoverAfter{3};
+    //! When that claim is due; the clock's zero while none is.
+    std::chrono::steady_clock::time_point m_claimAllAt{};
 
     // A full inventory that came while the actor had no loaded AI process here (ReconcileActorData).
     // The game's equip code reads that process, so the inventory waits until the actor has one (ApplyPendingInventories).
@@ -334,4 +366,5 @@ private:
     entt::scoped_connection m_subtitleSyncConnection;
     entt::scoped_connection m_actorTeleportConnection;
     entt::scoped_connection m_partyJoinedConnection;
+    entt::scoped_connection m_partyLeadChangedConnection;
 };

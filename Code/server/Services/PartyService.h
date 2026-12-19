@@ -56,6 +56,11 @@ protected:
     void OnPartyLeave(const PacketEvent<PartyLeaveRequest>& acPacket) noexcept;
     void OnPartyCreate(const PacketEvent<PartyCreateRequest>& acPacket) noexcept;
     void OnPartyChangeLeader(const PacketEvent<PartyChangeLeaderRequest>& acPacket) noexcept;
+    /**
+     * Kick a member out of the sender's party, when the sender leads it.
+     *
+     * @param acPacket Who to kick.
+     */
     void OnPartyKick(const PacketEvent<PartyKickRequest>& acPacket) noexcept;
     void OnPartyPlugin(const PacketEvent<RequestPartyPlugin>& acPacket) noexcept;
     void OnPartyValue(const PacketEvent<RequestPartyValue>& acPacket) noexcept;

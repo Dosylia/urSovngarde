@@ -23,4 +23,17 @@ std::optional<float> HoursUntil(const float aNow, const float aTarget) noexcept
 
     return cHours;
 }
+
+/**
+ * Work out the clock's hour for a time of day.
+ *
+ * @param aHours The hour, from 0 to 23.
+ * @param aMinutes The minutes, from 0 to 59.
+ * @return The hour with the minutes as its fraction, below aHours + 1.
+ */
+float HourOf(const int aHours, const int aMinutes) noexcept
+{
+    constexpr float cMinutesPerHour = 60.f;
+    return static_cast<float>(aHours) + static_cast<float>(aMinutes) / cMinutesPerHour;
+}
 } // namespace HourMove

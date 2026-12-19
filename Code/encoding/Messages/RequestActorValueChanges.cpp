@@ -1,4 +1,5 @@
 #include <Messages/RequestActorValueChanges.h>
+#include <DecodeGuard.h>
 
 void RequestActorValueChanges::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
 {
@@ -20,8 +21,10 @@ void RequestActorValueChanges::DeserializeRaw(TiltedPhoques::Buffer::Reader& aRe
     Id = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
     OwnershipEpoch = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
 
-    auto count = Serialization::ReadVarInt(aReader);
-    for (int i = 0; i < count; i++)
+    const uint64_t cCount = Serialization::ReadVarInt(aReader);
+    if (!DecodeGuard::Within(cCount, DecodeGuard::kMostListEntries))
+        return;
+    for (uint64_t i = 0; i < cCount; i++)
     {
         auto key = Serialization::ReadVarInt(aReader);
         auto value = Serialization::ReadFloat(aReader);

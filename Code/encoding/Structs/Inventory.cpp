@@ -217,8 +217,10 @@ void Inventory::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
 
 void Inventory::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
 {
-    uint32_t count = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
-    for (uint32_t i = 0; i < count; i++)
+    const uint64_t cCount = Serialization::ReadVarInt(aReader);
+    if (!DecodeGuard::Within(cCount, DecodeGuard::kMostListEntries))
+        return;
+    for (uint64_t i = 0; i < cCount; i++)
     {
         Entry entry;
         entry.Deserialize(aReader);

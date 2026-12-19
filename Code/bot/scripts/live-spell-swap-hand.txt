@@ -15,6 +15,10 @@ wait 5
 
 log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
 wait 3
+# The player stands with the hands at the sides while recorded: with no scripted controllers the rig's headset is on the floor,
+# and a copy posed from that lies low and can fall outside the view, where it is not posed at all.
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 120000
+wait 1
 log -- recording the player's stream for 12 s
 capture other 12
 wait 1
@@ -23,7 +27,6 @@ log -- this bot plays it back as its own character, with Flames readied in both 
 equip 12FCD spell
 equip 12FCD left spell
 draw on
-handtargets -2 -18 38 8 -16 40
 replay me 2
 log -- no pose for a while, spells and a sword swapped in it
 wait 3

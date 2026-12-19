@@ -242,6 +242,11 @@ void PartyService::OnPartyValue(const PacketEvent<RequestPartyValue>& acPacket) 
             pMember->Send(notify);
 }
 
+/**
+ * Kick a member out of the sender's party, when the sender leads it.
+ *
+ * @param acPacket Who to kick.
+ */
 void PartyService::OnPartyKick(const PacketEvent<PartyKickRequest>& acPacket) noexcept
 {
     auto& message = acPacket.Packet;
@@ -260,7 +265,8 @@ void PartyService::OnPartyKick(const PacketEvent<PartyKickRequest>& acPacket) no
     if (inviterPartyComponent.JoinedPartyId) // Ensure not in party
     {
         Party& party = m_parties[*inviterPartyComponent.JoinedPartyId];
-        if (party.LeaderPlayerId == player->GetId())
+        // Only a member of the leader's own party can be kicked from it.
+        if (party.LeaderPlayerId == player->GetId() && pKick->GetParty().JoinedPartyId == inviterPartyComponent.JoinedPartyId)
         {
             spdlog::debug("[PartyService]: Kicking player {} from party", pKick->GetId());
             RemovePlayerFromParty(pKick);

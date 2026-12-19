@@ -8,6 +8,7 @@
 #include <Events/DisconnectedEvent.h>
 #include <Events/PartyJoinedEvent.h>
 #include <Events/PartyLeftEvent.h>
+#include <Events/PartyLeadChangedEvent.h>
 
 #include <Messages/NotifyPlayerList.h>
 #include <Messages/NotifyPartyInfo.h>
@@ -180,22 +181,29 @@ void PartyService::OnPlayerList(const NotifyPlayerList& acPlayerList) noexcept
     m_flatPlayers = acPlayerList.FlatPlayers;
 }
 
+/**
+ * Take the party's members and leader as the server has them now.
+ * A lead that changed hands is announced (PartyLeadChangedEvent), and road encounters follow it.
+ *
+ * @param acPartyInfo The party as the server has it.
+ */
 void PartyService::OnPartyInfo(const NotifyPartyInfo& acPartyInfo) noexcept
 {
     if (m_inParty)
     {
         spdlog::debug("[PartyService]: Got party info update");
         ForgetPartyPluginAnswers();
+        const bool cLeadChanged = m_leaderPlayerId != acPartyInfo.LeaderPlayerId;
         m_isLeader = acPartyInfo.IsLeader;
         m_leaderPlayerId = acPartyInfo.LeaderPlayerId;
         m_partyMembers = acPartyInfo.PlayerIds;
 
-        // TODO: this can be done a bit prettier
-        if (m_isLeader)
-        {
-            TESGlobal* pWorldEncountersEnabled = Cast<TESGlobal>(TESForm::GetById(0xB8EC1));
-            pWorldEncountersEnabled->f = 1.f;
-        }
+        // Random road encounters run only in the leader's game, also after the lead changes hands.
+        if (TESGlobal* pWorldEncountersEnabled = Cast<TESGlobal>(TESForm::GetById(0xB8EC1)))
+            pWorldEncountersEnabled->f = m_isLeader ? 1.f : 0.f;
+
+        if (cLeadChanged)
+            m_world.GetDispatcher().trigger(PartyLeadChangedEvent{m_isLeader});
 
         if (!m_world.GetOverlayService().GetOverlayApp())
             return;

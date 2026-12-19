@@ -117,6 +117,12 @@ void OnSpawn(const CharacterSpawnRequest& acMessage) noexcept
     s_wanted.erase(acMessage.ServerId);
 }
 
+/**
+ * Twice a second: a copy that has shown the other state for 1.5 s while this game runs is drawn or sheathed, twice at most for each state received.
+ *
+ * @param aWorld The world.
+ * @param aConnected Whether the game is connected; what is kept is dropped when not.
+ */
 void Run(World& aWorld, const bool aConnected) noexcept
 {
     // Server ids are given out again after a reconnection.
@@ -163,8 +169,11 @@ void Run(World& aWorld, const bool aConnected) noexcept
         const uint32_t cFormId = view.get<FormIdComponent>(*cEntity).Id;
         Actor* pActor = Cast<Actor>(TESForm::GetById(cFormId));
         const auto cState = pActor ? pActor->actorState.GetWeaponState() : ActorState::WeaponState::Sheathed;
-        // Only a settled copy is judged: a draw or sheathe under way, or one queued, finishes first.
-        const bool cSettled = cState == ActorState::WeaponState::Sheathed || cState == ActorState::WeaponState::Drawn;
+        // A forced sheathe starts no animation on a copy, so a copy waiting to sheathe can wait for good.
+        // While it does, what its owner equips is hung in its sheath; when the owner draws again, the wait has to be ended here.
+        const bool cWaitingForSheathe = cState == ActorState::WeaponState::WantToSheathe && wanted.Drawn;
+        // Otherwise only a settled copy is judged: a draw or sheathe under way, or one queued, finishes first.
+        const bool cSettled = cState == ActorState::WeaponState::Sheathed || cState == ActorState::WeaponState::Drawn || cWaitingForSheathe;
         // A copy down or dying does not draw; its weapon comes with getting up, or not at all.
         const bool cDown = pActor && (pActor->actorState.IsDeadOrDying() || pActor->actorState.IsBleedingOut() || pActor->actorState.IsKnockedDown());
 

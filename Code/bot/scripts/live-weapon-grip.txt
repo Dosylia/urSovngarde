@@ -1,5 +1,8 @@
 # The copy holds its weapon where the owner does.
 #
+# The hand targets here are places a real arm cannot reach, so the copy's hands are not where the owner has them.
+# referee allows: hands
+#
 #   python Tools\VR\live-check.py live-weapon-grip
 #
 # "The hands are perfectly synced but not the swords" (2026-10-04). In VR the weapon the player sees and swings hangs
@@ -28,6 +31,8 @@ wait 3
 # The right controller up at shoulder height, 30 cm right and 15 cm forward, held through the recording: SteamVR switches idle controllers off, and the player then sends no hands.
 log DO swing right 0.30 0.30 1.35 -0.15 300 hold 40000
 wait 3
+additem 12EB7 1
+equip 12EB7
 log -- recording the player's stream for 12 s
 capture other 12
 wait 1
@@ -43,6 +48,11 @@ log REQUIRE copy 3d
 # Within 15 units of the right hand, and 20 to 99 from the left one.
 log CHECK logged VRBodySync: actor \w+ holds its weapons right-handed: WEAPON [2-9]\d\.\d units from the left hand and (\d|1[0-4])\.\d from the right
 log CHECK hands within 80
+# The sword's model is where its holder is, not left where the animation had it: the client's line says both, relative to the hand.
+log CHECK logged GripDiag: copy [0-9A-F]+ right hand .* attach node at \((.+?)\)\) in the hand's frame at \(\1\)
+# The copy's sword is drawn at full size, as its owner sees it, whatever size the body is, and its blade reaches as far (an iron sword: about 63).
+log CHECK logged GripDiag: copy [0-9A-F]+ right hand holds .*\(scales: hand [\d.]+, weapon 1\.00;
+log CHECK logged PhysicsProbe: actor [0-9A-F]+ right weapon drawn at .*its blade reaches (5[89]|6\d);
 log SHOT grip of copy
 wait 4
 log CHECK game alive

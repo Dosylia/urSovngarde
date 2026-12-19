@@ -11,6 +11,7 @@
 #include "Forms/TESWorldSpace.h"
 #include "Services/PapyrusService.h"
 #include <Services/PartyService.h>
+#include <Services/Generic/ServerInventory.h>
 
 #include <Services/CharacterService.h>
 #include <Services/CombatService.h>
@@ -47,6 +48,7 @@
 #include <Events/ActorAddedEvent.h>
 #include <Events/ActorRemovedEvent.h>
 #include <Events/UpdateEvent.h>
+#include <Events/PartyLeadChangedEvent.h>
 #include <Events/ConnectedEvent.h>
 #include <Events/DisconnectedEvent.h>
 #include <Events/MountEvent.h>
@@ -1164,6 +1166,7 @@ CharacterService::CharacterService(World& aWorld, entt::dispatcher& aDispatcher,
     m_actorTeleportConnection = m_dispatcher.sink<NotifyActorTeleport>().connect<&CharacterService::OnNotifyActorTeleport>(this);
 
     m_partyJoinedConnection = aDispatcher.sink<PartyJoinedEvent>().connect<&CharacterService::OnPartyJoinedEvent>(this);
+    m_partyLeadChangedConnection = aDispatcher.sink<PartyLeadChangedEvent>().connect<&CharacterService::OnPartyLeadChanged>(this);
 }
 
 // A copy just made for this character has this form id, so no other character may still point at it.
@@ -1276,58 +1279,6 @@ void CharacterService::ReconcileActorData(
     }
     else
         m_weaponDrawUpdates[apActor->formID] = {acActorData.IsWeaponDrawn};
-}
-
-// Sends, per kind of item (same base, same extra data), the count difference as an ordinary inventory change.
-// The server applies it to its copy and relays it to the other players.
-// Used for a follower whose gear another game overwrote on the server while it owned her.
-void CharacterService::SendInventoryDifference(Actor* apActor, const uint32_t aServerId, const uint32_t aOwnershipEpoch, const Inventory& acServerInventory) const noexcept
-{
-    if (!apActor || !m_transport.IsConnected())
-        return;
-
-    const Inventory mine = apActor->GetActorInventory();
-    const auto countIn = [](const Inventory& acInventory, const Inventory::Entry& acKind)
-    {
-        int32_t count = 0;
-        for (const auto& entry : acInventory.Entries)
-            if (entry.CanBeMerged(acKind))
-                count += entry.Count;
-        return count;
-    };
-
-    TiltedPhoques::Vector<Inventory::Entry> done;
-    const auto alreadyDone = [&done](const Inventory::Entry& acKind)
-    { return std::any_of(done.begin(), done.end(), [&acKind](const Inventory::Entry& acDone) { return acDone.CanBeMerged(acKind); }); };
-
-    int32_t added = 0, removed = 0;
-    for (const Inventory* pSide : {&mine, &acServerInventory})
-    {
-        for (const auto& kind : pSide->Entries)
-        {
-            if (alreadyDone(kind))
-                continue;
-            done.push_back(kind);
-            const int32_t difference = countIn(mine, kind) - countIn(acServerInventory, kind);
-            if (difference == 0)
-                continue;
-
-            RequestInventoryChanges request;
-            request.ServerId = aServerId;
-            request.OwnershipEpoch = aOwnershipEpoch;
-            request.Item = kind;
-            request.Item.Count = difference;
-            request.Drop = false;
-            request.UpdateClients = true;
-            m_transport.Send(request);
-            if (difference > 0)
-                ++added;
-            else
-                ++removed;
-        }
-    }
-
-    spdlog::info("Follower {:X}: the server's copy of her inventory put right ({} kinds of item added there, {} taken away)", apActor->formID, added, removed);
 }
 
 bool CharacterService::RequestOwnership(const uint32_t aFormId, const uint32_t aServerId, const entt::entity aEntity, const bool aKillingBlow) const noexcept
@@ -1443,9 +1394,16 @@ void CharacterService::RunRevivalsOnSwitchOn() noexcept
     });
 }
 
+/**
+ * A loaded game has each reference as its save has it, so what is disabled now is not this game's hiding.
+ * One still enabled is hidden again by the ghost checks, and enabling one the save disabled would be wrong.
+ * The server is sent what the player now carries, after the inventory changes already waiting to be sent.
+ */
 void CharacterService::OnGameLoaded() noexcept
 {
     s_revivalsOnSwitchOn.clear();
+    // A load sends no inventory changes, so the server still lists what the player had before it.
+    m_world.GetRunner().Queue([&transport = m_transport] { ServerInventory::SendOwn(transport); });
 
     const auto forget = [](const uint32_t aFormId)
     {
@@ -1715,6 +1673,7 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     RunQuestTwins();
     SpawnReveal::Tick();
     RunFollowerReclaims();
+    RunLeadTakeover();
     RunLeaderClaims();
     RunFollowerReports();
     RunReleasedGhosts();
@@ -1995,7 +1954,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
         // This player's follower coming back: her gear here is the truth, and the server's copy is corrected instead.
         const bool cMyFollower = pActor->IsPlayerFollower();
         if (cMyFollower)
-            SendInventoryDifference(pActor, acMessage.ServerId, acMessage.OwnershipEpoch, acMessage.CurrentInventory);
+            ServerInventory::SendDifference(m_transport, pActor, acMessage.ServerId, acMessage.OwnershipEpoch, acMessage.CurrentInventory);
 
         auto& localAnimationComponent = m_world.emplace_or_replace<LocalAnimationComponent>(cEntity);
 
@@ -2787,7 +2746,7 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
             spdlog::info("Hand-off of {:X} (server id {:X}) taken on the copy standing in for reference {:X} here", pActor->formID, acMessage.ServerId, standInFor);
         m_world.GetCombatService().CarryOnFight(pActor, acMessage.ServerId, acMessage.CombatTarget);
         if (cMyFollower)
-            SendInventoryDifference(pActor, acMessage.ServerId, acMessage.OwnershipEpoch, acMessage.CurrentActorData.InitialInventory);
+            ServerInventory::SendDifference(m_transport, pActor, acMessage.ServerId, acMessage.OwnershipEpoch, acMessage.CurrentActorData.InitialInventory);
 
         // Asked for after this player's killing blow (ClaimForKillingBlow): it dies here, with this player as the killer.
         if (const auto blow = m_killingBlows.find(acMessage.ServerId); blow != m_killingBlows.end())
@@ -3552,17 +3511,52 @@ void CharacterService::OnNotifyActorTeleport(const NotifyActorTeleport& acMessag
                      acMessage.CellId.BaseId, acMessage.Position);
 }
 
+/**
+ * As party leader, take up every actor this game has: another game's are asked for, at once or once near (ProcessNewEntity).
+ */
+void CharacterService::ClaimAllActors() const noexcept
+{
+    auto view = m_world.view<FormIdComponent>(entt::exclude<ObjectComponent>);
+    Vector<entt::entity> entities(view.begin(), view.end());
+
+    for (auto entity : entities)
+        ProcessNewEntity(entity);
+}
+
+/**
+ * A party joined as its leader takes over the actors around this player.
+ *
+ * @param acEvent The party joined.
+ */
 void CharacterService::OnPartyJoinedEvent(const PartyJoinedEvent& acEvent) noexcept
 {
-    // Takes ownership of all actors
     if (acEvent.IsLeader)
-    {
-        auto view = m_world.view<FormIdComponent>(entt::exclude<ObjectComponent>);
-        Vector<entt::entity> entities(view.begin(), view.end());
+        ClaimAllActors();
+}
 
-        for (auto entity : entities)
-            ProcessNewEntity(entity);
-    }
+/**
+ * A lead that passed to this player takes over the actors around them, as joining as leader does.
+ * The claims wait kLeadTakeoverAfter: a leader who left has its actors handed on after the news of the new lead, and a claim made before is refused.
+ *
+ * @param acEvent The lead passing to another player.
+ */
+void CharacterService::OnPartyLeadChanged(const PartyLeadChangedEvent& acEvent) noexcept
+{
+    m_claimAllAt = acEvent.IsLeader ? std::chrono::steady_clock::now() + kLeadTakeoverAfter : std::chrono::steady_clock::time_point{};
+}
+
+/**
+ * Claim the actors around this player once a lead taken over is due (OnPartyLeadChanged), and this player still leads.
+ */
+void CharacterService::RunLeadTakeover() noexcept
+{
+    if (m_claimAllAt == std::chrono::steady_clock::time_point{} || std::chrono::steady_clock::now() < m_claimAllAt)
+        return;
+    m_claimAllAt = {};
+    if (!m_world.GetPartyService().IsLeader())
+        return;
+    spdlog::info("Lead taken over: taking up the actors around this player");
+    ClaimAllActors();
 }
 
 bool CharacterService::MoveActor(const Actor* apActor, const GameId& acWorldSpaceId, const GameId& acCellId, const Vector3_NetQuantize& acPosition) const noexcept
@@ -5581,6 +5575,11 @@ void CharacterService::OnNotifyInventoryChanges(const NotifyInventoryChanges& ac
     }
 }
 
+/**
+ * Draw or sheathe the copies queued for it, each in two passes: the game's own weapon drawing does not always take at once.
+ *
+ * @param acUpdateEvent The update, for the time since the last one.
+ */
 void CharacterService::ApplyCachedWeaponDraws(const UpdateEvent& acUpdateEvent) noexcept
 {
     std::vector<uint32_t> toRemove{};
@@ -5609,8 +5608,9 @@ void CharacterService::ApplyCachedWeaponDraws(const UpdateEvent& acUpdateEvent) 
         // A sheathe forced on it starts no animation, so the copy would wait for good for a sheathe that never plays.
         // A game that takes the character over would keep asking for that sheathe and be refused.
         const bool cAlreadySheathed = !data.m_drawWeapon && cStateBefore == ActorState::WeaponState::Sheathed;
-        // A correction's draw that took is not played again: a copy in view would draw its sword twice.
-        const bool cAlreadyDrawn = data.m_correction && data.m_drawWeapon && cStateBefore == ActorState::WeaponState::Drawn;
+        // A draw that took is not forced again: a drawn copy would be left half-drawn (wantToDraw) for good, or draw its sword twice.
+        // The first pass of a copy that just arrived is forced all the same, as its state may say drawn with no draw played.
+        const bool cAlreadyDrawn = data.m_drawWeapon && cStateBefore == ActorState::WeaponState::Drawn && (data.m_correction || !data.m_isFirstPass);
         if (!cAlreadySheathed && !cAlreadyDrawn)
             pActor->SetWeaponDrawnEx(data.m_drawWeapon);
         // A forced draw that started is not played again by the second pass on a copy in view.

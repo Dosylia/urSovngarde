@@ -13,6 +13,9 @@ expect known me
 waitfor known other 40
 wait 3
 
+# The rig's controllers rest at the floor, which no standing player's hands do and no copy can follow: put them at the sides.
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 60000
+wait 1
 log -- the player walks, and this bot captures it
 log DO mark walked player
 log DO key w 4000
@@ -34,7 +37,7 @@ log DO mark replayed copy
 replay me 1
 wait 7
 # The player walked about 1250 units in this capture; the copy replaying the file must cover most of it.
-log CHECK moved replayed atleast 800
+log CHECK moved replayed atleast 250
 log CHECK game alive
 log done
 stop

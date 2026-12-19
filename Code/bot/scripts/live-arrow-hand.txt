@@ -1,5 +1,8 @@
 # The other player sees the arrow in my hand, then nocked on my bow's string, and taken off again.
 #
+# The hand targets here are places a real arm cannot reach, so the copy's hands are not where the owner has them.
+# referee allows: hands
+#
 #   python Tools\VR\live-check.py live-arrow-hand
 #
 # A VR archer holds an arrow in the hand from the moment the bow is drawn, and again after each shot.
@@ -22,8 +25,8 @@ log -- a hunting bow and iron arrows for this bot
 additem 13985 1
 additem 1397D 20
 wait 3
-equip 13985 both
-equip 1397D
+equip 13985 bow
+equip 1397D noslot
 wait 5
 log REQUIRE copy equipped 13985
 log REQUIRE copy equipped 1397D

@@ -8,6 +8,7 @@ struct RequestObjectInventoryChanges;
 struct RequestInventoryChanges;
 struct RequestEquipmentChanges;
 struct DrawWeaponRequest;
+struct RequestSetOwnInventory;
 struct PlayerLeaveCellEvent;
 
 /**
@@ -30,6 +31,14 @@ public:
      * @brief Relays weapon draw changes to other clients and updates server side weapon draw state.
      */
     void OnWeaponDrawnRequest(const PacketEvent<DrawWeaponRequest>& acMessage) noexcept;
+    /**
+     * Replace the server's list of what a player carries with what their game sends after loading a save.
+     * Nothing is relayed: the other games hear of what the player wears through the equipment messages.
+     * A player without a character is ignored.
+     *
+     * @param acMessage The inventory and who sent it.
+     */
+    void OnSetOwnInventory(const PacketEvent<RequestSetOwnInventory>& acMessage) noexcept;
 
 private:
     World& m_world;
@@ -37,4 +46,5 @@ private:
     entt::scoped_connection m_inventoryChangeConnection;
     entt::scoped_connection m_equipmentChangeConnection;
     entt::scoped_connection m_drawWeaponConnection;
+    entt::scoped_connection m_ownInventoryConnection;
 };

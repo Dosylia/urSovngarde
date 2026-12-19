@@ -1,4 +1,5 @@
 #include <Structs/ActorValues.h>
+#include <DecodeGuard.h>
 #include <TiltedCore/Serialization.hpp>
 
 using TiltedPhoques::Serialization;
@@ -32,16 +33,20 @@ void ActorValues::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexce
 
 void ActorValues::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
 {
-    auto count = Serialization::ReadVarInt(aReader);
-    for (int i = 0; i < count; i++)
+    const uint64_t cCount = Serialization::ReadVarInt(aReader);
+    if (!DecodeGuard::Within(cCount, DecodeGuard::kMostListEntries))
+        return;
+    for (uint64_t i = 0; i < cCount; i++)
     {
         auto key = Serialization::ReadVarInt(aReader);
         auto value = Serialization::ReadFloat(aReader);
         ActorValuesList.insert({key, value});
     }
 
-    auto maxCount = Serialization::ReadVarInt(aReader);
-    for (int i = 0; i < maxCount; i++)
+    const uint64_t cMaxCount = Serialization::ReadVarInt(aReader);
+    if (!DecodeGuard::Within(cMaxCount, DecodeGuard::kMostListEntries))
+        return;
+    for (uint64_t i = 0; i < cMaxCount; i++)
     {
         auto key = Serialization::ReadVarInt(aReader);
         auto value = Serialization::ReadFloat(aReader);

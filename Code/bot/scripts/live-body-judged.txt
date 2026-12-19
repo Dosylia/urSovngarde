@@ -1,0 +1,81 @@
+# A dead body another game drags, sent with its bones, is judged: in one piece, where its owner has it, its bones their length.
+#
+#   python Tools\VR\live-check.py live-body-judged
+#
+# The bot's body is dragged with the joint rotations of the player's own pose, as an owner sends while it drags a humanoid body.
+# The referee judges it at every frame end; a break fails the run.
+log live body judged
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+infront 120
+wait 2
+log -- a human of this bot's, killed
+npc temp 753CB
+waitfor owned == 1 20
+wait 8
+npclife dead 0
+wait 8
+log REQUIRE npc dead
+log -- the player's own pose, to drag the body with
+capture other 4
+wait 1
+log DO look at npc 500 hold 30000
+wait 2
+log REQUIRE view npc
+log DO logmark
+log DO mark body npc
+wait 1
+
+log -- its owner drags it for four seconds
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+npcmove 0 6 0 posed bones
+wait 0.2
+log CHECK moved body atleast 80
+log CHECK logged Referee: body [0-9A-F]+ judged at \d+ frame ends
+log CHECK absent Referee: body [0-9A-F]+ broke
+log SHOT the dragged body
+wait 2
+log CHECK game alive
+wait 1
+log done
+stop

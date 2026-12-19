@@ -1,0 +1,41 @@
+# A player who takes over the party's lead gets the game's own weather back, not the old leader's for good.
+#
+#   python Tools\VR\live-check.py live-weather-lead
+#
+# The bot leads the party and sends clear weather, which the player's game forces over its own.
+# It then hands the lead to the player: the forced weather must be let go, and the player's weather sent to the party again.
+log live weather lead
+party lead
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the game drops its connection (F6), so the party passes to the bot; then it connects again, as a member
+log DO f6
+wait 10
+log DO f6
+wait 15
+waitfor known other 60
+wait 5
+# "info] " is in the bot's own log line, not in its echo of this check.
+log REQUIRE bot logged info\] Leading the party
+
+log DO logmark
+weather 81A
+wait until 20 logged Weather: the party leader's weather [0-9A-F]+ forced here
+log CHECK logged Weather: the party leader's weather [0-9A-F]+ forced here
+
+log DO logmark
+party give
+log REQUIRE bot logged info\] \[script\] the party's lead handed to player
+wait until 20 logged Weather: [0-9A-F]+ here; sent to the party as its leader's
+log CHECK logged Weather: the game's own again
+log CHECK logged Weather: [0-9A-F]+ here; sent to the party as its leader's
+log -- the lead taken over also takes up the actors around the player, a few seconds later
+wait until 10 logged Lead taken over: taking up the actors
+log CHECK logged Lead taken over: taking up the actors
+log CHECK game alive
+wait 3
+log done
+stop

@@ -37,7 +37,11 @@ log DO sleep 1
 log CHECK copy feet moving 6
 log CHECK copy chest on hips 8 15
 replay me 2
-wait 3
+wait 6
+# The two checks above read the game's own animation, which is not what is drawn once the pose is written back over it.
+# The client's own count is of the legs as drawn: a copy that travels must swing its feet, not slide.
+log CHECK logged LegLocalDiag: copy .* left foot moved ([2-9]\d|\d{3,}) units against the pelvis as the frame end left it; the copy travelled \d{3,} units
+log CHECK absent LegLocalDiag: copy .* left foot moved \d units against the pelvis as the frame end left it; the copy travelled \d{3,} units
 log CHECK logged VRBodySync: actor [0-9A-F]+ body -- .* root \d from the reference across
 log CHECK absent VRBodySync: actor [0-9A-F]+ body -- .* root \d\d+ from the reference across
 log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use

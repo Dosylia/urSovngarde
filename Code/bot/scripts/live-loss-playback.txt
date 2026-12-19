@@ -1,5 +1,8 @@
 # A lost packet costs only itself: under loss and lag the game's copy of this bot never starves for long.
 #
+# The hand targets here are places a real arm cannot reach, so the copy's hands are not where the owner has them.
+# referee allows: hands
+#
 #   python Tools\VR\live-check.py live-loss-playback
 #   ...the same with $env:STBOT_RELIABLE_MOVEMENT = '1' and --expect-fail: movement sent reliably, as before playback session B; must be RED
 #   then Remove-Item Env:STBOT_RELIABLE_MOVEMENT (live-check calls any other run with it INVALID)

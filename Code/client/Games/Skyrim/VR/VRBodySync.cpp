@@ -4,6 +4,7 @@
 #include <Games/Skyrim/VR/BodyScale.h>
 #include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
+#include <Games/Skyrim/VR/GripDiag.h>
 #include <Games/Skyrim/VR/LegLocalDiag.h>
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
 #include <Games/Skyrim/VR/PoseReplay.h>
@@ -13,11 +14,15 @@
 #include <Games/Skyrim/GameSound.h>
 #include <Games/Skyrim/Interface/UI.h>
 #include <Games/TES.h>
+#include <Copies/ArmReach.h>
+#include <Copies/BladeLength.h>
 #include <Copies/BodyClaimRule.h>
+#include <Copies/CopyReferee.h>
 #include <Copies/CopyRegistry.h>
 #include <Copies/CorpseGround.h>
 #include <Copies/FallStop.h>
 #include <Copies/FrameStartSwitchOff.h>
+#include <Copies/StanceRule.h>
 
 #include <Actor.h>
 #include <Games/ActorExtension.h>
@@ -781,7 +786,7 @@ struct Rig
         RigBone Bone;
         // Its parent's place in StanceNodes; -1 when the parent is not one of them (it is then not rebuilt).
         int32_t Parent = -1;
-        // True for a skeleton bone ("NPC ..."), which the walk animation moves through its local transform.
+        // True for a skeleton bone (IsSkeletonBone) and every node above one, which are placed from their local transforms (MarkAnimatedStanceNodes).
         // Any other node (a physics bone of a skirt, a cloak or a tail, a sheathed weapon) only moves along with its parent.
         bool Animated = true;
     };
@@ -794,7 +799,7 @@ struct Rig
     // Empty on a side that has none.
     std::array<RigBone, 2> Attach{};
     std::array<std::vector<RigBone>, 2> AttachBelow{};
-    // The magic nodes (left, right) a readied spell's art hangs from, for PlaceBelowMagicNodes; empty on a side that has none.
+    // The magic nodes (left, right) a readied spell's art hangs from, for PlaceHeldObjects; empty on a side that has none.
     std::array<RigBone, 2> Magic{};
     // Finger entries below each hand (left, right); found only when the flattened array is usable.
     std::array<HandFingers, 2> Fingers{};
@@ -930,8 +935,7 @@ bool IsSkeletonBone(void* apNode) noexcept
 
 /**
  * Whether the walk animation's rebuild understands a rig's skeleton.
- * The rebuild builds again only the skeleton bones ("NPC ...") between NPC Spine1 and the skeleton root from their locals, and seats the upper body on Spine1's parent.
- * Another node on that chain (a helper node of some skeletons) would only be carried, and the upper body seated on a waist that drifts further each frame.
+ * The rebuild seats the upper body on NPC Spine1's parent, so Spine1 must hang below the skeleton root.
  * Without a flattened bone for Spine1, the upper body's helper bones cannot be told from the legs', and the rebuild would set them to the animation.
  * A rig it does not understand keeps the pose as it did before the rebuild existed, legs and all; logged once.
  *
@@ -943,32 +947,44 @@ bool StanceRebuildUnderstands(const Rig& acRig) noexcept
     constexpr uint32_t cMostWaistNodes = 16;
     const RigBone& cSpine = acRig.Bones[VRPose::kSpine1];
     const char* pWhy = nullptr;
-    void* pOdd = nullptr;
     if (!cSpine.pEntry)
         pWhy = "NPC Spine1 has no flattened bone";
     else
     {
         void* pAt = At<void*>(cSpine.pNode, kParentOffset);
-        uint32_t hops = 0;
-        for (; pAt && pAt != acRig.SkeletonRoot.pNode && hops < cMostWaistNodes; pAt = At<void*>(pAt, kParentOffset), ++hops)
-            if (!IsSkeletonBone(pAt))
-            {
-                pWhy = "a node between NPC Spine1 and the skeleton root is not a skeleton bone";
-                pOdd = pAt;
-                break;
-            }
-        if (!pWhy && pAt != acRig.SkeletonRoot.pNode)
+        for (uint32_t hops = 0; pAt && pAt != acRig.SkeletonRoot.pNode && hops < cMostWaistNodes; ++hops)
+            pAt = At<void*>(pAt, kParentOffset);
+        if (pAt != acRig.SkeletonRoot.pNode)
             pWhy = "NPC Spine1 does not hang below the skeleton root within a few nodes";
     }
     static bool s_logged = false;
     if (pWhy && !s_logged)
     {
         s_logged = true;
-        const char* pOddName = pOdd ? GetName(pOdd) : nullptr;
-        spdlog::warn("VRBodySync: the walk animation's rebuild is off for a copy's skeleton: {}{}{}; its legs are left to the pose", pWhy, pOddName ? ": " : "",
-                     pOddName ? pOddName : "");
+        spdlog::warn("VRBodySync: the walk animation's rebuild is off for a copy's skeleton: {}; its legs are left to the pose", pWhy);
     }
     return pWhy == nullptr;
+}
+
+/**
+ * Mark which of a rig's stance nodes are built again from their local transforms: the skeleton's bones and every node above one.
+ * NPC Spine1 is not among them, so its parent is marked as having a bone below it.
+ *
+ * @param aRig The rig, its StanceNodes listed.
+ */
+void MarkAnimatedStanceNodes(Rig& aRig) noexcept
+{
+    const void* pWaist = At<void*>(aRig.Bones[VRPose::kSpine1].pNode, kParentOffset);
+    std::vector<int32_t> parents;
+    std::vector<bool> bones;
+    for (const Rig::StanceBone& cStance : aRig.StanceNodes)
+    {
+        parents.push_back(cStance.Parent);
+        bones.push_back(cStance.Bone.pNode == pWaist || IsSkeletonBone(cStance.Bone.pNode));
+    }
+    const std::vector<bool> cAnimated = StanceRule::WithEveryNodeAbove(parents, std::move(bones));
+    for (size_t i = 0; i < aRig.StanceNodes.size(); ++i)
+        aRig.StanceNodes[i].Animated = cAnimated[i];
 }
 
 /**
@@ -1004,7 +1020,7 @@ void ListStanceBones(Rig& aRig, const int aParentField, const uint32_t aCount) n
                 continue;
             const auto cParent = placeOf.find(At<void*>(bone.pNode, kParentOffset));
             placeOf.emplace(bone.pNode, static_cast<int32_t>(aRig.StanceNodes.size()));
-            aRig.StanceNodes.push_back(Rig::StanceBone{bone, cParent != placeOf.end() ? cParent->second : -1, IsSkeletonBone(bone.pNode)});
+            aRig.StanceNodes.push_back(Rig::StanceBone{bone, cParent != placeOf.end() ? cParent->second : -1});
             continue;
         }
         if (!bone.pEntry || upperBody.count(bone.pEntry) || aParentField < 0 || !aRig.pBoneArray)
@@ -1013,6 +1029,7 @@ void ListStanceBones(Rig& aRig, const int aParentField, const uint32_t aCount) n
         if (cParent >= 0 && static_cast<uint32_t>(cParent) < aCount)
             aRig.StanceEntries.emplace_back(bone, aRig.pBoneArray + static_cast<uint32_t>(cParent) * kBoneEntrySize);
     }
+    MarkAnimatedStanceNodes(aRig);
 }
 #endif
 
@@ -1524,19 +1541,19 @@ float DegreesOf(const glm::mat3& acRotation) noexcept
 }
 
 /**
- * Visit what hangs below a copy's magic nodes now, parents before children, leaving out particle systems.
- * Walked live each time, so the art of a spell readied or swapped since the rig was resolved is included.
+ * Visit what hangs now below a copy's attach nodes and magic nodes, parents before children, leaving out particle systems.
+ * Walked live each time, so a weapon or a spell's art that arrived or was swapped since the rig was resolved is included.
  *
  * @param acRig The copy's rig.
  * @param aVisit Called with each object.
  */
-template <class TVisit> void ForEachBelowMagicNodes(const Rig& acRig, TVisit&& aVisit) noexcept
+template <class TVisit> void ForEachHeldObject(const Rig& acRig, TVisit&& aVisit) noexcept
 {
-    for (const RigBone& magic : acRig.Magic)
+    for (const RigBone* pMount : {&acRig.Attach[0], &acRig.Attach[1], &acRig.Magic[0], &acRig.Magic[1]})
     {
-        if (!magic.pNode)
+        if (!pMount->pNode)
             continue;
-        VisitBelow(magic.pNode, 256, [&aVisit](void* pObject) {
+        VisitBelow(pMount->pNode, 256, [&aVisit](void* pObject) {
             if (!IsParticleSystem(pObject))
                 aVisit(pObject);
             return true;
@@ -1562,19 +1579,19 @@ NiTransform WorldFromLocal(const NiTransform& acParent, const NiTransform& acLoc
 }
 
 /**
- * Put the magic nodes and everything below them where their own local transforms say, under their parents as posed: a readied spell's art, on the hand.
- * The game does not keep these objects in step with their magic node, so they are placed from the parent rather than turned with the arm.
+ * Put what the copy's hands hold where its own local transforms say, under its parent as posed: the drawn weapons and a readied spell's art.
+ * The pose moves the skeleton's bones, and the game does not bring a held object along until its next update, so each is placed from its parent.
  * The magic node itself is placed too, since carried with the arm it can stay off the hand for as long as the copy stays posed.
- * Called once the arms and hands are final for the frame.
+ * Called once the arms, hands and attach nodes are final for the frame.
  *
  * @param acRig The copy's rig.
  */
-void PlaceBelowMagicNodes(const Rig& acRig) noexcept
+void PlaceHeldObjects(const Rig& acRig) noexcept
 {
     for (const RigBone& magic : acRig.Magic)
         if (void* pParent = magic.pNode ? At<void*>(magic.pNode, kParentOffset) : nullptr)
             magic.WriteWorld(WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(magic.pNode, kLocalOffset)));
-    ForEachBelowMagicNodes(acRig, [](void* pObject) {
+    ForEachHeldObject(acRig, [](void* pObject) {
         if (void* pParent = At<void*>(pObject, kParentOffset))
             At<NiTransform>(pObject, kWorldOffset) = WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(pObject, kLocalOffset));
     });
@@ -1603,7 +1620,7 @@ void MoveWithPiece(const RigBone& acBone, const NiTransform& acFrom, const NiTra
 
 /**
  * Build the bones the pose does not drive again from their local transforms, which the animation writes each frame and the pose replay leaves alone.
- * Nodes go parents first: a skeleton bone from its parent node and its own local; any other node moves along with its parent,
+ * Nodes go parents first: a node of the skeleton from its parent node and its own local; any other node moves along with its parent,
  * so a skirt's or a tail's physics keeps the shape it has. Flattened bones without a node go from their parent's flattened bone.
  *
  * @param acRig The copy's rig.
@@ -1665,11 +1682,16 @@ void RebuildStanceFromAnimation(const Rig& acRig) noexcept
 }
 #endif
 
+//! The size a VR player sees their own drawn weapon at: full, whatever size their body is.
+constexpr float kOwnWeaponScale = 1.f;
+
 /**
- * Put the copy's weapons where its owner holds them (VRPose::HasWeapons), once the hands are already placed.
- * Each hand gets the attach node of the slot its owner holds there (SlotHeldBy), and the weapon below it, at the grip the owner's first-person hand has relative to its body's hand.
+ * Put the copy's attach nodes where its owner holds its weapons (VRPose::HasWeapons), once the hands are already placed; PlaceHeldObjects brings the weapons.
+ * Each hand gets the attach node of the slot its owner holds there (SlotHeldBy), at the grip the owner's first-person hand has relative to its body's hand.
  * A left-handed owner's sword so moves from the copy's right forearm to its left hand, and its shield to the right one.
- * A grip more than 30 units from where this skeleton hangs a weapon in that hand means VRIK could not reach the controller; such a weapon is left where the skeleton hangs it.
+ * It is drawn at full size (kOwnWeaponScale), as its owner sees it, not shrunk or grown with the copy's body.
+ * A grip more than 30 units from the hand means VRIK could not reach the controller; such a weapon is left where the skeleton hangs it.
+ * The hand is measured from, not the attach node: the game's animation moves that node, and a shield's can hang far from its hand.
  *
  * @param acRig The copy's rig, its hands posed.
  * @param acPose The owner's pose, with the weapons last sent.
@@ -1678,13 +1700,6 @@ void PlaceWeapons(const Rig& acRig, const RemotePose& acPose) noexcept
 {
     if (!acPose.HasWeapons)
         return;
-
-    // Where this skeleton hangs a weapon in each hand: the attach node of that side, read before either node is moved.
-    // Left-handed, each hand gets the other side's node, so the right hand would otherwise measure from where the left hand just put its node.
-    std::array<std::optional<glm::vec3>, 2> hangsAt{};
-    for (size_t side = 0; side < 2; ++side)
-        if (acRig.Attach[side].pNode)
-            hangsAt[side] = ToGlm(acRig.Attach[side].World().translate);
 
     for (size_t side = 0; side < 2; ++side)
     {
@@ -1698,32 +1713,22 @@ void PlaceWeapons(const Rig& acRig, const RemotePose& acPose) noexcept
         const glm::mat3 handRotation = ToGlm(handWorld.rotate);
         const glm::mat3 wantedRotation = handRotation * glm::mat3_cast(acPose.WeaponRotation[side]);
         const glm::vec3 wantedAt = ToGlm(handWorld.translate) + handRotation * (acPose.WeaponOffset[side] * handWorld.scale);
-        const NiTransform current = attach.World();
-        const glm::vec3 pivot = ToGlm(current.translate);
-        const glm::mat3 delta = wantedRotation * glm::transpose(ToGlm(current.rotate));
-        const float moved = glm::distance(wantedAt, hangsAt[side].value_or(ToGlm(handWorld.translate)));
-        if (!std::isfinite(moved) || !std::isfinite(wantedRotation[0][0]))
+        const float cFromHand = glm::distance(wantedAt, ToGlm(handWorld.translate));
+        if (!std::isfinite(cFromHand) || !std::isfinite(wantedRotation[0][0]) || cFromHand > 30.f)
             continue;
 
-        if (moved > 30.f)
-            continue;
-
-        NiTransform placed = current;
+        NiTransform placed = attach.World();
+        placed.scale = kOwnWeaponScale;
         placed.rotate = FromGlm(wantedRotation);
         placed.translate = FromGlm(wantedAt);
         attach.WriteWorld(placed);
-        for (const RigBone& below : acRig.AttachBelow[cSlot])
-        {
-            NiTransform world = below.World();
-            world.rotate = FromGlm(delta * ToGlm(world.rotate));
-            world.translate = FromGlm(wantedAt + delta * (ToGlm(world.translate) - pivot));
-            below.WriteWorld(world);
-        }
     }
 }
 
 /**
- * Log where PlaceWeapons put a copy's weapon attach nodes, each against both of its hands: once per copy, and again when its owner's handedness changes.
+ * Log where PlaceWeapons put a copy's weapon attach nodes, each against both of its hands.
+ * Logged once per copy's 3D, and again when its owner's handedness changes or what their hands hold does, emptied hands included.
+ * At most every kHeldLogEvery for one copy, as a grip at the edge of reach comes and goes.
  * The game rebuilds the nodes from the animation before anything else can read them, so this line is the only record of the grip as drawn.
  *
  * @param aFormId The copy.
@@ -1732,11 +1737,29 @@ void PlaceWeapons(const Rig& acRig, const RemotePose& acPose) noexcept
  */
 void LogWeaponHandsOnce(const uint32_t aFormId, const Rig& acRig, const RemotePose& acPose) noexcept
 {
-    if (!acPose.HasWeapons || (!acPose.WeaponHeld[0] && !acPose.WeaponHeld[1]))
+    if (!acPose.HasWeapons)
         return;
 
-    static std::unordered_map<uint32_t, bool> s_loggedLeftHanded;
-    if (const auto it = s_loggedLeftHanded.find(aFormId); it != s_loggedLeftHanded.end() && it->second == acPose.LeftHanded)
+    struct Logged
+    {
+        const void* pRoot = nullptr;
+        uint32_t Holding = 0;
+        std::chrono::steady_clock::time_point At{};
+    };
+    constexpr std::chrono::seconds kHeldLogEvery{5};
+    // By 3D as well as form id: the game reuses a freed form id.
+    static std::unordered_map<uint32_t, Logged> s_loggedHolding;
+    const auto cLast = s_loggedHolding.find(aFormId);
+    if (!acPose.WeaponHeld[0] && !acPose.WeaponHeld[1])
+    {
+        // So that the same weapons drawn again are logged again.
+        if (cLast != s_loggedHolding.end())
+            cLast->second.Holding = 0;
+        return;
+    }
+    const uint32_t cHolding = (acPose.LeftHanded ? 1u : 0u) | (acPose.WeaponHeld[0] ? 2u : 0u) | (acPose.WeaponHeld[1] ? 4u : 0u);
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cLast != s_loggedHolding.end() && cLast->second.pRoot == acRig.SkeletonRoot.pNode && (cLast->second.Holding == cHolding || cNow - cLast->second.At < kHeldLogEvery))
         return;
 
     const RigBone& left = acRig.Bones[VRPose::kLeftHand];
@@ -1744,7 +1767,7 @@ void LogWeaponHandsOnce(const uint32_t aFormId, const Rig& acRig, const RemotePo
     if ((!left.pNode && !left.pEntry) || (!right.pNode && !right.pEntry))
         return;
 
-    s_loggedLeftHanded[aFormId] = acPose.LeftHanded;
+    s_loggedHolding[aFormId] = {acRig.SkeletonRoot.pNode, cHolding, cNow};
     const glm::vec3 leftAt = ToGlm(left.World().translate);
     const glm::vec3 rightAt = ToGlm(right.World().translate);
     std::array<std::string, 2> slots;
@@ -1759,14 +1782,20 @@ void LogWeaponHandsOnce(const uint32_t aFormId, const Rig& acRig, const RemotePo
         const glm::vec3 at = ToGlm(attach.World().translate);
         slots[slot] = fmt::format("{} {:.1f} units from the left hand and {:.1f} from the right", kAttachNames[slot], glm::distance(at, leftAt), glm::distance(at, rightAt));
     }
-    spdlog::info("VRBodySync: actor {:X} holds its weapons {}-handed: {}, {}", aFormId, acPose.LeftHanded ? "left" : "right", slots[1], slots[0]);
+    spdlog::info("VRBodySync: actor {:X} holds its weapons {}-handed: {}, {}; held: left hand {}, right hand {}", aFormId, acPose.LeftHanded ? "left" : "right", slots[1],
+                 slots[0], acPose.WeaponHeld[0] ? "yes" : "no", acPose.WeaponHeld[1] ? "yes" : "no");
 }
 
-// Puts the copy's hands where the owner's are; joint rotations alone leave them about 30 units off.
-// The arms differ in length, and VRIK places the owner's body relative to the root differently than the copy's animation.
-// The owner sends its hand positions relative to its root (VRPose hand offsets).
-// Shoulder and elbow are bent so each hand lands there (two-bone IK, elbow kept on the side it already bends to).
-// The hand then gets the owner's own orientation back.
+/**
+ * Put the copy's hands where the owner's are; joint rotations alone leave them about 30 units off.
+ * The arms differ in length, and VRIK places the owner's body relative to the root differently than the copy's animation.
+ * The owner sends its hand positions relative to its root (VRPose hand offsets).
+ * Shoulder and elbow are bent so each hand lands there (two-bone IK, elbow kept on the side it already bends to).
+ * The hand then gets the owner's own orientation back.
+ *
+ * @param acRig The copy's rig.
+ * @param acPose The owner's pose it was posed with.
+ */
 void ReachHands(const Rig& acRig, const RemotePose& acPose) noexcept
 {
     if (!acPose.HasHandCheck || !acRig.pRoot)
@@ -1789,51 +1818,25 @@ void ReachHands(const Rig& acRig, const RemotePose& acPose) noexcept
         if ((!upper.pNode && !upper.pEntry) || (!fore.pNode && !fore.pEntry) || (!hand.pNode && !hand.pEntry))
             continue;
 
-        const glm::vec3 target = rootAt + rootRotation * acPose.HandOffsets[arm.Side];
+        const glm::vec3 ownerHand = rootAt + rootRotation * acPose.HandOffsets[arm.Side];
         const glm::vec3 shoulder = ToGlm(upper.World().translate);
         const glm::vec3 elbow = ToGlm(fore.World().translate);
         const glm::vec3 wrist = ToGlm(hand.World().translate);
 
-        // Fine-tuning only: the owner's rotations already shape the arm, and what is left is arm length, a few units.
-        // A bigger gap means the two disagree about where the body is, and pulling that far folds the arm across the chest.
-        // Then the arm keeps the owner's pose untouched.
-        constexpr float cMaxCorrection = 15.f;
-        const float cGap = glm::distance(target, wrist);
-        if (!std::isfinite(cGap) || cGap > cMaxCorrection)
-            continue;
-        const float upperLength = glm::distance(shoulder, elbow);
-        const float foreLength = glm::distance(elbow, wrist);
-        const glm::vec3 toTarget = target - shoulder;
-        const float reach = glm::length(toTarget);
-        // A bad read, not a hand: further from the shoulder than two arm lengths, or not a number at all.
-        if (!std::isfinite(reach) || upperLength < 1.f || foreLength < 1.f || reach < 1.f || reach > 2.f * (upperLength + foreLength))
+        // The owner's rotations already shape the arm; what is left is arm length, and a body standing higher or lower than the owner's.
+        // Only so much of a bigger gap is closed (HandCorrection).
+        const glm::vec3 target = wrist + CopyRules::HandCorrection(ownerHand - wrist);
+        const auto cBend = ArmReach::Solve(shoulder, elbow, wrist, target, rootRotation * glm::vec3(0.f, 0.f, -1.f));
+        if (!cBend)
             continue;
 
-        const float clamped = glm::clamp(reach, std::fabs(upperLength - foreLength) + 0.5f, upperLength + foreLength - 0.5f);
-        const glm::vec3 along = toTarget / reach;
-
-        // The plane the arm bends in, from how it bends now; a straight arm bends downwards, as an elbow does.
-        glm::vec3 normal = glm::cross(elbow - shoulder, wrist - shoulder);
-        if (glm::dot(normal, normal) < 1e-4f)
-            normal = glm::cross(along, rootRotation * glm::vec3(0.f, 0.f, -1.f));
-        if (glm::dot(normal, normal) < 1e-6f)
-            continue;
-        glm::vec3 side = glm::normalize(glm::cross(glm::normalize(normal), along));
-        if (glm::dot(elbow - shoulder, side) < 0.f)
-            side = -side;
-
-        const float cosine = glm::clamp((upperLength * upperLength + clamped * clamped - foreLength * foreLength) / (2.f * upperLength * clamped), -1.f, 1.f);
-        const float sine = std::sqrt(std::max(0.f, 1.f - cosine * cosine));
-        const glm::vec3 elbowWanted = shoulder + upperLength * (cosine * along + sine * side);
-
-        TurnBone(acRig, arm.Upper, RotationBetween(glm::normalize(elbow - shoulder), glm::normalize(elbowWanted - shoulder)));
+        TurnBone(acRig, arm.Upper, RotationBetween(glm::normalize(elbow - shoulder), glm::normalize(cBend->Elbow - shoulder)));
 
         const glm::vec3 elbowNow = ToGlm(fore.World().translate);
         const glm::vec3 wristNow = ToGlm(hand.World().translate);
-        const glm::vec3 wristWanted = shoulder + clamped * along;
-        if (glm::distance(wristNow, elbowNow) < 1.f || glm::distance(wristWanted, elbowNow) < 1.f)
+        if (glm::distance(wristNow, elbowNow) < 1.f || glm::distance(cBend->Wrist, elbowNow) < 1.f)
             continue;
-        TurnBone(acRig, arm.Fore, RotationBetween(glm::normalize(wristNow - elbowNow), glm::normalize(wristWanted - elbowNow)));
+        TurnBone(acRig, arm.Fore, RotationBetween(glm::normalize(wristNow - elbowNow), glm::normalize(cBend->Wrist - elbowNow)));
 
         // The owner's own hand orientation, which the two turns above carried away.
         const glm::mat3 handWanted = rootRotation * glm::mat3_cast(acPose.Bones[arm.Hand]);
@@ -1939,6 +1942,84 @@ NiBoundRead ReadWorldBound(void* apObject, const glm::vec3& acGrip) noexcept
     out.Radius = radius;
     out.Valid = true;
     return out;
+}
+
+/**
+ * Where a node is, as GripDiag takes it.
+ *
+ * @param acTransform The node's world or local transform.
+ * @return The same, in glm's words.
+ */
+GripDiag::Frame FrameOf(const NiTransform& acTransform) noexcept
+{
+    return {ToGlm(acTransform.rotate), ToGlm(acTransform.translate), acTransform.scale};
+}
+
+/**
+ * The weapon's own node hanging under an attach node: the first child there that is not the scabbard.
+ *
+ * @param apAttach The attach node, "WEAPON" or "SHIELD".
+ * @return The node, or null when nothing hangs there.
+ */
+void* HeldWeaponNode(void* apAttach) noexcept
+{
+    void* pWeapon = nullptr;
+    ForEachChild(apAttach,
+                 [&pWeapon](void* apChild)
+                 {
+                     const char* pName = GetName(apChild);
+                     if (!pName || std::strcmp(pName, "Scb") == 0)
+                         return true;
+                     pWeapon = apChild;
+                     return false;
+                 });
+    return pWeapon;
+}
+
+/**
+ * TEMPORARY (GripDiag): describe the weapon hanging under an attach node.
+ *
+ * @param apAttach The attach node, "WEAPON" or "SHIELD".
+ * @param acHand The hand it is measured against.
+ * @param aOut The weapon and the hand.
+ * @return True when something hangs there.
+ */
+bool DescribeHeld(void* apAttach, const NiTransform& acHand, GripDiag::Held& aOut) noexcept
+{
+    void* pWeapon = HeldWeaponNode(apAttach);
+    if (!pWeapon)
+        return false;
+    const NiTransform& world = At<NiTransform>(pWeapon, kWorldOffset);
+    aOut.Hand = FrameOf(acHand);
+    aOut.Weapon = FrameOf(world);
+    aOut.WeaponOnAttach = FrameOf(At<NiTransform>(pWeapon, kLocalOffset));
+    aOut.Attach = FrameOf(At<NiTransform>(apAttach, kWorldOffset));
+    aOut.pName = GetName(pWeapon);
+    aOut.Radius = ReadWorldBound(pWeapon, ToGlm(world.translate)).Radius;
+    return true;
+}
+
+/**
+ * TEMPORARY (GripDiag): log each weapon PlaceWeapons has just put in a copy's hands, in the words of its owner's own line.
+ *
+ * @param aFormId The copy.
+ * @param acRig The copy's rig, its weapons placed.
+ * @param acPose The owner's pose, with the weapons last sent.
+ */
+void NoteCopyGrips(const uint32_t aFormId, const Rig& acRig, const RemotePose& acPose) noexcept
+{
+    if (!acPose.HasWeapons)
+        return;
+
+    for (size_t side = 0; side < 2; ++side)
+    {
+        const RigBone& attach = acRig.Attach[SlotHeldBy(side, acPose.LeftHanded)];
+        const RigBone& hand = acRig.Bones[side == 0 ? VRPose::kLeftHand : VRPose::kRightHand];
+        if (!acPose.WeaponHeld[side] || !attach.pNode || (!hand.pNode && !hand.pEntry))
+            continue;
+        if (GripDiag::Held held; DescribeHeld(attach.pNode, hand.World(), held))
+            GripDiag::NoteCopy(aFormId, side, held);
+    }
 }
 
 // What one actor holds, plus the hands themselves: a hand counts as a very short weapon.
@@ -3635,13 +3716,15 @@ struct Blade
 };
 
 // How far a weapon's blade reaches along its node's +Y.
-// Measured before anything of ours moves the node this frame, while its world transform still matches the game's bound.
+// MeasureBlade reads it from the node's bound, which only matches a node nothing of ours has moved: the local player's own.
+// A copy's weapon is posed elsewhere than where the game computed its bound, so its length comes from the form (MeasureCopyBlades).
 struct BladeExtent
 {
     void* pNode = nullptr; // the weapon's own node, hanging under WEAPON or SHIELD
     float Length = 0.f;
     float Radius = 0.f;
     float Along = 0.f;
+    float Scale = 1.f; // the size the lengths above are at: the node's when measured, 1 for a length from the form
 };
 
 // False for what is not held at one end and long along +Y: no bound, or one centred off that axis (a shield).
@@ -3657,14 +3740,16 @@ bool MeasureBlade(void* apNode, BladeExtent& aOut) noexcept
     const float along = glm::dot(bound.Centre - grip, axis / axisLength);
     if (!(along >= 0.4f * bound.Radius))
         return false;
-    aOut = BladeExtent{apNode, along + bound.Radius, bound.Radius, along};
+    aOut = BladeExtent{apNode, along + bound.Radius, bound.Radius, along, world.scale};
     return true;
 }
 
 Blade BladeAt(const BladeExtent& acExtent) noexcept
 {
     const NiTransform& world = At<NiTransform>(acExtent.pNode, kWorldOffset);
-    return Blade{ToGlm(world.translate), glm::normalize(ToGlm(world.rotate)[1]), acExtent.Length};
+    // A copy's weapon is measured at its body's size and then drawn at full size: the blade reaches as far as it is drawn.
+    const float cGrown = acExtent.Scale > 0.f ? world.scale / acExtent.Scale : 1.f;
+    return Blade{ToGlm(world.translate), glm::normalize(ToGlm(world.rotate)[1]), acExtent.Length * cGrown};
 }
 
 // Which side of his blade ours is on: the sign of our blade's direction against the plane through our grip and his blade.
@@ -3744,7 +3829,7 @@ bool BodyPelvisHeight(Actor* apActor, float& aHeight, glm::vec3& aPelvis) noexce
 }
 
 // The blade stop, after HandParries below; OnFrameEnd calls these.
-std::array<BladeExtent, 2> MeasureCopyBlades(const Rig& acRig) noexcept;
+std::array<BladeExtent, 2> MeasureCopyBlades(const Actor* apActor, const Rig& acRig) noexcept;
 void RecordCopyBlades(uint32_t aFormId, Actor* apActor, const std::array<BladeExtent, 2>& acExtents) noexcept;
 void StopLocalBlades(std::chrono::steady_clock::time_point aNow) noexcept;
 
@@ -4245,11 +4330,248 @@ PoseReplay::Writes KeepPosedTransforms(const Rig& acRig, void* apRoot, const boo
         for (const RigBone& below : acRig.AttachBelow[side])
             keep(below);
     }
-    ForEachBelowMagicNodes(acRig, [&keep](void* pObject) { keep(MakeRigBone(pObject, nullptr)); });
+    ForEachHeldObject(acRig, [&keep](void* pObject) { keep(MakeRigBone(pObject, nullptr)); });
     return writes;
 }
 } // namespace
 #endif
+
+namespace
+{
+/**
+ * Where one bone of a copy is now.
+ *
+ * @param acBone The bone.
+ * @return Its world position, or nothing when the skeleton lacks it.
+ */
+std::optional<glm::vec3> PlaceOf(const RigBone& acBone) noexcept
+{
+    return acBone.pNode || acBone.pEntry ? std::optional<glm::vec3>(ToGlm(acBone.World().translate)) : std::nullopt;
+}
+
+/**
+ * Keep the farther of a distance measured before and a new one.
+ *
+ * @param aFarthest The distance so far, in units; empty when nothing was measured.
+ * @param aDistance The new one; one that is not a number counts as infinitely far.
+ */
+void KeepFarthest(std::optional<float>& aFarthest, const float aDistance) noexcept
+{
+    const float cDistance = std::isfinite(aDistance) ? aDistance : std::numeric_limits<float>::infinity();
+    aFarthest = std::max(aFarthest.value_or(0.f), cDistance);
+}
+
+//! What a bone collapsed into its joint is measured as: 0 would read as a bone the skeleton lacks.
+constexpr float kLeastBoneLength = 0.01f;
+
+/**
+ * Measure the shape of a copy's body as posed: how far its bones are from where the game has it, and how long they are.
+ *
+ * @param aMeasures Farthest and Lengths are set.
+ * @param acRig The copy's rig.
+ * @param acActorAt Where the game has the copy.
+ */
+void MeasureCopyShape(CopyRules::Measures& aMeasures, const Rig& acRig, const glm::vec3& acActorAt) noexcept
+{
+    std::optional<float> farthest;
+    for (const RigBone& bone : acRig.Bones)
+        if (const auto cAt = PlaceOf(bone))
+            KeepFarthest(farthest, glm::distance(*cAt, acActorAt));
+    aMeasures.Farthest = farthest.value_or(0.f);
+
+    for (size_t i = 0; i < CopyRules::kSegments.size(); ++i)
+    {
+        const RigBone& from = acRig.Bones[CopyRules::kSegments[i].first];
+        const auto cFrom = PlaceOf(from);
+        const auto cTo = PlaceOf(acRig.Bones[CopyRules::kSegments[i].second]);
+        const float cScale = cFrom ? from.World().scale : 0.f;
+        if (cFrom && cTo && cScale > 0.f)
+            aMeasures.Lengths[i] = std::max(glm::distance(*cFrom, *cTo) / cScale, kLeastBoneLength);
+    }
+}
+
+/**
+ * Give the referee the bone lengths a copy must keep, read as the game animates it, before the first pose is written to its 3D.
+ *
+ * @param aFormId The copy.
+ * @param apRoot Its 3D root.
+ * @param acRig Its rig.
+ * @param acActorAt Where the game has the copy.
+ * @param aNow The time of this frame end.
+ * @param aBody True for a dead NPC's body: its lengths are taken as its ragdoll lies.
+ */
+void KeepShapeBeforePosing(const uint32_t aFormId, const void* apRoot, const Rig& acRig, const glm::vec3& acActorAt, const std::chrono::steady_clock::time_point aNow,
+                           const bool aBody) noexcept
+{
+    if (!CopyReferee::NeedsRest(aFormId, apRoot))
+        return;
+    CopyRules::Measures measures;
+    MeasureCopyShape(measures, acRig, acActorAt);
+    CopyReferee::KeepRest(aFormId, apRoot, measures.Lengths, aNow, aBody);
+}
+
+/**
+ * Measure how far a copy's hands are from where its owner has them.
+ *
+ * @param aMeasures HandError is set when the owner sent where its hands are.
+ * @param acRig The copy's rig.
+ * @param acPose The owner's pose it was posed with.
+ * @param apRoot The copy's 3D root.
+ */
+void MeasureCopyHands(CopyRules::Measures& aMeasures, const Rig& acRig, const RemotePose& acPose, void* apRoot) noexcept
+{
+    if (!acPose.HasHandCheck)
+        return;
+    const NiTransform& rootWorld = At<NiTransform>(apRoot, kWorldOffset);
+    const glm::mat3 inverseRoot = glm::transpose(ToGlm(rootWorld.rotate));
+    const glm::vec3 rootAt = ToGlm(rootWorld.translate);
+
+    // Without leg trackers the copy stands as its own animation does, so its owner's crouch or seat lowers only the owner's hips.
+    const auto cHips = PlaceOf(acRig.Bones[VRPose::kPelvis]);
+    const float cHipsBelow = !acPose.HasLegs && acPose.HasHips && cHips ? (inverseRoot * (*cHips - rootAt)).z - acPose.HipOffset.z : 0.f;
+
+    for (size_t side = 0; side < 2; ++side)
+        if (const auto cHand = PlaceOf(acRig.Bones[side == 0 ? VRPose::kLeftHand : VRPose::kRightHand]))
+            KeepFarthest(aMeasures.HandError, CopyRules::HandErrorOf(inverseRoot * (*cHand - rootAt), acPose.HandOffsets[side], cHipsBelow));
+}
+
+/**
+ * Measure how far a copy's readied spells are from the hands they are in: the magic node and the spell's art hung on it.
+ *
+ * @param aMeasures SpellFromHand is set for a hand with something hung on its magic node.
+ * @param acRig The copy's rig.
+ */
+void MeasureCopySpells(CopyRules::Measures& aMeasures, const Rig& acRig) noexcept
+{
+    for (size_t side = 0; side < 2; ++side)
+    {
+        void* pMagic = acRig.Magic[side].pNode;
+        const auto cHand = PlaceOf(acRig.Bones[side == 0 ? VRPose::kLeftHand : VRPose::kRightHand]);
+        if (!pMagic || !cHand || (ChildFingerprintOf(AsNode(pMagic)) & 0xFFFF) == 0)
+            continue;
+        KeepFarthest(aMeasures.SpellFromHand, glm::distance(ToGlm(At<NiTransform>(pMagic, kWorldOffset).translate), *cHand));
+        ForEachChild(pMagic, [&aMeasures, &cHand](void* pArt) {
+            if (!IsParticleSystem(pArt))
+                KeepFarthest(aMeasures.SpellFromHand, glm::distance(ToGlm(At<NiTransform>(pArt, kWorldOffset).translate), *cHand));
+        });
+    }
+}
+
+/**
+ * Measure how far what a copy's weapon hands hold is drawn from where its own parent holds it, 30 units up from the grip so a turned blade counts too.
+ *
+ * @param aMeasures WeaponLoose is set for an attach node with something below it.
+ * @param acRig The copy's rig.
+ */
+void MeasureCopyWeaponMounts(CopyRules::Measures& aMeasures, const Rig& acRig) noexcept
+{
+    const auto cUpTheBlade = [](const NiTransform& acWorld) { return ToGlm(acWorld.translate) + ToGlm(acWorld.rotate) * glm::vec3(0.f, 30.f * acWorld.scale, 0.f); };
+    for (const RigBone& attach : acRig.Attach)
+    {
+        if (!attach.pNode)
+            continue;
+        VisitBelow(attach.pNode, 256, [&aMeasures, &cUpTheBlade](void* pObject) {
+            void* pParent = At<void*>(pObject, kParentOffset);
+            if (pParent && !IsParticleSystem(pObject))
+                KeepFarthest(aMeasures.WeaponLoose, glm::distance(cUpTheBlade(At<NiTransform>(pObject, kWorldOffset)),
+                                                                  cUpTheBlade(WorldFromLocal(At<NiTransform>(pParent, kWorldOffset), At<NiTransform>(pObject, kLocalOffset)))));
+            return true;
+        });
+    }
+}
+
+/**
+ * Measure a copy's weapons against what its owner holds: whether each hand the owner holds something in shows something, how far it is from the hand,
+ * and whether the copy's game has the weapon drawn.
+ *
+ * @param aMeasures Missing and WeaponFromHand are set for the hands the owner holds something in, NotDrawn for the right slot's hand.
+ * @param acRig The copy's rig.
+ * @param acPose The owner's pose it was posed with.
+ * @param aDrawn Whether the copy's own state has its weapon drawn.
+ */
+void MeasureCopyWeapons(CopyRules::Measures& aMeasures, const Rig& acRig, const RemotePose& acPose, const bool aDrawn) noexcept
+{
+    if (!acPose.HasWeapons)
+        return;
+    for (size_t side = 0; side < 2; ++side)
+    {
+        const size_t cSlot = SlotHeldBy(side, acPose.LeftHanded);
+        // A torch is in the left slot's hand with nothing drawn, so only the right slot's hand says the owner has drawn.
+        constexpr size_t cRightSlot = 1;
+        if (cSlot == cRightSlot)
+            aMeasures.NotDrawn = acPose.WeaponHeld[side] && !aDrawn;
+        const RigBone& attach = acRig.Attach[cSlot];
+        const auto cHand = PlaceOf(acRig.Bones[side == 0 ? VRPose::kLeftHand : VRPose::kRightHand]);
+        if (!acPose.WeaponHeld[side] || !attach.pNode || !cHand)
+            continue;
+        const bool cEmpty = (ChildFingerprintOf(AsNode(attach.pNode)) & 0xFFFF) == 0;
+        aMeasures.Missing = aMeasures.Missing.value_or(false) || cEmpty;
+        if (!cEmpty)
+            KeepFarthest(aMeasures.WeaponFromHand, glm::distance(ToGlm(attach.World().translate), *cHand));
+    }
+}
+
+/**
+ * Measure a remote player's copy as this frame end draws it, and have the referee judge it (CopyReferee::Judge).
+ * A copy knocked into its ragdoll is the physics' and is not judged.
+ *
+ * @param aFormId The copy.
+ * @param apActor The copy.
+ * @param apRoot Its 3D root.
+ * @param acRig Its rig.
+ * @param acPose The owner's pose it was posed with.
+ * @param aNow The time of this frame end.
+ */
+void JudgeDrawnCopy(const uint32_t aFormId, Actor* apActor, void* apRoot, const Rig& acRig, const RemotePose& acPose, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    if (apActor->actorState.IsInKnockRagdoll())
+        return;
+    CopyRules::Measures measures;
+    MeasureCopyShape(measures, acRig, glm::vec3(apActor->position.x, apActor->position.y, apActor->position.z));
+    MeasureCopyHands(measures, acRig, acPose, apRoot);
+    MeasureCopySpells(measures, acRig);
+    MeasureCopyWeapons(measures, acRig, acPose, apActor->actorState.IsWeaponFullyDrawn());
+    MeasureCopyWeaponMounts(measures, acRig);
+    if (acPose.HasScale && acRig.SkeletonRoot.pNode && acPose.RootScale > 0.f)
+        measures.SizeRatio = At<NiTransform>(acRig.SkeletonRoot.pNode, kWorldOffset).scale / acPose.RootScale;
+    CopyReferee::Judge(aFormId, apRoot, measures, aNow);
+}
+
+/**
+ * Have the referee judge a copy that is not posed because a bone of it cannot be drawn: it is invisible or torn.
+ *
+ * @param aFormId The copy.
+ * @param apRoot Its 3D root.
+ * @param aNow The time of this frame end.
+ * @param aBody True for a dead NPC's body.
+ */
+void JudgeUndrawableCopy(const uint32_t aFormId, void* apRoot, const std::chrono::steady_clock::time_point aNow, const bool aBody) noexcept
+{
+    CopyRules::Measures measures;
+    measures.Farthest = std::numeric_limits<float>::infinity();
+    CopyReferee::Judge(aFormId, apRoot, measures, aNow, aBody);
+}
+
+/**
+ * Judge a dead NPC's body that another game is moving, as this frame end draws it: in one piece, where its owner has it, its bones their length.
+ *
+ * @param aFormId The body.
+ * @param apActor The body.
+ * @param apRoot Its 3D root.
+ * @param acRig Its rig.
+ * @param acPose The owner's pose it was posed with.
+ * @param aNow The time of this frame end.
+ */
+void JudgeDrawnBody(const uint32_t aFormId, const Actor* apActor, void* apRoot, const Rig& acRig, const RemotePose& acPose,
+                    const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    const bool cOwnerSaysWhere = acPose.HasRootPosition && IsFiniteVector(acPose.RootPosition);
+    const glm::vec3 cOwnerAt = cOwnerSaysWhere ? acPose.RootPosition : glm::vec3(apActor->position.x, apActor->position.y, apActor->position.z);
+    CopyRules::Measures measures;
+    MeasureCopyShape(measures, acRig, cOwnerAt);
+    CopyReferee::Judge(aFormId, apRoot, measures, aNow, true);
+}
+} // namespace
 
 void OnFrameEnd() noexcept
 {
@@ -4562,6 +4884,9 @@ void OnFrameEnd() noexcept
             whyNotPosed("a bone the renderer cannot use");
             if (pCount)
                 ++pCount->Unusable;
+            // A copy knocked into its ragdoll is the physics' and is not judged (JudgeDrawnCopy).
+            if (isBody || (pCount && !pActor->actorState.IsInKnockRagdoll()))
+                JudgeUndrawableCopy(formId, pRoot, now, isBody);
             continue;
         }
 
@@ -4582,6 +4907,11 @@ void OnFrameEnd() noexcept
                 LegLocalDiag::Note(pActor, calf.pNode ? &At<NiTransform>(calf.pNode, kLocalOffset) : nullptr,
                                    calf.pEntry ? reinterpret_cast<const NiTransform*>(calf.pEntry + kBoneEntryLocal) : nullptr, pActor->position.x, pActor->position.y);
         }
+
+        // A player copy knocked into its ragdoll keeps lengths that are not the ones it stands with; a dead body keeps its ragdoll's.
+        const bool cStandingCopy = !pActor->actorState.IsInKnockRagdoll() && pActor->GetExtension() && pActor->GetExtension()->IsRemotePlayer();
+        if (isBody || cStandingCopy)
+            KeepShapeBeforePosing(formId, pRoot, rig, glm::vec3(pActor->position.x, pActor->position.y, pActor->position.z), now, isBody);
 
         // Its place for this frame, kept by the interpolation, is given now, so the pose below is the last thing written to it before it is drawn.
         PosedCopyPlacement::GiveKeptPlace(pActor);
@@ -4647,7 +4977,7 @@ void OnFrameEnd() noexcept
         }
 
 #ifdef SKYRIMVR
-        const std::array<BladeExtent, 2> bladeExtents = MeasureCopyBlades(rig);
+        const std::array<BladeExtent, 2> bladeExtents = MeasureCopyBlades(pActor, rig);
 #endif
         PoseActor(rig, pose, worldOffset);
         if (pCount)
@@ -4680,13 +5010,14 @@ void OnFrameEnd() noexcept
         switchCount.Posed = true;
         ReachHands(rig, pose);
         PlaceWeapons(rig, pose);
-        PlaceBelowMagicNodes(rig);
+        PlaceHeldObjects(rig);
 #ifdef SKYRIMVR
         // The pose as drawn, kept once the arrows are placed, for the game's update that would otherwise undo it while the next frame is drawn.
         // A body moved by its owner is placed here at the owner's spot, not where the game has it: its pose stays where it was drawn.
         posesKeptLast.Posed.emplace_back(formId, pRoot, !pose.HasRootPosition);
 #endif
         LogWeaponHandsOnce(formId, rig, pose);
+        NoteCopyGrips(formId, rig, pose);
         // The weapons' physics bodies, blade contact and the drawn pose for the hit rule exist only in VR builds.
 #ifdef SKYRIMVR
         LogPhysicsOnce(formId, rig);
@@ -4708,13 +5039,18 @@ void OnFrameEnd() noexcept
                 const glm::mat3 axes = ToGlm(weapon.rotate);
                 const RigBone& rightHand = rig.Bones[VRPose::kRightHand];
                 const float cFromHand = rightHand.pNode || rightHand.pEntry ? glm::distance(ToGlm(weapon.translate), ToGlm(rightHand.World().translate)) : -1.f;
+                float blade = 0.f;
+#ifdef SKYRIMVR
+                if (bladeExtents[1].pNode)
+                    blade = BladeAt(bladeExtents[1]).Length;
+#endif
                 std::string below;
                 ForEachChild(rig.Attach[1].pNode, [&below](void* pChild) {
                     const char* pName = GetName(pChild);
                     below += fmt::format("{}'{}'", below.empty() ? "" : ", ", pName ? pName : "");
                 });
-                spdlog::info("PhysicsProbe: actor {:X} right weapon drawn at ({:.1f}); its x axis ({:.2f}), y ({:.2f}), z ({:.2f}); {:.0f} from the right hand, below it now: {}",
-                             formId, weapon.translate, axes[0], axes[1], axes[2], cFromHand, below.empty() ? "nothing" : below);
+                spdlog::info("PhysicsProbe: actor {:X} right weapon drawn at ({:.1f}); its x axis ({:.2f}), y ({:.2f}), z ({:.2f}); its blade reaches {:.0f}; {:.0f} from the right hand, below it now: {}",
+                             formId, weapon.translate, axes[0], axes[1], axes[2], blade, cFromHand, below.empty() ? "nothing" : below);
             }
         }
 #ifdef SKYRIMVR
@@ -4744,6 +5080,10 @@ void OnFrameEnd() noexcept
 #ifdef SKYRIMVR
         LogSpellArt(formId, rig, now);
 #endif
+        if (isBody)
+            JudgeDrawnBody(formId, pActor, pRoot, rig, pose, now);
+        else if (pActor->GetExtension() && pActor->GetExtension()->IsRemotePlayer())
+            JudgeDrawnCopy(formId, pActor, pRoot, rig, pose, now);
     }
 
 #ifdef SKYRIMVR
@@ -5099,14 +5439,39 @@ const char* WhyNotTouching(const Blade& acOurs, const Blade& acHis, const float 
     return nullptr;
 }
 
-std::array<BladeExtent, 2> MeasureCopyBlades(const Rig& acRig) noexcept
+/**
+ * The blades of a copy's two weapons, by slot: each as long as its weapon's form says, along the node that draws it.
+ * A weapon whose form has no box is measured from its node's bound, as is what is no weapon (a torch).
+ *
+ * @param apActor The copy, whose equipped weapons say how long they are.
+ * @param acRig Its rig.
+ * @return The extents; one with no node for a slot without a blade.
+ */
+std::array<BladeExtent, 2> MeasureCopyBlades(const Actor* apActor, const Rig& acRig) noexcept
 {
     std::array<BladeExtent, 2> extents{};
     for (size_t side = 0; side < 2; ++side)
-        if (void* pAttach = acRig.Attach[side].pNode)
-            for (const RigBone& below : acRig.AttachBelow[side])
-                if (below.pNode && At<void*>(below.pNode, kParentOffset) == pAttach && MeasureBlade(below.pNode, extents[side]))
-                    break;
+    {
+        void* pAttach = acRig.Attach[side].pNode;
+        void* pWeapon = pAttach ? HeldWeaponNode(pAttach) : nullptr;
+        if (!pWeapon)
+            continue;
+        const TESForm* pForm = apActor->GetEquippedWeapon(static_cast<uint32_t>(side));
+        if (pForm && pForm->formType == FormType::Weapon)
+        {
+            const auto* pBox = static_cast<const TESBoundObject*>(pForm);
+            const auto cCorner = [](const TESBoundObject::Bound& acBound) {
+                return BladeLength::Corner{static_cast<int16_t>(acBound.x), static_cast<int16_t>(acBound.y), static_cast<int16_t>(acBound.z)};
+            };
+            if (BladeLength::HasBox(cCorner(pBox->upper), cCorner(pBox->lower)))
+            {
+                if (const auto cLength = BladeLength::Of(cCorner(pBox->upper), cCorner(pBox->lower)))
+                    extents[side] = BladeExtent{pWeapon, *cLength, 0.f, 0.f, 1.f};
+                continue;
+            }
+        }
+        MeasureBlade(pWeapon, extents[side]);
+    }
     return extents;
 }
 
@@ -6127,6 +6492,14 @@ void CaptureWeapons(PlayerCharacter* apPlayer, void* apRoot, const BoneNodes& ac
         held[side] = true;
         rotation[side] = glm::normalize(glm::quat_cast(inverseHand * gripRotation));
         offset[side] = at;
+
+        // TEMPORARY (GripDiag): the owner's half of the comparison with the copy's line.
+        if (GripDiag::Held own; DescribeHeld(found.pAttach, hand, own))
+        {
+            void* pFirstHand = FirstPersonHand(apPlayer, side);
+            const GripDiag::Frame cFirst = pFirstHand ? FrameOf(At<NiTransform>(pFirstHand, kWorldOffset)) : GripDiag::Frame{};
+            GripDiag::NoteOwn(side, own, pFirstHand ? &cFirst : nullptr);
+        }
     }
 
     // Sent when the grip changes or every kKeptFieldsResend, like the fingers; the receiver keeps the last.

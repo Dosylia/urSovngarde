@@ -1,5 +1,8 @@
 # A left-handed player's copy holds the sword and the shield in the hands the player holds them in.
 #
+# The hand targets here are places a real arm cannot reach, so the copy's hands are not where the owner has them.
+# referee allows: hands
+#
 #   python Tools\VR\live-check.py live-weapon-grip-left
 #
 # The rig's game must run left-handed: start it with "headless.ps1 up -LeftHanded", which "down" undoes.
@@ -43,6 +46,10 @@ log CHECK node player 1p:SHIELD at 3p:rhand not 3p:lhand
 wait 6
 
 handtargets -15 15 70 15 20 80
+additem 12EB7 1
+additem 12EB6 1
+equip 12EB7
+equip 12EB6 left
 log -- recording the player's stream for 12 s
 capture other 12
 wait 1

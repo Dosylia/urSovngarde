@@ -5,6 +5,7 @@
 #include <Events/DisconnectedEvent.h>
 #include <Events/PartyJoinedEvent.h>
 #include <Events/PartyLeftEvent.h>
+#include <Events/PartyLeadChangedEvent.h>
 
 #include <Messages/RequestWeatherChange.h>
 #include <Messages/NotifyWeatherChange.h>
@@ -21,6 +22,7 @@ WeatherService::WeatherService(World& aWorld, TransportService& aTransport, entt
     m_disconnectConnection = aDispatcher.sink<DisconnectedEvent>().connect<&WeatherService::OnDisconnected>(this);
     m_partyJoinedConnection = aDispatcher.sink<PartyJoinedEvent>().connect<&WeatherService::OnPartyJoinedEvent>(this);
     m_partyLeftConnection = aDispatcher.sink<PartyLeftEvent>().connect<&WeatherService::OnPartyLeftEvent>(this);
+    m_partyLeadChangedConnection = aDispatcher.sink<PartyLeadChangedEvent>().connect<&WeatherService::OnPartyLeadChanged>(this);
     m_playerAddedConnection = m_world.on_destroy<WaitingFor3D>().connect<&WeatherService::OnWaitingFor3DRemoved>(this);
     m_playerRemovedConnection = m_world.on_destroy<PlayerComponent>().connect<&WeatherService::OnPlayerComponentRemoved>(this);
     m_weatherChangeConnection = aDispatcher.sink<NotifyWeatherChange>().connect<&WeatherService::OnWeatherChange>(this);
@@ -93,6 +95,23 @@ void WeatherService::OnPartyJoinedEvent(const PartyJoinedEvent& acEvent) noexcep
 void WeatherService::OnPartyLeftEvent(const PartyLeftEvent& acEvent) noexcept
 {
     ToggleGameWeatherSystem(true);
+}
+
+/**
+ * Follow the weather of whoever leads now.
+ * The new leader's own weather runs again and is sent to the party.
+ * Everyone else asks for the party's weather while the new leader is near, and runs their own otherwise.
+ *
+ * @param acEvent The lead passing to another player.
+ */
+void WeatherService::OnPartyLeadChanged(const PartyLeadChangedEvent& acEvent) noexcept
+{
+    bool cLeaderNear = false;
+    const auto view = m_world.view<PlayerComponent>();
+    for (const auto entity : view)
+        cLeaderNear = cLeaderNear || view.get<PlayerComponent>(entity).Id == m_world.GetPartyService().GetLeaderPlayerId();
+
+    ToggleGameWeatherSystem(acEvent.IsLeader || !cLeaderNear);
 }
 
 // TODO: OnPlayerComponentAdded() instead? Does PlayerComponent exist already by then?

@@ -28,6 +28,65 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
 
+- [ ] **A left-handed player's sword jumped to their copy's right hand once they stood still. Fixed, rig-tested, not seen in play.**
+  Whether a weapon's grip could be reached was measured from the skeleton's attach node, which a left-handed sword shares with the shield, and the game's animation can move it far from the hand (52 units on the rig).
+  It is measured from the hand now.
+  Rig: `live-weapon-grip-left` red on the build before, green with the fix.
+  Play check: a left-handed player draws and stands still for half a minute; the sword stays in the left hand on the other screen.
+  Untested on MGO's XPMSE skeleton.
+- [ ] **A new party leader kept the old leader's weather for good. Fixed, rig-tested, not seen in play.**
+  A member's game forces the leader's weather over its own, and nothing let it go when that member became leader, so it never changed again for the whole party.
+  Rig: `live-weather-lead` red on the build before, green with the fix.
+  Play check: the leader hands over the lead; the weather goes on changing for both.
+- [ ] **A copy that comes with its sword drawn stays half-drawn (rig, 2026-12-18; broke with 347e056a). Fixed, rig-tested, not seen in play.**
+  Since `CopySheatheGuard`, the second pass of a draw found the copy already drawn and forced it again, which left it in "wantToDraw" for good: the sword was in the hand, but blade stop and clashes did nothing against it (`live-blade` failed three times in three).
+  Now a copy drawn by the second pass is left as it is.
+  Play check: draw your sword, then walk up to the other player from out of view; their sword stops on yours. Log: `Weapon of player copy X already drawn, left as it is (second pass)`.
+- [ ] **Four small faults found by reading the code (2026-12-18). Fixed; only the first has a unit test, none seen in play.**
+  `/settime` with a minute of 59 moved the clock to the next hour.
+  `/kick` removed a player who was in another party than the leader's.
+  A chat message from a player with no character yet was handled as if they had one (server).
+  A leader who handed leadership over kept starting road encounters.
+- [ ] **On MGO's skeleton (XPMSE), the other player slid and walked oddly. Fixed, rig-tested on MGO, not seen in play since.**
+  The walk animation's rebuild switched itself off: XPMSE and other skeleton mods put helper bones between the bones, and the rebuild took them for something outside the skeleton.
+  The legs were then left as the last pose was drawn while the body travelled. In play, 2026-12-19, both games logged `the walk animation's rebuild is off` at the start.
+  Rig: `live-copy-walk-posed` on MGO red before (a drawn foot moved 1 to 3 units while the copy travelled 250), and it now checks the drawn legs, not the game's animation.
+  Play check: walk and run beside each other; the other player's legs step. Log: no `rebuild is off` line.
+- [ ] **The other player's drawn sword sat wrong in their hand. Fixed, rig-tested, not seen in play since.**
+  The pose moved the node that holds the weapon and left the weapon's model where the walk animation had it: on the rig's MGO, 22 units and about 30 degrees off the owner's grip.
+  Everything below the holder is now placed from it, and the referee has a rule for it (`weapon-loose`).
+  Rig: `live-weapon-grip` now compares the client's `GripDiag` lines; after the fix the copy's sword reads the same place and angle as the owner's own.
+  It was also drawn at the body's size (15% small on the rig's character); it is drawn at full size now, as its owner sees it, and its blade contact reaches as far.
+  The copy's blade length now comes from the weapon's own data; it was read from a box that did not match where the copy's sword was drawn.
+  The weapon's physics body, what a hand or an object bumps into, keeps the body's size.
+  Play check: each draws a sword and compares. Log: `GripDiag` lines, temporary, own and copy in the same words.
+- [!] **From play on MGO, 2026-12-19: three things not fixed.**
+  After sleeping, one player's copy stayed about 270 units from where its owner had it for 14 s (`broke hands: 261.02`); the walk fix above may or may not change it.
+  After waking, a body looked bent out of shape (screenshot); the referee read nothing wrong then. Not reproduced.
+  Parts of a held spell's effect were off the hand. Not reproduced.
+  The other player's game crashed in RaceMenu's skee64.dll, called from OBody, on an Imperial soldier in the intro; nothing of ours is on that stack.
+- [!] **A copy that jumps a long way can stay drawn where it was (rig, 2026-12-19; not seen in play as such; cause unknown).**
+  `live-capture-file` made the bot's copy jump about 1,400 units; the game had it at the new place, and for ten seconds or more its body was drawn at the old one.
+  Twice in three runs with a long jump. Probably older than this build, not proven.
+  Log: `Referee: copy X broke intact: 1337 (limit 500)`, then `hands -- owner` with the copy's hands over 1,000 units off.
+- [ ] **A party member who became leader did not take over the NPCs around them. Fixed, not tested on the rig, not seen in play.**
+  Only joining a party as leader claimed them.
+  The claims now also follow a lead taken over, 3 s later, so a leader who left has had its NPCs handed on first.
+  Play check: the leader hands over the lead near a fight or a walking NPC; the NPCs keep moving and can be hurt as before.
+- [ ] **A crafted network message could take the server down or run it out of memory. Fixed, unit-tested.**
+  A faction count over the limit threw out of a reader that must not throw, and inventory and actor value lists had no limit at all.
+  Such a message is now dropped whole.
+- [ ] **The other player's hands stayed well below where they were, when their copy did not crouch with them. Fixed, rig-tested, not seen in play.**
+  The copy's arm was bent to the owner's hand only when the gap was 15 units or less in any direction.
+  Now that much of any gap is closed: up to 30 units in height and 15 sideways, so a wider gap never makes the arm jump or move the wrong way.
+  Rig: `live-hand-height` red on the build before (hands 19 units off), green with the fix (0.0).
+  Untested on MGO's XPMSE skeleton.
+  Play check: player 1 crouches or stands tall with a hand out; on the other screen the hand is at the same height.
+- [ ] **A copy left waiting to sheathe kept the next weapon on its hip. Fixed, rig-tested, not seen in play.**
+  A forced sheathe starts no animation on a copy, so it could wait for good, and the owner's next draw was never applied.
+  The draw now ends the wait.
+  Rig: the long two-player script `live-journey`, sword step (failed before, the sword hung in its sheath for 40 s).
+  Log: `Weapon of player copy X set drawn (first pass); the game went from wantToSheathe to drawn`.
 - [ ] **Quest scenes stop in one player's game when an NPC of theirs is run by the other (T-135; play 2026-12-19, Helgen with Alternate Perspective). Fixed in 526ef46 (client and server, a protocol change: every player and the server need it), not seen in play.**
   A scene's phase without conditions waits for its NPCs' packages, and a package ends only in the game that runs the NPC; in the other game the scene stood there for good. Helgen stopped at stage 70: the inn scene 8A2000FA never ended, so Matlara never came free for the next scene (CD68E). In the tower, scene D0594 stood in phase 16 in player 2's game.
   Now the game that runs the NPC says when its package is done, and the others go on (`SceneService`). Unit test `[scene-sync]`; rig on MGO, 2026-12-19: `live-scene-sync` ok (a scene stands 45 s on an NPC the bot runs, then goes on and ends) and `live-scene-sync-owner` ok (this game runs the NPC and tells the party).
@@ -321,6 +380,17 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 `logs/process-end.log` if a game vanishes.
 
 ### Reported or changed from 2026-11-02
+- [ ] **Copies are checked all the time by a referee, and every rig script fails when it reports a break (rig only).**
+  Each frame a posed player copy is measured: all bones near its actor, bone lengths, size, hands where its owner has them, spell and weapon at the hand, a held weapon present and drawn.
+  Log: `Referee: copy X broke <rule>: value (limit)`; a script that breaks a rule on purpose says `# referee allows: <rule>` in its header.
+  The bot now draws when the pose it replays holds a weapon, and claims a weapon only in a hand it equipped one in.
+  Each rig script now leaves the player's hands as it found them: a bow left equipped by one failed the two after it, and a drawn sword the walk test.
+  A dead body another game is dragging is measured too (in one piece, where its owner has it, bone lengths): `Referee: body X ...`, rig `live-body-judged`.
+  A bow or a left-hand weapon missing from the copy's hand fails a run (`live-offhand-bow`).
+  A fault that comes and goes faster than every half second counts as staying.
+  Not covered yet: living NPC copies, what other actors and the world look like, and anything the game undoes after the pose is written.
+  A script that plays the player back to a copy that is never posed is now reported invalid instead of passing.
+  A headset or hand held by one script is let go when it ends, and the bot no longer reports outdoor grid squares while indoors (its copy was removed right after it appeared).
 - [!] **A potion or poison brewed in one player's game did not exist in the others** (T-270). Changed in build v1.9.83-25-gb660d696-dirty.c414e1e, a protocol change (e6120af7: every player and the server need it); rig and bots only, not seen in play.
       A brewed potion or poison has a form id only its own game has, so another game could not find it (`which this game does not have`, `Object to add not found`) and a poisoned weapon arrived clean.
       An item now carries the brew's effects (`Inventory::Entry::BrewedPotion` and `BrewedPoison`, base `FFFFFFFF:0`), and the other game makes the same brew with the game's own manager of player-made items, which hands back one it already has.
@@ -444,7 +514,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
         Hands were within 0.4 units of the held pose in the first half second after closing, so nothing waits for the body to settle. The rig has no real VR arms.
       - Left alone: the skills and map menus still send no pose, so the copy plays its animation there.
       - Open, cause unknown, not a menu: the copy's hand can jump 12 to 18 units at any time on the rig, menu shut or held (2 and 5 of about 22 samples shut on two runs of the fixed build, 1 of 22 unfixed).
-        `ReachHands` corrects at most 15 units, so a body that sways across that limit may flip between corrected and not. Not seen in play as such.
+        `ReachHands` corrected at most 15 units, so a body that swayed across that limit could flip between corrected and not. Not seen in play as such.
+        Changed 2026-12-19: see "The other player's hands stayed well below where they were" at the top.
 - [!] **An NPC taken over while it walks** (play session 2026-10-31 07:55 on c382599; again 2026-11-15 15:55, Ahlam 1A6A5 on player 1)
       - 2026-11-15/16, two real games on player 2's PC (toolbox `tools/two-games-takeover.py`, measured by legs against travel): about 1 in 5 NPCs
         gained mid-walk whose new AI walks them on slides on the new owner's screen; NPCs a game ran from the start never slid (about 25).
@@ -717,6 +788,12 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 ## Open work
 
 ### Reported or changed from 2026-11-02
+- [ ] **After a player loaded a save while connected, the server still listed their old inventory. Fixed, rig-tested, not seen in play.**
+      The client sends only changes, and a load sends none, so a copy of that player built afterwards could carry items the save does not have.
+      After a load the game now sends everything the player carries, and the server replaces its list with it.
+      This is a protocol change: the server and every player need the new build.
+      Rig: `live-load-inventory`; the old build fails it (the server was never told the item was gone).
+      Log: `Loaded a save: sent the server the N entries the player carries`; server: `loaded a save: inventory list replaced`.
 - [ ] **Two drop findings from the rig, cause unknown** (seen 2026-12-04 while testing T-270, not reported in play).
       A stack another player dropped arrives as one: the bot drops two plain potions of minor healing as one item (`dropitem 3EADD 2`), the game logs `DroppedItem: placed N (3EADD x2)` and sends the pick-up with count 2, yet the player holds 1 (`GetItemCount`). Two brewed potions the same.
       A scripted `DropObject` of a weapon with a brewed poison reached the bot without its poison, while the pick-up of the same dagger carried it; a player's own drop from the inventory was not checked.

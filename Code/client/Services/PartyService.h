@@ -46,6 +46,12 @@ protected:
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
     void OnDisconnected(const DisconnectedEvent& acEvent) noexcept;
     void OnPlayerList(const NotifyPlayerList& acPlayerList) noexcept;
+    /**
+     * Take the party's members and leader as the server has them now.
+     * A lead that changed hands is announced (PartyLeadChangedEvent), and road encounters follow it.
+     *
+     * @param acPartyInfo The party as the server has it.
+     */
     void OnPartyInfo(const NotifyPartyInfo& acPartyInfo) noexcept;
     void OnPartyInvite(const NotifyPartyInvite& acPartyInvite) noexcept;
     void OnPartyJoined(const NotifyPartyJoined& acPartyJoined) noexcept;

@@ -21,7 +21,10 @@ public:
 
 protected:
     /**
-     * @brief Applies regex on chat message and relays it to other clients.
+     * Relay a chat message to those it is for, unless a script stops it.
+     * A player with no character yet is not heard, as chat scripts are given the character; this is logged.
+     *
+     * @param acMessage The message and who sent it.
      */
     void HandleChatMessage(const PacketEvent<SendChatMessageRequest>& acMessage) const noexcept;
     void HandlePlayerJoin(const PlayerEnterWorldEvent& acEvent) const noexcept;

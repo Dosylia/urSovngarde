@@ -39,3 +39,4 @@ log REQUIRE logged ReferenceEnable: (dead )?A2C94 \(base A2C8E
 log CHECK ref A2C94 enabled
 log CHECK logged ReferenceEnable: dead A2C94 \(base A2C8E\) left on here
 log CHECK game alive
+log done

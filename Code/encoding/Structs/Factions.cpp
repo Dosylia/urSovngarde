@@ -1,6 +1,6 @@
 #include <Structs/Factions.h>
 #include <TiltedCore/Serialization.hpp>
-#include <stdexcept>
+#include <DecodeGuard.h>
 
 using TiltedPhoques::Serialization;
 
@@ -34,21 +34,18 @@ void Factions::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
 
 void Factions::Deserialize(TiltedPhoques::Buffer::Reader& aReader)
 {
-    auto npcCount = Serialization::ReadVarInt(aReader);
-    if (npcCount > 0x1FF)
-        throw std::runtime_error("Too many NPC factions received !");
+    const uint64_t cNpcCount = Serialization::ReadVarInt(aReader);
+    if (!DecodeGuard::Within(cNpcCount, 0x1FF))
+        return;
 
-    NpcFactions.resize(npcCount);
+    NpcFactions.resize(cNpcCount);
     for (auto& entry : NpcFactions)
     {
         entry.Deserialize(aReader);
     }
 
-    auto extraCount = Serialization::ReadVarInt(aReader) & 0x1FF;
-    if (extraCount > 0x1FF)
-        throw std::runtime_error("Too many extra factions received !");
-
-    ExtraFactions.resize(extraCount);
+    const uint64_t cExtraCount = Serialization::ReadVarInt(aReader) & 0x1FF;
+    ExtraFactions.resize(cExtraCount);
     for (auto& entry : ExtraFactions)
     {
         entry.Deserialize(aReader);

@@ -290,6 +290,11 @@ private:
     void UseEmptyBody() noexcept;
     void Assign() noexcept;
     void SendCellEntry() noexcept;
+    /**
+     * Whether the bot stands in an interior: it has a real cell and no worldspace.
+     * A bot outdoors without a worldspace stands in a stand-in cell made for its grid square.
+     */
+    [[nodiscard]] bool IsIndoors() const noexcept;
     void SendMovement() noexcept;
     /**
      * Take a replayed pose as the one `holdpose` sends, keeping the fields that come only now and then.
@@ -297,13 +302,42 @@ private:
      * @param acPose The pose just replayed.
      */
     void KeepReplayedPose(const VRPose& acPose) noexcept;
+    /**
+     * Draw when a replayed pose starts holding a weapon and sheathe when it stops, as the player it was recorded from did.
+     * A script that said `draw` decides itself. Only a draw this made is sheathed again.
+     *
+     * @param acPose The pose just replayed.
+     */
+    void MatchDrawToPose(const VRPose& acPose) noexcept;
+    /**
+     * Cut a replayed pose's claim of what the hands hold to the one-handed items this bot has equipped.
+     * The recording holds what its player held, and the other games build the copy from what this bot equips.
+     *
+     * @param aPose The pose about to be sent.
+     */
+    void DropUnequippedWeapons(VRPose& aPose) const noexcept;
+    /**
+     * Tell the server this character's weapon is drawn or sheathed (DrawWeaponRequest).
+     *
+     * @param aDrawn True when drawn.
+     */
+    void SendWeaponDrawn(bool aDrawn) noexcept;
     void SendHealth(float aHealth) noexcept;
     void SendPresence() noexcept;
     void SendDeath(bool aDead) noexcept;
     //! An NPC this bot owns dies or comes back to life, as its owner's game reports it (death state and health).
     void SendNpcLife(KnownActor& aNpc, bool aDead, float aHealth) noexcept;
     void SendHit(uint32_t aTargetId, float aDelta, uint64_t aTick = 0) noexcept;
-    void SendEquip(uint32_t aBaseId, uint32_t aSlot, bool aUnequip, bool aSpell) noexcept;
+    /**
+     * Equip or unequip as this bot's character, and keep what a replayed pose may claim the hands hold.
+     *
+     * @param aBaseId The item or spell, a form id of the base game's.
+     * @param aSlot The equip slot: right, left or both; 0 for none, as for arrows.
+     * @param aUnequip True to take it off.
+     * @param aSpell True for a spell.
+     * @param aBow True for a bow, which the left hand holds.
+     */
+    void SendEquip(uint32_t aBaseId, uint32_t aSlot, bool aUnequip, bool aSpell, bool aBow = false) noexcept;
 
     /**
      * Send the item changes of one stack moved between this bot and another game's NPC, the NPC's change first.
@@ -550,6 +584,8 @@ private:
     std::map<uint32_t, uint32_t> m_voicesHeardFrom; //!< the same, per speaker
     void UpdateSpeech(Clock::time_point aNow) noexcept;
     bool m_keepLeadership{false}; //!< "party lead": keep the party's leadership when the server gives it
+    std::vector<uint32_t> m_partyMembers; //!< the player ids of the party, this bot's included, as the server last sent them
+    uint32_t m_partyLeaderId{};           //!< the party leader's player id
     GameId m_npcReference{}; //!< the reference the last "npc" registered
     std::vector<uint32_t> m_npcWorn; //!< what "equip ... npc" has its NPC wear, sent whole with each change
     bool m_npcFlying{}; //!< "npcfly": its movement updates say it is flying
@@ -611,10 +647,16 @@ private:
     //! recorded ones -- the rig's headset has no real controllers, so a recorded pose has the hands on the floor.
     bool m_hasHandTargets{false};
     glm::vec3 m_handTargets[2]{};
+    //! `handlift`: how much higher than recorded a replayed VR pose says both hands are; 0 leaves them.
+    float m_handLift{0.f};
     //! `holdpose on`: the last VR pose a replay sent as this bot's own goes on being sent with every movement after the
     //! replay ends, so the copy stays posed (a stream without a pose hands the copy back to its animation).
     bool m_holdPose{false};
     VRPose m_lastReplayedPose{};
+    bool m_drawSetByScript{false}; // a script said `draw`, so replayed poses leave the weapon alone
+    bool m_drewForPose{false};     // drawn because the replayed pose holds a weapon
+    bool m_rightSlotHoldsItem{false}; // a one-handed item is equipped in the right slot, so a replayed pose may claim it (DropUnequippedWeapons)
+    bool m_leftSlotHoldsItem{false};  // the same for the left slot
     // A held spell whose aim goes out with each movement, as a VR player's does; heading, then pitch.
     bool m_castAiming{false};
     float m_castAim[2]{};

@@ -1,0 +1,40 @@
+# A VR player's copy puts its hands where its owner has them, also when they are well above where its own arms leave them.
+#
+#   python Tools\VR\live-check.py live-hand-height
+#
+# A copy stands or crouches as its own animation does, so its shoulders can be well above or below its owner's.
+# The bot says the hands are 20 units above the recording: the joint angles stay, so the arms alone leave them low.
+log live hand height
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+# The player stands with the hands at the sides while recorded: with no scripted controllers the rig's headset is on the floor,
+# and a copy posed from that lies low and can fall outside the view, where it is not posed at all.
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 120000
+wait 1
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+log -- this bot plays it back as its own character
+replay me 2
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+log -- the hands now well above where the arms alone would leave them
+handlift 20
+log DO logmark
+holdpose on
+replay me 3
+wait 6
+log CHECK hands within 5
+log SHOT the copy's hands raised
+wait 4
+holdpose off
+handlift 0
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop
