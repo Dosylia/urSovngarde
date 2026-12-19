@@ -7,6 +7,7 @@ It brings up the second game if it is not there. It detects only: each test writ
 Results: build/desync/two-games-bugs/, with results.json, findings and pictures. Exit code 5 means the first game is gone and the rig has to come up again.
 """
 import argparse
+import concurrent.futures
 import ctypes
 import importlib.util
 import json
@@ -29,11 +30,20 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 OUT = os.path.join(ROOT, 'build', 'desync', 'two-games-bugs')
 LOGS = next((p for p in (os.path.join(client_dir(fus_root()), 'logs'), r'C:\Fus\tools\urSovngarde\logs', r'E:\FUS\tools\Skyrim Together VR\logs') if os.path.isdir(p)), None)
 ASK_FILE = os.path.join(tempfile.gettempdir(), 'two-games-second')
+SESSION_START = 'Skyrim Together client, build'
+ANCHOR_LOG = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
 OLD_ORC, BANDIT_MELEE, BANDIT_TANK, MAGE = '62128', 'F62D7', 'F62D9', '753CB'
 ITEM = '12EB7'
 FIREBOLT, SPARKS = '12FD0', '2DD2A'
 MISTWATCH, WINDHELM = 'Tamriel 34 -9', 'Tamriel 33 6'
 NEAR = 3000
+# What a script or a cutscene opens, locks, breaks, moves, shows or hides.
+OBJECT_TYPES = {'DOOR': 'door', 'ACTI': 'activator', 'FURN': 'furniture', 'MSTT': 'movable'}
+# DevBench answers about 25 Papyrus calls a second, and the tests need most of them.
+OBJECT_CALLS_A_ROUND = 12
+OBJECT_APART = 50
+# The tower wall the dragon breaks at Helgen: open state 0 and destruction stage -1, broken or whole. This piece of it ends 383 units away.
+BREAKING_PIECES = {'0x0006CF46': 'Chunk06'}
 
 
 def load_module(name, path):
@@ -58,6 +68,7 @@ class Game:
         self.pid = None
         self.sids = {}
         self.offset = 0
+        self.without = set()
 
     def start_body(self):
         self.body = play.Body(self.p)
@@ -102,6 +113,49 @@ class Game:
         self.body.hand_yaw = self.body.yaw
         self.body.pitch = 0.0
 
+    def papyrus(self, script, function, form=None, args=None):
+        """What a Papyrus function answers in this game, on that form or, with none, a global one. Raises when the game refuses the call."""
+        body = {'action': 'call', 'script': script, 'function': function}
+        if form:
+            body['self'] = {'form': form}
+        if args:
+            body['args'] = args
+        return self.p.tool('papyrus', body).get('returned')
+
+    def objects(self, radius, also=()):
+        """The placed objects of OBJECT_TYPES within that distance of the player, by form id, and any reference whose form is in also.
+        Temporary references have another id in each game, and DynDOLOD's stand for what is far away: both are left out."""
+        found = {}
+        for ref in self.p.tool('inspect', {'kind': 'refs', 'radius': radius, 'limit': 20000}).get('refs', []):
+            base = ref.get('base') or {}
+            name = ref.get('editorId') or base.get('editorId') or base.get('name') or '?'
+            if ref['formId'].startswith('0xFF') or 'DynDOLOD' in name or base.get('formType') not in OBJECT_TYPES and ref['formId'] not in also:
+                continue
+            found[ref['formId']] = {'form': ref['formId'], 'kind': OBJECT_TYPES.get(base.get('formType'), str(base.get('formType')).lower()), 'name': name, 'base': base.get('formId'), 'pos': ref['position']}
+        return found
+
+    def object_state(self, thing):
+        """What this game shows of an object from objects(): hidden, its place, and as far as it has them: open, how far destroyed, locked, and where its moving piece is."""
+        form, kind = thing['form'], thing['kind']
+        state = {'hidden': self.papyrus('ObjectReference', 'IsDisabled', form), 'pos': thing['pos']}
+        if state['hidden'] or kind not in OBJECT_TYPES.values():
+            return state
+        for what, function, nothing in (('open', 'GetOpenState', 0), ('destroyed', 'GetCurrentDestructionStage', -1)):
+            if (what, thing['base']) not in self.without:
+                state[what] = self.papyrus('ObjectReference', function, form)
+                # The same for every object of this base: not asked again, as each answer costs a frame.
+                if state[what] == nothing and self.is_drawn(form):
+                    self.without.add((what, thing['base']))
+        if kind == 'door':
+            state['locked'] = self.papyrus('ObjectReference', 'IsLocked', form)
+        piece = BREAKING_PIECES.get(thing['base'])
+        if piece:
+            state['piece'] = [self.papyrus('NetImmerse', 'GetNodeWorldPosition' + axis, None, [{'form': form}, piece, False]) for axis in 'XYZ']
+        return state
+
+    def is_drawn(self, form):
+        return self.papyrus('ObjectReference', 'Is3DLoaded', form)
+
     def set_ai(self, on):
         answer = self.p.console_answer('tcai')
         if ('is On' in answer) != on:
@@ -136,14 +190,16 @@ class Game:
         return next((a for a in self.view()['actors'] if a['form'] == form), None)
 
     def read_log(self):
-        """The new part of this game's log since the last call, and the server ids it names."""
+        """The new part of this game's log since the last call, and the server ids it names. The first time, and when the game started a new file, the whole session."""
         try:
-            if os.path.getsize(self.log_path) < self.offset:
-                self.offset = 0
-            with open(self.log_path, 'r', encoding='utf-8', errors='replace') as f:
-                f.seek(self.offset)
-                text = f.read()
-                self.offset = f.tell()
+            size = os.path.getsize(self.log_path)
+            if size < self.offset or not self.offset:
+                text, self.offset = self.session_log(), size
+            else:
+                with open(self.log_path, 'r', encoding='utf-8', errors='replace') as f:
+                    f.seek(self.offset)
+                    text = f.read()
+                    self.offset = f.tell()
         except OSError:
             return ''
         for m in re.finditer(r'New entity remotely managed, form id: ([0-9A-Fa-f]+), server id: ([0-9A-Fa-f]+)|Entity: local actor ([0-9A-Fa-f]+) has server id ([0-9A-Fa-f]+)', text):
@@ -161,15 +217,53 @@ class Game:
     def log_size(self):
         return os.path.getsize(self.log_path)
 
+    def session_log(self):
+        """This session's log so far. The game starts a new file at 5 MB, so its beginning may be in an older one."""
+        text = ''
+        for path in [self.log_path] + ['%s.%d.log' % (self.log_path[:-len('.log')], older) for older in (1, 2, 3)]:
+            if os.path.exists(path):
+                with open(path, 'r', encoding='utf-8', errors='replace') as f:
+                    text = f.read() + text
+            start = text.rfind(SESSION_START)
+            if start >= 0:
+                return text[start:]
+        return text
+
+    def build(self):
+        """The client build this game runs, from its log."""
+        first = self.session_log().split('\n', 1)[0]
+        return first[len(SESSION_START):].strip() if first.startswith(SESSION_START) else None
+
     def connected(self):
-        with open(self.log_path, 'r', encoding='utf-8', errors='replace') as f:
-            text = f.read()
-        session = text[text.rfind('Skyrim Together client, build'):]
+        session = self.session_log()
         return session.rfind('Connected: the server accepted') > session.rfind('Disconnected from server')
 
 
+# GetOpenState: opening counts as open and closing as closed; 0 is an object that does not open.
+OPEN_STATES = {1: 'open', 2: 'open', 3: 'closed', 4: 'closed'}
+
+
+def object_differences(one, two):
+    """What the two games show differently of one object, as {what: text}, from each game's Game.object_state."""
+    if one['hidden'] != two['hidden']:
+        return {'shown': 'hidden in the %s game only' % ('first' if one['hidden'] else 'second')}
+    if one['hidden']:
+        return {}
+    found = {}
+    doors = OPEN_STATES.get(one.get('open')), OPEN_STATES.get(two.get('open'))
+    if None not in doors and doors[0] != doors[1]:
+        found['open'] = '%s in the first game, %s in the second' % doors
+    for what in ('destroyed', 'locked'):
+        if what in one and what in two and one[what] != two[what]:
+            found[what] = '%s: first %s, second %s' % (what, one[what], two[what])
+    for what, text in (('pos', 'the object'), ('piece', 'its moving piece')):
+        if what in one and what in two and math.dist(one[what], two[what]) > OBJECT_APART:
+            found[what] = '%s is %.0f units apart: first %s, second %s' % (text, math.dist(one[what], two[what]), [round(v) for v in one[what]], [round(v) for v in two[what]])
+    return found
+
+
 class Scanner(threading.Thread):
-    """Compares both games once a second, by form for placed actors and by server id for the rest, near a player only."""
+    """Compares both games once a second, by form for placed objects and actors and by server id for the rest, near a player only."""
 
     def __init__(self, a, b, findings_path, shots):
         super().__init__(daemon=True)
@@ -182,6 +276,12 @@ class Scanner(threading.Thread):
         self.found = []
         self.test = '-'
         self.lock = threading.Lock()
+        self.both = concurrent.futures.ThreadPoolExecutor(2)
+        self.switched = frozenset()     # references of other kinds to compare too: those a script can switch on or off
+        self.objects = {}
+        self.objects_listed = 0.0
+        self.objects_to_read = []
+        self.failed = {}
 
     def note(self, key, holding, need, text, where=None):
         now = time.time()
@@ -242,13 +342,74 @@ class Scanner(threading.Thread):
                     label, 1 + len(twins), x['name'], len(others), [x['form']] + [y['form'] for y in twins]), x['pos'])
                 self.note('below %s %s %s' % (label, x['name'], x['form']), me['at'][2] - x['pos'][2] > 700 and math.dist(x['pos'][:2], me['at'][:2]) < 500, 5, '%s: body of %s %.0f units below the player, right under it' % (label, x['name'], me['at'][2] - x['pos'][2]), x['pos'])
 
+    def in_both(self, read, things=(None, None)):
+        """What read(game, thing) answers in the first game and in the second, asked at the same time. A game busy with a scene may not answer at once: it is asked three times."""
+        def patiently(game, thing):
+            for tries_left in (2, 1, 0):
+                try:
+                    return read(game, thing)
+                except OSError as e:
+                    if not tries_left or getattr(e, 'code', 504) != 504:
+                        raise
+                    time.sleep(2)
+        return list(self.both.map(patiently, (self.a, self.b), things))
+
+    def list_objects(self, radius=NEAR):
+        """The placed objects within that distance of both players, by form id: what each game's Game.objects says of it."""
+        here, there = self.in_both(lambda game, _: game.objects(radius, self.switched))
+        return {form: (here[form], there[form]) for form in here.keys() & there.keys()}
+
+    def read_object(self, things):
+        """One object of list_objects read in both games: (what they show differently, how many calls each game answered).
+        An object not drawn in one of them is no difference there: that game has not loaded it."""
+        states = self.in_both(Game.object_state, things)
+        found, calls = object_differences(*states), max(len(state) for state in states)
+        if found and 'shown' not in found and not all(self.in_both(lambda game, thing: game.is_drawn(thing['form']), things)):
+            found = {}
+        return found, calls
+
+    def scan_objects(self):
+        """Reads a few objects in both games: those that differed last time first, then the next ones in turn."""
+        if time.time() - self.objects_listed > 5:
+            self.objects = self.list_objects()
+            self.objects_listed = time.time()
+        suspects = [form for form in (key.split()[-1] for key in self.open if key.startswith('object ')) if form in self.objects]
+        self.objects_to_read = [form for form in self.objects_to_read if form in self.objects] or sorted(self.objects)
+        calls = 0
+        for form in list(dict.fromkeys(suspects + self.objects_to_read)):
+            if calls >= OBJECT_CALLS_A_ROUND:
+                break
+            things = self.objects[form]
+            found, answered = self.read_object(things)
+            calls += answered
+            if form in self.objects_to_read:
+                self.objects_to_read.remove(form)
+            for what in ('shown', 'open', 'destroyed', 'locked', 'pos', 'piece'):
+                self.note('object %s %s' % (what, form), what in found, 5, '%s %s: %s' % (things[0]['kind'], things[0]['name'], found.get(what)), things[0]['pos'])
+
+    def compare_objects(self, radius=NEAR, settle=5):
+        """Every object near both players, read in both games now; what still differs settle seconds later is returned, one entry per difference, and how many were compared."""
+        everything = self.list_objects(radius)
+        def differing(forms, listed):
+            return {form: found for form in forms for found, _ in [self.read_object(listed[form])] if found}
+        first = differing(everything, everything)
+        if not first:
+            return [], len(everything)
+        time.sleep(settle)
+        again = self.list_objects(radius)
+        still = differing([form for form in first if form in again], again)
+        return [{'form': form, 'kind': again[form][0]['kind'], 'name': again[form][0]['name'], 'what': what, 'text': text, 'pos': again[form][0]['pos']}
+                for form, found in still.items() for what, text in found.items() if what in first[form]], len(everything)
+
     def run(self):
         while not self.done:
             if not self.paused:
-                try:
-                    self.scan()
-                except Exception:
-                    pass
+                for look in (self.scan, self.scan_objects):
+                    try:
+                        look()
+                    except Exception as e:
+                        # A game inside a load answers nothing: looked at again a second later.
+                        self.failed[look.__name__] = '%s: %s' % (type(e).__name__, e)
             time.sleep(1.0)
 
 
@@ -269,18 +430,33 @@ class Run:
             log('  no picture', name, type(e).__name__)
             return None
 
+    def picture_of_finding(self, key, where):
+        """That place in both games, with the scanner still meanwhile: the paths of the pictures that were taken."""
+        self.scanner.paused = True
+        safe = re.sub(r'[^A-Za-z0-9]+', '-', key)[:50]
+        taken = [self.picture(game, 'finding-' + safe, where) for game in (self.a, self.b)]
+        self.scanner.paused = False
+        return [path for path in taken if path]
+
+    def wait_for_load(self, limit=120):
+        """Waits until neither game shows a loading screen any more; a game inside a load may not answer at all."""
+        end = time.time() + limit
+        time.sleep(4)
+        while time.time() < end:
+            try:
+                if all('Loading Menu' not in g.p.tool('menu', {'action': 'list'}).get('openMenus', []) for g in (self.a, self.b)):
+                    break
+            except OSError:
+                pass
+            time.sleep(2)
+        time.sleep(8)
+
     def both_at(self, travel=None, gap=300):
         """Both games at one place, the second player a little to the side, each player facing the other."""
         if travel:
             for g in (self.a, self.b):
                 g.p.console('cow ' + travel)
-            end = time.time() + 120
-            time.sleep(4)
-            while time.time() < end:
-                if all('Loading Menu' not in g.p.tool('menu', {'action': 'list'}).get('openMenus', []) for g in (self.a, self.b)):
-                    break
-                time.sleep(2)
-            time.sleep(8)
+            self.wait_for_load()
         at = self.a.p.position()
         self.b.p.console('player.setpos x %.0f' % (at[0] + gap))
         self.b.p.console('player.setpos y %.0f' % at[1])
@@ -612,13 +788,8 @@ def t_drops(r, n):
 
 
 def anim_of(game, form):
-    def call(script, function, args=None):
-        body = {'action': 'call', 'script': script, 'function': function, 'self': {'form': form}}
-        if args:
-            body['args'] = args
-        return game.p.tool('papyrus', body).get('returned')
-    return {'sneak': call('Actor', 'IsSneaking'), 'swim': call('Actor', 'IsSwimming'), 'run': call('Actor', 'IsRunning'), 'drawn': call('Actor', 'IsWeaponDrawn'),
-            'speed': call('ObjectReference', 'GetAnimationVariableFloat', ['Speed'])}
+    return {'sneak': game.papyrus('Actor', 'IsSneaking', form), 'swim': game.papyrus('Actor', 'IsSwimming', form), 'run': game.papyrus('Actor', 'IsRunning', form),
+            'drawn': game.papyrus('Actor', 'IsWeaponDrawn', form), 'speed': game.papyrus('ObjectReference', 'GetAnimationVariableFloat', form, ['Speed'])}
 
 
 def t_npc_animation(r, n):
@@ -916,7 +1087,7 @@ def t_sword_pause(r, n):
     drawer, watcher = r.a, r.b
 
     def call(game, function, form='0x00000014'):
-        return game.p.tool('papyrus', {'action': 'call', 'script': 'Actor', 'function': function, 'self': {'form': form}}).get('returned')
+        return game.papyrus('Actor', function, form)
 
     call(drawer, 'SheatheWeapon')
     time.sleep(5)
@@ -975,6 +1146,9 @@ def bring_up_second(second):
             time.sleep(2)
         return False
     if not wait(second.p.alive, 180):
+        if os.path.exists(ANCHOR_LOG):
+            with open(ANCHOR_LOG, encoding='utf-8') as f:
+                log('what started the games says:', f.read())
         return False
     if not wait(lambda: 'Main Menu' in second.p.tool('menu', {'action': 'list'}).get('openMenus', []), 480):
         return False
@@ -988,32 +1162,52 @@ def bring_up_second(second):
     return wait(second.connected, 90)
 
 
+def start():
+    """Both games up, each with a body, and the scanner comparing them: (the Run, 0), or (None, the exit code) when a game is missing."""
+    os.makedirs(OUT, exist_ok=True)
+    a, b = Game('first', 8921, 1), Game('second', 8922, 2)
+    if not a.p.alive():
+        log('the first game is not up')
+        return None, 5
+    if not b.p.alive():
+        log('bringing up the second game')
+        if not bring_up_second(b):
+            log('the second game did not come up')
+            return None, 6
+    ids = game_ids()
+    if len(ids) < 2:
+        log('games found:', ids)
+        return None, 6
+    a.pid, b.pid = ids[0], ids[1]
+    log('games', ids, 'connected', a.connected(), b.connected())
+    a.start_body()
+    b.start_body()
+    scanner = Scanner(a, b, os.path.join(OUT, 'findings.txt'), [])
+    scanner.start()
+    return Run(a, b, scanner), 0
+
+
+def finish(run):
+    """Stops the scanner and both bodies."""
+    run.scanner.done = True
+    if run.scanner.failed:
+        log('the scanner could not look at times, last:', run.scanner.failed)
+    for g in (run.a, run.b):
+        try:
+            g.body.finish()
+        except Exception:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tests', nargs='*')
     parser.add_argument('--until', default='')
     args = parser.parse_args()
-    os.makedirs(OUT, exist_ok=True)
-    a, b = Game('first', 8921, 1), Game('second', 8922, 2)
-    if not a.p.alive():
-        return 5
-    if not b.p.alive():
-        log('bringing up the second game')
-        if not bring_up_second(b):
-            log('the second game did not come up')
-            return 6
-    ids = game_ids()
-    if len(ids) < 2:
-        log('games found:', ids)
-        return 6
-    a.pid, b.pid = ids[0], ids[1]
-    log('games', ids, 'connected', a.connected(), b.connected())
-    a.start_body()
-    b.start_body()
-    shots = []
-    scanner = Scanner(a, b, os.path.join(OUT, 'findings.txt'), shots)
-    scanner.start()
-    run = Run(a, b, scanner)
+    run, code = start()
+    if not run:
+        return code
+    a, b, scanner, shots = run.a, run.b, run.scanner, run.scanner.shots
     deadline = None
     if args.until:
         hour, minute = args.until.split(':')
@@ -1054,12 +1248,7 @@ def main():
                 f.write(name + '\n')
             done.append(name)
             while shots and run.shots_taken < 200:
-                key, where = shots.pop(0)
-                scanner.paused = True
-                safe = re.sub(r'[^A-Za-z0-9]+', '-', key)[:50]
-                run.picture(a, 'finding-' + safe, where)
-                run.picture(b, 'finding-' + safe, where)
-                scanner.paused = False
+                run.picture_of_finding(*shots.pop(0))
             if not alive['first']:
                 log('THE FIRST GAME IS GONE during', name)
                 code = 5
@@ -1074,12 +1263,7 @@ def main():
                 b.start_body()
         if code or not deadline or time.time() > deadline or args.tests:
             break
-    scanner.done = True
-    for g in (a, b):
-        try:
-            g.body.finish()
-        except Exception:
-            pass
+    finish(run)
     log('finished, code', code)
     return code
 

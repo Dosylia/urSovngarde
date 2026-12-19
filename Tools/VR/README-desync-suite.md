@@ -64,6 +64,7 @@ Every minute one player walks for 5 seconds, and the script reports how far the 
 | The game quits when it finds its own window | With the marker, it skips that check (`Two games: a second game may start on this PC`) |
 | Every start through Mod Organizer remounts its virtual folder | `two-games-anchor.py` is started once by Mod Organizer and starts both games |
 | Plugins keep the address library in one named shared block | With the marker, each game has its own block |
+| Community Shaders lets one game at a time use its shader cache, and the other compiles every shader again | `two-games-anchor.py` gives the second game a copy of the cache, deleted at the end |
 | SteamVR kills the running scene application when another connects (`Kill process ...: SkyrimVR because it didn't quit in time`) | The second game joins as an overlay (`Two games: this game joins SteamVR as an overlay`) |
 
 What differs from play: the second game has no compositor pacing, so it runs at about 120 fps, and has no dashboard tab (`VRDashboard: CreateDashboardOverlay failed (17)`).
@@ -73,6 +74,30 @@ It does not cover the relay (see `VR_TODO.md`).
 `two-games-bugs.py [--until HH:MM] [test ...]` plays reported bugs on the two clients: `spells-baseline`, `spells`, `respawn`, `corpse`, `drops`, `reconnect-body`, `door`, `npc-animation`, `brawl`.
 Results are in `build\desync\two-games-bugs`: `results.json`, `findings.txt` and pictures.
 F6 reaches both games, so the game that should stay connected is suspended for a moment while the key is pressed.
+
+## Cutscenes, walls, doors and levers
+
+The two-game test also compares the placed objects near both players: doors, activators, furniture, movable statics, and whatever Skyrim.esm lets a script switch on or off.
+A finding says what differs: shown or hidden, open, locked, how far destroyed, over 50 units apart, or a piece of a breaking wall in another place.
+An object not drawn in one of the games is no finding. DynDOLOD's stand-ins and temporary references are left out.
+
+`two-games-cutscene.py` plays a quest's cutscene in both games and compares every object after each stage:
+
+```
+python Tools\VR\two-games-cutscene.py MQ101DragonAttack --list                                its stages and scenes, no game
+python Tools\VR\two-games-cutscene.py MQ101DragonAttack 10 15 20 --load --at 6CF54
+python Tools\VR\two-games-cutscene.py MQ101DragonAttack 22 25 35 --load --at 6CF54 --join-after 35
+```
+
+- `--at` puts both players by a reference: only what is near both is compared.
+- `--load` loads the last save first, so that what an earlier run broke is whole again.
+- `--join-after` keeps the second game offline until that stage has run: does a player who joins late see what the scene changed?
+- `--limit` is how long a stage's scenes may play before the comparison; a scene still playing then is named in the results, and its later changes show at the next stage.
+- About 500 objects take 20 to 60 s to compare, for each stage.
+
+Results are in `build\desync\two-games-cutscene\<quest>`: `results.json`, `findings.txt` and pictures from both games.
+Every stage there was reached by `SetCurrentStageID`, which skips what the player did to get there: confirm a finding from a save made at that point before calling it a bug.
+Loose things a scene lets fall (a pot, a plate) are dropped by each game's own physics and can lie in different places.
 
 ## Adding a test
 

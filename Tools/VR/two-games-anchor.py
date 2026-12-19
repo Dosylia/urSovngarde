@@ -3,16 +3,29 @@
 Every launch through Mod Organizer copies the Root files again and remounts the virtual folder under a game already running, which crashed Mod Organizer.
 A process Mod Organizer started passes the virtual folder on to what it starts, so this one starts the first game at once and a second when asked.
 It ends when no game is left.
+
+Community Shaders lets one game at a time use a shader cache, and a game that finds it taken compiles every shader again, for over an hour.
+So the second game gets a copy of the cache, made before the first game starts and deleted at the end; the mod's own files are never changed.
 """
+import ctypes
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
+import traceback
+from ctypes import wintypes
 
 import pcfolders
 
 ASK_FILE = os.path.join(tempfile.gettempdir(), 'two-games-second')
+LOG_FILE = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
+SECOND_FOLDER = os.path.join(os.environ['LOCALAPPDATA'], 'SkyrimTogetherVR', 'two-games-second')
+# The name Mod Organizer gives its virtual folder, and two flags of usvfsVirtualLinkDirectoryStatic (usvfs.h).
+VIRTUAL_FOLDER = b'mod_organizer_instance'
+LINK_NEW_FILES_TOO = 4
+LINK_WITH_CONTENTS = 8
 
 
 def fus_root():
@@ -35,17 +48,76 @@ def game_folder(root):
     return found.group(1).replace('\\\\', '\\') if found else None
 
 
+def log(text):
+    """Mod Organizer shows no output of what it starts, so a line goes to a file."""
+    with open(LOG_FILE, 'a', encoding='utf-8') as f:
+        f.write(f'{time.strftime("%H:%M:%S")} {text}\n')
+
+
+def copy_shader_cache(cache):
+    """The second game's copy of the cache, as the mods have it now; None when there is no cache to copy."""
+    shutil.rmtree(SECOND_FOLDER, ignore_errors=True)
+    if not os.path.isdir(cache):
+        return None
+    copy = os.path.join(SECOND_FOLDER, 'ShaderCache')
+    shutil.copytree(cache, copy, dirs_exist_ok=True)
+    return copy
+
+
+def link_in_virtual_folder(root, source, destination):
+    """From now on every game that opens destination gets source; files a game has open already stay as they are.
+
+    The library Mod Organizer put into this process has no link function that works here, so a copy of it is loaded under another name.
+    """
+    library = os.path.join(SECOND_FOLDER, 'usvfs-link.dll')
+    if not os.path.exists(library):
+        shutil.copyfile(os.path.join(root, 'usvfs_x64.dll'), library)
+    usvfs = ctypes.WinDLL(library, use_last_error=True)
+    usvfs.usvfsCreateParameters.restype = ctypes.c_void_p
+    usvfs.usvfsSetInstanceName.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    usvfs.usvfsConnectVFS.argtypes = [ctypes.c_void_p]
+    usvfs.usvfsVirtualLinkDirectoryStatic.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_uint]
+    parameters = usvfs.usvfsCreateParameters()
+    usvfs.usvfsSetInstanceName(parameters, VIRTUAL_FOLDER)
+    if not usvfs.usvfsConnectVFS(parameters):
+        raise OSError("could not connect to Mod Organizer's virtual folder")
+    try:
+        if not usvfs.usvfsVirtualLinkDirectoryStatic(source, destination, LINK_NEW_FILES_TOO | LINK_WITH_CONTENTS):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        usvfs.usvfsDisconnectVFS()
+
+
+def start_second(root, exe, folder, cache, cache_copy):
+    """The second game's process; raises OSError when its shader cache could not be given to it."""
+    if cache_copy:
+        link_in_virtual_folder(root, cache_copy, cache)
+        pack, own = (os.path.join(place, 'Optimized.A.csxpack') for place in (cache, cache_copy))
+        if os.path.exists(own) and not os.path.samefile(pack, own):
+            raise OSError('the game folder still shows the first game\'s shader cache')
+    log('second game: ' + (f'shader cache {cache_copy}' if cache_copy else 'no shader cache to copy'))
+    return subprocess.Popen([exe], cwd=folder, env=dict(os.environ, TWO_GAMES_SECOND='1'))
+
+
 def main():
+    if os.path.exists(LOG_FILE):
+        os.remove(LOG_FILE)
     root = fus_root()
     exe, folder = game_exe(root), game_folder(root)
     if os.path.exists(ASK_FILE):
         os.remove(ASK_FILE)
+    cache = os.path.join(folder, 'Data', 'ShaderCache')
+    cache_copy = copy_shader_cache(cache)
     games = [subprocess.Popen([exe], cwd=folder)]
     while any(game.poll() is None for game in games):
         if os.path.exists(ASK_FILE):
             os.remove(ASK_FILE)
-            games.append(subprocess.Popen([exe], cwd=folder, env=dict(os.environ, TWO_GAMES_SECOND='1')))
+            try:
+                games.append(start_second(root, exe, folder, cache, cache_copy))
+            except OSError:
+                log('second game not started:\n' + traceback.format_exc())
         time.sleep(0.5)
+    shutil.rmtree(SECOND_FOLDER, ignore_errors=True)
 
 
 if __name__ == '__main__':

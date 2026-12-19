@@ -10,7 +10,7 @@
     powershell -File Tools/VR/run-live.ps1         the same, with the game brought up before and down after
 
 Each script ends with one verdict, also appended to the history file (the one LIVE_CHECK_HISTORY names, else build/live-history.jsonl, with the
-build, the rig's frame rate and the bot's fake network): ok; FAILED (a check failed); INVALID (a `log REQUIRE`
+build, the rig's frame rate, the bot's fake network and when the bot started, was in the world and ended): ok; FAILED (a check failed); INVALID (a `log REQUIRE`
 precondition did not hold, or the bot warned that a line could not do its part, such as "nobody to hit": the run
 proves nothing either way); INCONCLUSIVE (nothing failed, but a check found nothing to judge and said SKIPPED);
 NOT RUN. With --expect-fail: RED (a check failed, so the test catches the bug) or NOT RED (it passed without the fix).
@@ -761,6 +761,11 @@ SETUP = setup()
 HISTORY = os.environ.get('LIVE_CHECK_HISTORY') or os.path.join(ROOT, 'build', 'live-history.jsonl')
 
 
+def now():
+    """The time as the history writes it."""
+    return time.strftime('%Y-%m-%d %H:%M:%S')
+
+
 def record(entry):
     """One line per script run, so a test's record can be read later: flaky, red without its fix, green with it."""
     entry.setdefault('modlist', SETUP[0])
@@ -1105,6 +1110,8 @@ class Run:
         # True while the game stays inside the save load that outlasted SAVE_LOAD_LIMIT: further checks then fail without waiting again.
         # Cleared once the game answers a check or its health no longer names a save load.
         self.stuck_in_save_load = False
+        # When the bot started, was in the world and ended, for the history.
+        self.times = {}
         # The bot's output so far, for "bot logged".
         self.bot_lines = []
         # The NPC copy's pose samples from "DO watch npc": (seconds since the start, pelvis x y z, body height).
@@ -2293,6 +2300,7 @@ class Run:
         with contextlib.suppress(FileNotFoundError):
             os.remove(os.path.join(RELEASE, GATE_FILE))
         proc = subprocess.Popen(cmd, cwd=RELEASE, env=self.bot_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
+        self.times['bot started'] = now()
         log = io.open(os.path.join(RELEASE, 'logs', self.script + '-bot.log'), 'w', encoding='utf-8')
         # Read on a thread of its own: a DO line holds the loop below for up to half a minute ("DO watch"), and a bot that fills
         # the pipe meanwhile stops dead, mid-replay. The server then gives its NPCs away (live-copy-knockdown, 2026-10-31).
@@ -2312,6 +2320,7 @@ class Run:
             m = re.search(r'ok: known me \(([0-9A-Fa-f]+) is known\)', line) or re.search(r'Character assigned.*?([0-9A-Fa-f]+)', line)
             if m and not self.bot_id:
                 self.bot_id = m.group(1)
+                self.times['bot in world'] = now()
             m = re.search(r'NPC registered as actor ([0-9A-Fa-f]+)', line)
             if m:
                 self.npc_id = m.group(1)
@@ -2998,6 +3007,7 @@ class Run:
                     print('   ' + text, flush=True)
                     self.steps.note(text, len(self.results), len(self.invalid), len(session_lines()))
         proc.wait()
+        self.times['bot ended'] = now()
         log.close()
         self.results = self.steps.named_results(self.results)
         self.invalid = self.steps.named_invalid(self.invalid)
@@ -3286,14 +3296,14 @@ def main():
     lines = session_lines()
     startup = health_problems(lines) + skse_problems()
     print('Start-up health: %s' % ('; '.join(startup) or 'nothing missing'), flush=True)
-    record({'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'script': 'start-up health', 'build': client_build(lines),
+    record({'time': now(), 'script': 'start-up health', 'build': client_build(lines),
             'verdict': 'failed' if startup else 'ok', 'expect_fail': expect_fail, 'problems': startup})
     table.append(('start-up health', 1, 1 if startup else 0, ('FAILED: ' + '; '.join(startup)) if startup else 'ok'))
     total += 1
     if startup:
         failed += 1
     for name in scripts:
-        started = time.strftime('%Y-%m-%d %H:%M:%S')
+        started = now()
         # A game that went down takes every later script with it; say so once instead of failing each in turn.
         try:
             urllib.request.urlopen(HEALTH, timeout=6).read()
@@ -3321,7 +3331,7 @@ def main():
         lines = session_lines()
         fps, network = run_conditions(lines[getattr(run, 'log_start', 0):], getattr(run, 'bot_env', os.environ))
         record(dict({'time': started, 'script': name, 'script_hash': script_hashes[name], 'build': client_build(lines), 'verdict': kind, 'expect_fail': expect_fail,
-                'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
+                'times': dict(run.times, checked=now()), 'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
                 'checks': [{'result': 'skip' if ok is None else ('pass' if ok else 'fail'), 'check': text, 'detail': str(detail)[:300]}
                            for ok, text, detail in results]}, **script_proves[name]))
         table.append((name, len(results), len(bad), note))
