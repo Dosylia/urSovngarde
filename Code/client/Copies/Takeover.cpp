@@ -128,7 +128,8 @@ const char* LeaveFurnitureIdle(Actor* apActor) noexcept
 
 /**
  * Send the other games an event this game gave an NPC's graph itself, as they get the actions of its AI.
- * The server then also forgets the idle it would replay on the next copy.
+ * The server then also forgets the idle it would replay on the next copy, if it counts the event as an exit.
+ * It does not count AmbushIdleStop, nor the exits of a spider's medium and small hole.
  *
  * @param apActor The NPC, run by this game.
  * @param acpEvent The event its graph took.

@@ -20,7 +20,8 @@ enum class Change
 //! Idles a script or a ride holds an NPC in. Its AI would not put it back, so a copy in one is not counted as in furniture.
 constexpr std::array<std::string_view, 3> kHeldByScript{"idlecart", "idleboundknees", "idleexecutioner"};
 //! Events that put a graph back to standing and do not say "exit", from the server's list of exits (AnimationEventLists::kExitSpecial).
-constexpr std::array<std::string_view, 6> kBackToStanding{"idleforcedefaultstate", "idlereturntodefault", "returndefaultstate", "returntodefault", "idlestop", "idlestopinstant"};
+constexpr std::array<std::string_view, 8> kBackToStanding{"idleforcedefaultstate", "idlereturntodefault", "returndefaultstate", "returntodefault",
+                                                          "idlestop",              "idlestopinstant",     "idlemesmerizestop",  "idlewoodchopstop"};
 
 /**
  * Read what an action does: sit its actor down, lean it on something or lay it in a bed, or take it out of that again.

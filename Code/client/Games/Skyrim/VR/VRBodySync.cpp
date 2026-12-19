@@ -3687,8 +3687,8 @@ bool IsWantedUnderGround(const Actor* apActor, PlacedCorpse& aPlaced, const glm:
  */
 float NearestHandToBody(void* apBodyRoot, Actor* apPlayer) noexcept
 {
-    Holding mine;
-    if (!apBodyRoot || !apPlayer || !ResolveHolding(apPlayer, mine) || (!mine.RightHand.Valid && !mine.LeftHand.Valid))
+    Holding held;
+    if (!apBodyRoot || !apPlayer || !ResolveHolding(apPlayer, held) || (!held.RightHand.Valid && !held.LeftHand.Valid))
         return 1e9f;
 
     float nearest = 1e9f;
@@ -3697,7 +3697,7 @@ float NearestHandToBody(void* apBodyRoot, Actor* apPlayer) noexcept
             return;
         const glm::vec3 at = ToGlm(At<NiTransform>(pNode, kWorldOffset).translate);
         const Segment point{at, at, true};
-        for (const Segment* pHand : {&mine.RightHand, &mine.LeftHand})
+        for (const Segment* pHand : {&held.RightHand, &held.LeftHand})
             if (pHand->Valid)
                 nearest = std::min(nearest, SegmentDistance(*pHand, point));
     });

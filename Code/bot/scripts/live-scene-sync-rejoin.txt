@@ -1,0 +1,51 @@
+# A player who comes back in the middle of a scene hears which of its packages are complete already.
+# ticket: T-135
+#
+#   python Tools\VR\live-check.py live-scene-sync-rejoin
+#   python Tools\VR\live-check.py --expect-fail live-scene-sync-rejoin     on a build that says it once: must be RED
+#
+# Here this game runs Urag (reference 1C1B4) in the Arcanaeum, and his scene 2726E plays while the bot is away.
+# His first package completes then, about 7 s after the start, and only this game is in the party to hear it.
+# His AI is switched off before his second one completes, about 12 s after the start, so the scene still plays when the bot comes back.
+# Run it before live-scene-sync, whose bot takes Urag outdoors.
+# A bot runs its script only in the world, and it finds nobody indoors.
+# So the lines for the game are all said before it comes back, and the first of them holds the others while it hears of the package.
+# The last ones take the player to the rig's start by Papyrus MoveTo, where the bot goes into the world again.
+log live scene sync rejoin
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+log REQUIRE bot logged info\] In the party of player \d+ as a member
+log DO god on
+
+log -- to the Arcanaeum; Urag is this game's
+log DO console coc WinterholdCollegeArcanaeum
+wait 40
+log REQUIRE ref 1C1B4 near player 6000
+
+log -- the bot leaves, and the scene begins without it
+disconnect
+wait 3
+log DO papyrus Scene Start 2726E
+wait 9
+log DO papyrus Actor EnableAI 1C1B4 b:false
+log REQUIRE logged SceneSync: package action 1 of scene 2726E is complete for 1C1B4, run here; told the party
+log REQUIRE absent SceneSync: package action 2 of scene 2726E is complete
+
+log -- it comes back, hears of the package while the scene stands, and then the player goes outdoors to it
+log DO sleep 25
+log REQUIRE scene 2726E playing
+log DO papyrus Actor EnableAI 1C1B4 b:true
+log DO papyrus Scene Stop 2726E
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+log DO sleep 20
+reconnect
+wait 5
+# "info] " is in the bot's own log line, not in its echo of this check.
+log CHECK bot logged info\] Scene package relayed to this bot: scene 0:2726E, action 1
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

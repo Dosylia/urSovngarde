@@ -18,6 +18,7 @@ namespace
 constexpr uint32_t cInnScene = 0x8A2000FA;
 constexpr uint32_t cCartScene = 0xBECD4;
 constexpr uint32_t cWalkToMarker = 12;
+using Telling = SceneActionBook::Telling;
 
 const SceneActionBook::Clock::time_point cStart{};
 
@@ -43,32 +44,43 @@ int Settle(SceneActionBook& aBook, const SceneActionBook::Clock::time_point aNow
 }
 } // namespace
 
-TEST_CASE("The party is told once in a run that a scene's package is complete", "[scene-sync]")
+TEST_CASE("The party is told at once that a scene's package is complete, and again every few seconds", "[scene-sync]")
 {
+    using namespace std::chrono_literals;
     SceneActionBook book;
 
-    REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker));
-    REQUIRE_FALSE(book.NoteDoneHere(cInnScene, cWalkToMarker));
-    REQUIRE(book.NoteDoneHere(cCartScene, cWalkToMarker));
+    REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart) == Telling::kFirstTime);
+    REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 100ms) == Telling::kNotNow);
+    REQUIRE(book.NoteDoneHere(cCartScene, cWalkToMarker, cStart + 100ms) == Telling::kFirstTime);
 
-    SECTION("the scene's next run tells it again")
+    SECTION("for a player who came in the middle of the scene")
+    {
+        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 4s) == Telling::kNotNow);
+        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 5s) == Telling::kAgain);
+        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 9s) == Telling::kNotNow);
+        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 10s) == Telling::kAgain);
+    }
+    SECTION("the scene's next run tells it anew")
     {
         book.End(cInnScene);
-        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker));
+        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 1s) == Telling::kFirstTime);
     }
     SECTION("so does a run whose last end was not seen")
     {
         book.Begin(cInnScene);
-        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker));
-        REQUIRE_FALSE(book.NoteDoneHere(cCartScene, cWalkToMarker));
+        REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 1s) == Telling::kFirstTime);
+        REQUIRE(book.NoteDoneHere(cCartScene, cWalkToMarker, cStart + 1s) == Telling::kNotNow);
     }
 }
 
-TEST_CASE("What another game said is complete is not told back to it", "[scene-sync]")
+TEST_CASE("What another game said is complete is told on by the game that took its NPC over", "[scene-sync]")
 {
+    using namespace std::chrono_literals;
     SceneActionBook book;
     book.NoteDoneElsewhere(cInnScene, cWalkToMarker, cStart);
-    REQUIRE_FALSE(book.NoteDoneHere(cInnScene, cWalkToMarker));
+
+    REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 1s) == Telling::kNotNow);
+    REQUIRE(book.NoteDoneHere(cInnScene, cWalkToMarker, cStart + 6s) == Telling::kAgain);
 }
 
 TEST_CASE("Another game's word is carried out once, when its action has started here", "[scene-sync]")
@@ -82,6 +94,12 @@ TEST_CASE("Another game's word is carried out once, when its action has started 
         REQUIRE(Settle(book, cStart, true) == 1);
         REQUIRE(Settle(book, cStart, true) == 0);
     }
+    SECTION("once, however often the other game says it meanwhile")
+    {
+        book.NoteDoneElsewhere(cInnScene, cWalkToMarker, cStart + 5s);
+        book.NoteDoneElsewhere(cInnScene, cWalkToMarker, cStart + 10s);
+        REQUIRE(Settle(book, cStart + 11s, true) == 1);
+    }
     SECTION("later, however long this game's scene is behind")
     {
         REQUIRE(Settle(book, cStart + 5min, true, false) == 0);
@@ -92,6 +110,13 @@ TEST_CASE("Another game's word is carried out once, when its action has started 
         REQUIRE(Settle(book, cStart + 3s, false) == 0);
         book.Begin(cInnScene);
         REQUIRE(Settle(book, cStart + 4s, true) == 1);
+    }
+    SECTION("when the scene begins here late, and the other game still says it")
+    {
+        book.NoteDoneElsewhere(cInnScene, cWalkToMarker, cStart + 1min);
+        REQUIRE(Settle(book, cStart + 1min + 3s, false) == 0);
+        book.Begin(cInnScene);
+        REQUIRE(Settle(book, cStart + 1min + 4s, true) == 1);
     }
     SECTION("never in a run that begins long after")
     {

@@ -1,0 +1,66 @@
+# A theft by another player's copy is reported here and fines nobody; one by a copy marked as this player's follower is not reported here.
+# ticket: T-322
+#
+#   python Tools\VR\live-check.py live-copy-theft
+#
+# The game bills its own player for a theft by an actor marked as its follower, so such a copy must not set off the crime alarm here.
+# Any other copy's theft still does: the guards and shopkeepers this game runs react to it.
+# As in live-crime, a horse is "stolen" through the game's own SendStealAlarm, here in Riverwood's inn, and the bounty is the one with Whiterun (267EA).
+# The player steals last: the bounty must go up then, or nobody in the inn would have reported the copy either.
+# The bounty is real in this session and gone with it: nothing is saved.
+log live copy theft
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO god on
+wait 3
+log -- the player goes into Riverwood's inn, then the bot, beside the player
+log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
+wait 30
+log REQUIRE player cell 133C6
+stay
+cell 133C6
+wait 3
+infront 120
+# The bot reports its new grid square as an exterior cell entry even indoors, so it announces the inn again where it now stands.
+wait 1
+cell 133C6
+wait 5
+log REQUIRE copy 3d
+log REQUIRE papyrus Faction GetCrimeGold 267EA is 0
+
+log -- the bot's copy steals: the alarm runs, and the player is not fined
+log DO papyrus ObjectReference SendStealAlarm 9848C copy
+wait 6
+log CHECK logged TheftDiag: theft by FF[0-9A-F]+ \(another game's\) of
+log CHECK absent not reported here
+log CHECK papyrus Faction GetCrimeGold 267EA is 0
+
+log -- the copy carries the follower mark: the alarm does not run
+log DO papyrus Actor SetPlayerTeammate copy b:true b:false
+wait 1
+log DO papyrus ObjectReference SendStealAlarm 9848C copy
+wait 6
+log DO papyrus Actor SetPlayerTeammate copy b:false b:false
+log CHECK logged TheftDiag: theft by FF[0-9A-F]+ \(another game's, marked as this player's follower\) .*; not reported here
+log CHECK papyrus Faction GetCrimeGold 267EA is 0
+
+log -- the player steals, and is fined
+log CHECK bounty 267EA mark
+wait 2
+log DO papyrus ObjectReference SendStealAlarm 9848C 14
+wait 6
+log CHECK bounty 267EA raised
+log CHECK game alive
+
+log -- back to the rig's start
+cell out
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 40
+log CHECK game alive
+log DO god off
+wait 3
+log done
+stop
