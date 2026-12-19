@@ -1,0 +1,42 @@
+# An NPC a replay put into a furniture's idle gets up when this game takes it over.
+# ticket: T-320
+#
+#   python Tools\VR\live-check.py live-takeover-replayed-idle
+#   python Tools\VR\live-check.py --expect-fail live-takeover-replayed-idle     on a build without the change: must be RED
+#
+# The server replays an NPC's last idle on a copy made late, and the copy then sits by its graph with no furniture here.
+# Taken over like that, its AI was refused every action: it stood where it was for good, and the scenes it plays in never ended.
+# Here the bot's Tolfdir (1C1A1), 7500 units in front of the player, goes into the table idle as the server replays it, and then comes near.
+# This game leads, so it takes him over, and must take his graph out of the idle and tell the others.
+# A run counts only when (REQUIRE) he stands in the player's save: an NPC seated there sits for this game too, not by his graph alone (Ralof before the Helgen intro).
+log live takeover replayed idle
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+stay
+log REQUIRE bot logged info\] In the party of player \d+ as a member
+
+log -- the bot's Tolfdir, 7500 units in front of the player, at a table only his own game knows
+infront 7500
+wait 1
+npc 1C1A1
+waitfor owned == 1 20
+wait 10
+log REQUIRE logged CharacterSpawnRequest, server id: \w+, form id: 1C1A1,
+log REQUIRE papyrus Actor GetSitState npc is 0
+npcidle IdleTableEnterInstant
+wait 4
+log REQUIRE papyrus ObjectReference GetAnimationVariableBool npc s:bAnimationDriven is true
+
+log -- he is near, and this game takes him over
+infront 5000
+npcmove here
+wait 8
+log REQUIRE logged Gained ownership of actor \w+ \(form 1C1A1\)
+log CHECK logged Takeover: NPC 1C1A1 sat in its furniture as a copy here by its graph alone; its graph took '\w+' to leave it
+log CHECK papyrus ObjectReference GetAnimationVariableBool npc s:bAnimationDriven is false
+log CHECK game alive
+wait 2
+log done
+stop

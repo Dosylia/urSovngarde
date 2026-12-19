@@ -1,11 +1,13 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Copies/Takeover.h>
+#include <Copies/ReplayedIdleRule.h>
 
 #include <World.h>
 #include <Games/ActorExtension.h>
 #include <PlayerCharacter.h>
 #include <Systems/InterpolationSystem.h>
+#include <Structs/ActionEvent.h>
 
 #include <array>
 #include <deque>
@@ -63,10 +65,12 @@ void RunGainedMoving() noexcept
 // The furniture each copy here last used, by the copy's form id, and the NPCs gained while their copy sat in it by its graph alone.
 // Its graph then holds the furniture's idle while the game has no sit state, so every action of its AI is refused and it stays where it is.
 // A moment after the gain, once this game runs it, its graph is sent the furniture's exit, and its AI acts again.
+// A copy can also be in such an idle without having used any furniture here: the server replays the owner's last idle on a copy sent late.
 constexpr size_t kMaxCopyFurniture = 1024;
 constexpr auto kFurnitureResetAfter = std::chrono::milliseconds(250);
 std::mutex s_furnitureLock;
 TiltedPhoques::Map<uint32_t, uint32_t> s_copyFurniture;
+TiltedPhoques::Set<uint32_t> s_replayedIntoFurniture;
 struct GainedInFurniture
 {
     uint32_t FormId{};
@@ -123,6 +127,30 @@ const char* LeaveFurnitureIdle(Actor* apActor) noexcept
 }
 
 /**
+ * Send the other games an event this game gave an NPC's graph itself, as they get the actions of its AI.
+ * The server then also forgets the idle it would replay on the next copy.
+ *
+ * @param apActor The NPC, run by this game.
+ * @param acpEvent The event its graph took.
+ */
+void SendGraphEvent(Actor* apActor, const char* acpEvent) noexcept
+{
+    // The input type of an idle's action, as the game's own have it.
+    constexpr uint32_t cIdleInput = 2;
+
+    ActionEvent action;
+    action.State1 = apActor->actorState.flags1;
+    action.State2 = apActor->actorState.flags2;
+    action.Type = cIdleInput;
+    action.Tick = World::Get().GetTick();
+    action.ActorId = apActor->formID;
+    action.EventName = acpEvent;
+    action.TargetEventName = acpEvent;
+    apActor->SaveAnimationVariables(action.Variables);
+    World::Get().GetRunner().Trigger(action);
+}
+
+/**
  * Take each NPC gained in its furniture out of the furniture's idle once it is due, if this game still runs it and it still sits by its graph alone.
  */
 void RunGainedInFurniture() noexcept
@@ -142,6 +170,8 @@ void RunGainedInFurniture() noexcept
         if (cStillOurs && SitsByGraphAlone(pActor))
         {
             const char* cpTaken = LeaveFurnitureIdle(pActor);
+            if (cpTaken)
+                SendGraphEvent(pActor, cpTaken);
             spdlog::info("Takeover: NPC {:X} sat in its furniture as a copy here by its graph alone; {}", pActor->formID,
                          cpTaken ? fmt::format("its graph took '{}' to leave it", cpTaken) : std::string("its graph took none of the furniture exits"));
         }
@@ -179,18 +209,46 @@ void NoteCopyFurniture(uint32_t aFormId, uint32_t aFurnitureId) noexcept
 }
 
 /**
- * Note an NPC gained whose copy here used a piece of furniture and sits in it by its graph alone: its graph is sent the furniture's exit a moment later.
+ * Note an action replayed on an NPC copy, for whether it leaves the copy in a furniture's idle.
+ * A copy sent to a game late is put straight into the idle its owner last reported, without using any furniture here.
+ * Read when this game gains the NPC (NoteGainedInFurniture).
+ *
+ * @param aFormId The copy's form id.
+ * @param acpEvent The action's graph event.
+ */
+void NoteReplayedIdle(uint32_t aFormId, const char* acpEvent) noexcept
+{
+    const ReplayedIdleRule::Change cChange = ReplayedIdleRule::Read(acpEvent ? acpEvent : "");
+    if (cChange == ReplayedIdleRule::Change::kNone)
+        return;
+
+    std::scoped_lock _{s_furnitureLock};
+    if (cChange == ReplayedIdleRule::Change::kOutOfFurniture)
+    {
+        s_replayedIntoFurniture.erase(aFormId);
+        return;
+    }
+    if (s_replayedIntoFurniture.size() > kMaxCopyFurniture)
+        s_replayedIntoFurniture.clear();
+    s_replayedIntoFurniture.insert(aFormId);
+}
+
+/**
+ * Note an NPC gained whose copy here used a piece of furniture, or was put into a furniture's idle by a replay, and sits in it by its graph alone.
+ * Its graph is sent the furniture's exit a moment later, here and in the other games.
  *
  * @param apActor The NPC gained, still a copy here.
  */
 void NoteGainedInFurniture(Actor* apActor) noexcept
 {
-    bool usedFurniture = false;
+    bool inFurniture = false;
     {
         std::scoped_lock _{s_furnitureLock};
-        usedFurniture = s_copyFurniture.erase(apActor->formID) > 0;
+        const bool cUsedFurniture = s_copyFurniture.erase(apActor->formID) > 0;
+        const bool cReplayedIntoIt = s_replayedIntoFurniture.erase(apActor->formID) > 0;
+        inFurniture = cUsedFurniture || cReplayedIntoIt;
     }
-    if (usedFurniture && !apActor->IsDead() && SitsByGraphAlone(apActor))
+    if (inFurniture && !apActor->IsDead() && SitsByGraphAlone(apActor))
         s_gainedInFurniture.push_back({apActor->formID, std::chrono::steady_clock::now() + kFurnitureResetAfter});
 }
 

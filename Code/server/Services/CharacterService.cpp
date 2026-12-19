@@ -96,6 +96,29 @@ bool IsLivingFollower(World& aWorld, const entt::entity aEntity) noexcept
     const auto* pCharacter = aWorld.try_get<CharacterComponent>(aEntity);
     return pOwner && pCharacter && !pCharacter->IsDead() && ConnectedFollowerPlayer(aWorld, *pOwner);
 }
+
+/**
+ * Forget the actions kept for an actor that went through a load door or was teleported.
+ * Its game draws it afresh there, standing: replayed on a copy, the old actions would put it back on the chair it left, with no chair there.
+ * The game that then takes the copy over has an NPC whose AI cannot move it, and the scenes it plays in never end.
+ *
+ * @param aWorld The server's world.
+ * @param aEntity The actor.
+ * @param acBefore The place it left.
+ * @param acNow The place it is in.
+ */
+void ForgetActionsOfPlaceLeft(World& aWorld, const entt::entity aEntity, const CellIdComponent& acBefore, const CellIdComponent& acNow) noexcept
+{
+    if (!acBefore.IsApartFrom(acNow))
+        return;
+
+    auto* pAnimation = aWorld.try_get<AnimationComponent>(aEntity);
+    if (!pAnimation || pAnimation->ActionsReplayCache.GetActions().empty())
+        return;
+
+    spdlog::info("Actor {:X} went to another place: the {} actions kept for its copies are forgotten", World::ToInteger(aEntity), pAnimation->ActionsReplayCache.GetActions().size());
+    pAnimation->ActionsReplayCache.Clear();
+}
 } // namespace
 
 void CharacterService::Serialize(World& aRegistry, entt::entity aEntity, CharacterSpawnRequest* apSpawnRequest) noexcept
@@ -548,9 +571,11 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
         }
 
         auto& cellIdComponent = view.get<CellIdComponent>(*it);
+        const CellIdComponent cPlaceLeft = cellIdComponent;
         cellIdComponent.WorldSpaceId = message.WorldSpaceId;
         cellIdComponent.Cell = message.CellId;
         cellIdComponent.CenterCoords = GridCellCoords::CalculateGridCellCoords(message.Position);
+        ForgetActionsOfPlaceLeft(m_world, cEntity, cPlaceLeft, cellIdComponent);
 
         auto& movementComponent = view.get<MovementComponent>(*it);
         movementComponent.Position = message.Position;
@@ -826,7 +851,11 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         // A move that brings it back sends it to them again.
         // Players' characters are handled by their own cell changes.
         if (cCellChanged && !cIsPlayer && cCharacter != characterView.end())
+        {
+            // Before it is sent to the players of its new place, with the actions kept for it.
+            ForgetActionsOfPlaceLeft(m_world, entity, cCellBefore, cellIdComponent);
             UpdateViewsAfterMove(acMessage.pPlayer, entity, cCellBefore, cellIdComponent, cIsDragon);
+        }
 
         ReferenceUpdate relayed;
         relayed.UpdatedMovement = movement;

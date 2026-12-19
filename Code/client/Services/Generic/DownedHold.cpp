@@ -32,7 +32,7 @@ bool IsHeldDownStandUp(const Actor* apActor, const uint32_t aState) noexcept
 
 /**
  * The game's Actor::SetLifeState, refusing only the stand-up of this game's player while its down holds.
- * A copy's death before its 3D step is noted for the log (SpawnDeathDiag).
+ * A copy's death before its 3D step, or without its owner's word, is noted for the log (SpawnDeathDiag).
  *
  * @param apThis The actor whose life state changes.
  * @param aState The life state it is given.

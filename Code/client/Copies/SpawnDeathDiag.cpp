@@ -19,7 +19,7 @@ constexpr USHORT kStackFrames = 24;
 namespace SpawnDeathDiag
 {
 /**
- * Note a life state the game gives an actor, and log it with its stack when it is the first death of a copy still waiting for its 3D step.
+ * Note a life state the game gives an actor, and log it with its stack when it is a copy's death before its 3D step, or one its owner's game did not say.
  * Called from the game's Actor::SetLifeState, before the state is set; an actor that is no longer a copy, or already dead, is left out.
  *
  * @param apActor The actor.
@@ -29,18 +29,23 @@ namespace SpawnDeathDiag
 void NoteLifeState(Actor* apActor, const uint32_t aState, const void* apCaller) noexcept
 {
     ActorExtension* pExtension = apActor ? apActor->GetExtension() : nullptr;
-    if (!pExtension || !pExtension->AwaitingFirst3D || (aState != LifeStates::kDying && aState != LifeStates::kDead))
+    if (!pExtension || (aState != LifeStates::kDying && aState != LifeStates::kDead))
         return;
+    const bool cBeforeFirst3D = pExtension->AwaitingFirst3D;
     pExtension->AwaitingFirst3D = false;
     if (!pExtension->IsRemote() || apActor->IsDead())
         return;
 
 #ifdef SKYRIMVR
+    if (!cBeforeFirst3D && (pExtension->IsPlayer() || apActor->IsDyingOnOwnersWord()))
+        return;
     void* frames[kStackFrames];
     const USHORT cDepth = GameStack::Capture(frames, kStackFrames);
-    spdlog::warn("SpawnDeathDiag: copy {:X} given life state {} before its 3D step (3D {}); the stack that killed it:\n{}", apActor->formID, aState,
-                 apActor->GetNiNode() != nullptr, GameStack::Describe(frames, cDepth));
+    spdlog::warn("SpawnDeathDiag: copy {:X} given life state {} {} (3D {}); the stack that killed it:\n{}", apActor->formID, aState,
+                 cBeforeFirst3D ? "before its 3D step" : "without its owner's word", apActor->GetNiNode() != nullptr, GameStack::Describe(frames, cDepth));
 #else
+    if (!cBeforeFirst3D)
+        return;
     spdlog::warn("SpawnDeathDiag: copy {:X} given life state {} before its 3D step (3D {}); the game's life state set from {}", apActor->formID, aState,
                  apActor->GetNiNode() != nullptr, ModuleImage::Where(apCaller));
 #endif

@@ -216,7 +216,7 @@ private:
     void RunFollowerReclaims() const noexcept;
     /**
      * As party leader, ask once a second for the copies left unclaimed on arrival: each once it is near this player and has not ridden for a while.
-     * One that came far from this player is asked for when it comes near; one riding in its owner's game, once it has been still or off its seat (RiderClaimRule).
+     * One that came far from this player is asked for when it comes near; one riding in its owner's game, once it has been off its seat (RiderClaimRule).
      */
     void RunLeaderClaims() const noexcept;
     // Tells the server who became, or stopped being, this player's follower.

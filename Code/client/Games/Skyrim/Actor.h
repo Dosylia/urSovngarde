@@ -261,6 +261,12 @@ struct Actor : TESObjectREFR
     //! A protected NPC this game owns dies only with this game's player as the killer.
     void Kill(Actor* apKiller = nullptr) noexcept;
     /**
+     * Check whether Kill is killing this copy now, on this thread, as its owner's game said it died.
+     *
+     * @return True inside that call; always false on flat, which does not mark it.
+     */
+    [[nodiscard]] bool IsDyingOnOwnersWord() const noexcept;
+    /**
      * Bring a dead actor back to life where it lies, with its inventory and its 3D kept.
      * The game's own Resurrect is called with its 3D attached, on flat and VR alike.
      * No Reset follows: it unloads the actor, and a copy unloaded that way is removed, announced again and comes back dead, over and over.

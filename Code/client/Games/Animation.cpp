@@ -13,6 +13,7 @@
 #include <Misc/BSFixedString.h>
 
 #include <World.h>
+#include <Copies/DragonActionDiag.h>
 #include <Copies/Takeover.h>
 
 #include <mutex>
@@ -125,6 +126,9 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         action.EventName = apAction->eventName.AsAscii();
         action.TargetEventName = apAction->targetEventName.AsAscii();
         action.IdleId = apAction->idleForm ? apAction->idleForm->formID : 0;
+
+        // TEMPORARY: what a dragon does in the game that runs it.
+        DragonActionDiag::Note(pActor, action.EventName.c_str(), apAction->target, action.TargetEventName.c_str(), false, res != 0);
 
         // Save for later
         if (res)

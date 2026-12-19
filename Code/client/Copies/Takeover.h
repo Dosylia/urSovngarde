@@ -50,7 +50,18 @@ void NoteCartIdle(Actor* apActor, const char* acpEvent, bool aTaken) noexcept;
 void NoteCopyFurniture(uint32_t aFormId, uint32_t aFurnitureId) noexcept;
 
 /**
- * Note an NPC gained whose copy here used a piece of furniture and sits in it by its graph alone: its graph is sent the furniture's exit a moment later.
+ * Note an action replayed on an NPC copy, for whether it leaves the copy in a furniture's idle.
+ * A copy sent to a game late is put straight into the idle its owner last reported, without using any furniture here.
+ * Read when this game gains the NPC (NoteGainedInFurniture).
+ *
+ * @param aFormId The copy's form id.
+ * @param acpEvent The action's graph event.
+ */
+void NoteReplayedIdle(uint32_t aFormId, const char* acpEvent) noexcept;
+
+/**
+ * Note an NPC gained whose copy here used a piece of furniture, or was put into a furniture's idle by a replay, and sits in it by its graph alone.
+ * Its graph is sent the furniture's exit a moment later, here and in the other games.
  *
  * @param apActor The NPC gained, still a copy here.
  */

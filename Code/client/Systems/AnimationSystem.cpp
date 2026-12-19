@@ -19,6 +19,7 @@
 #include <Components.h>
 #include <World.h>
 #include <Copies/NpcHitDiag.h>
+#include <Copies/DragonActionDiag.h>
 #include <Copies/Takeover.h>
 
 #include <Forms/TESObjectCELL.h>
@@ -147,6 +148,10 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
                          apActor->GetActorValue(ActorValueInfo::kHealth), ActorState::LifeStateOf(first.State1));
         }
 
+        if (!cPlayerCopy)
+            Takeover::NoteReplayedIdle(apActor->formID, first.EventName.c_str());
+        // TEMPORARY: whether a dragon's copy does what the dragon did in its owner's game.
+        DragonActionDiag::Note(apActor, first.EventName.c_str(), pTarget, first.TargetEventName.c_str(), true, result != 0);
         // TEMPORARY: kept to show what state an NPC copy's graph was left in.
         if (!cPlayerCopy)
             Takeover::NoteReplay(apActor->formID, first.EventName.c_str(), result != 0);

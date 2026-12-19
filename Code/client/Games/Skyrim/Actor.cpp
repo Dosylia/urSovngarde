@@ -1187,6 +1187,20 @@ bool TP_MAKE_THISCALL(HookCanBeKilledBy, Actor, Actor* apAttacker)
 }
 #endif
 
+/**
+ * Check whether Kill is killing this copy now, on this thread, as its owner's game said it died.
+ *
+ * @return True inside that call; always false on flat, which does not mark it.
+ */
+bool Actor::IsDyingOnOwnersWord() const noexcept
+{
+#ifdef SKYRIMVR
+    return t_killedOnOwnersWord == this;
+#else
+    return false;
+#endif
+}
+
 void Actor::Kill(Actor* apKiller) noexcept
 {
     // Never kill players
@@ -1984,8 +1998,30 @@ static bool CallStealAlarm(Actor* apThis, TESObjectREFR* apRef, TESForm* apObjec
     }
 }
 
+/**
+ * The game's Actor::StealAlarm, kept from ending the session, and not run for what another game's actor did.
+ * The game bills its own player for a theft by its player or by an actor marked as its follower, so a copy with that mark costs this player a fine.
+ * A copy's own game sees the same theft and bills its own player for it.
+ *
+ * @param apThis The offender.
+ * @param apRef The object's reference.
+ * @param apObject The object's base form.
+ * @param aNum How many were taken.
+ * @param aTotal Their value.
+ * @param apOwner Who owns it.
+ * @param aAllowWarning Whether a witness may warn first.
+ */
 void TP_MAKE_THISCALL(HookStealAlarm, Actor, TESObjectREFR* apRef, TESForm* apObject, int32_t aNum, int32_t aTotal, TESForm* apOwner, bool aAllowWarning)
 {
+    const ActorExtension* pOffender = apThis ? apThis->GetExtension() : nullptr;
+    const bool cByCopy = pOffender && pOffender->IsRemote();
+    // TEMPORARY: who is named for a theft and by which code, to find why one player was fined for what the other did.
+    spdlog::info("TheftDiag: theft by {:X} ({}{}) of {} x {:X} (reference {:X}), value {}, owned by {:X}, reported from {}", apThis ? apThis->formID : 0,
+                 cByCopy ? "another game's, not reported here" : "this game's", apThis && apThis->IsPlayerTeammate() ? ", marked as this player's follower" : "", aNum,
+                 apObject ? apObject->formID : 0, apRef ? apRef->formID : 0, aTotal, apOwner ? apOwner->formID : 0, ModuleImage::Where(_ReturnAddress()));
+    if (cByCopy)
+        return;
+
     CrashGuard::Enter();
     const bool cSurvived = CallStealAlarm(apThis, apRef, apObject, aNum, aTotal, apOwner, aAllowWarning);
     CrashGuard::Leave();

@@ -3642,24 +3642,25 @@ static bool IsNearLocalPlayer(const Actor* apActor, const InterpolationComponent
 }
 
 /**
- * Check whether an NPC rides in its owner's game: seated or on a horse, or on its way in or out, while its owner moves it.
+ * Check whether an NPC rides in its owner's game: seated or on a horse, or on its way in or out, on something its owner moves or has moved.
  *
  * @param apActor The NPC.
  * @param apInterpolation Its playback of its owner's reports, if it has one.
+ * @param aHasRidden Whether it was found riding before, with its claim still waiting for that.
  * @return True while it rides (RiderClaimRule::IsRiding); false when its owner's movement is not known yet.
  */
-static bool IsRidingAtOwner(Actor* apActor, const InterpolationComponent* apInterpolation) noexcept
+static bool IsRidingAtOwner(Actor* apActor, const InterpolationComponent* apInterpolation, const bool aHasRidden) noexcept
 {
     static BSFixedString s_onHorse("bIsRiding");
     bool onHorse = false;
     apActor->animationGraphHolder.GetVariableBool(&s_onHorse, &onHorse);
     const float cOwnerSpeed = apInterpolation ? InterpolationSystem::ReportedSpeed(apActor->formID, *apInterpolation) : 0.f;
-    return RiderClaimRule::IsRiding(apActor->actorState.SitSleepState(), onHorse, cOwnerSpeed);
+    return RiderClaimRule::IsRiding(aHasRidden, apActor->actorState.SitSleepState(), onHorse, cOwnerSpeed);
 }
 
 /**
  * Decide whether the leader's claim on an NPC waits because it rides in its owner's game.
- * Taken over on a seat that moves, an NPC loses the seat, so it is asked for once it has been still or off its seat for RiderClaimRule::kStillBeforeClaim.
+ * Taken over on its ride, an NPC loses the seat, so it is asked for once it has been off it for RiderClaimRule::kOffSeatBeforeClaim.
  * While it waits, its claim stays due (RunLeaderClaims looks again each second); the start and the end of a wait are logged.
  *
  * @param apActor The NPC.
@@ -3670,27 +3671,27 @@ static bool IsRidingAtOwner(Actor* apActor, const InterpolationComponent* apInte
 static bool ClaimWaitsForRider(Actor* apActor, const InterpolationComponent* apInterpolation, RemoteComponent& aRemote) noexcept
 {
     const auto cNow = std::chrono::steady_clock::now();
-    const bool cStillWaiting = cNow - aRemote.LastRodeAt < RiderClaimRule::kStillBeforeClaim;
-    if (IsRidingAtOwner(apActor, apInterpolation))
+    const bool cHasRidden = aRemote.LastRodeAt != std::chrono::steady_clock::time_point{};
+    if (IsRidingAtOwner(apActor, apInterpolation, cHasRidden))
     {
-        if (!cStillWaiting)
-            spdlog::info("LeaderClaim: actor {:X} (server id {:X}) rides in its owner's game (sit/sleep state {}); not asked for until it has been still or off its seat for {} s",
-                         apActor->formID, aRemote.Id, apActor->actorState.SitSleepState(), RiderClaimRule::kStillBeforeClaim.count());
+        if (!cHasRidden)
+            spdlog::info("LeaderClaim: actor {:X} (server id {:X}) rides in its owner's game (sit/sleep state {}); not asked for until it has been off its seat for {} s",
+                         apActor->formID, aRemote.Id, apActor->actorState.SitSleepState(), RiderClaimRule::kOffSeatBeforeClaim.count());
         aRemote.LastRodeAt = cNow;
         aRemote.ClaimWhenNear = true;
         return true;
     }
 
-    if (cStillWaiting)
+    if (cNow - aRemote.LastRodeAt < RiderClaimRule::kOffSeatBeforeClaim)
     {
         aRemote.ClaimWhenNear = true;
         return true;
     }
 
-    if (aRemote.LastRodeAt != std::chrono::steady_clock::time_point{})
+    if (cHasRidden)
     {
-        spdlog::info("LeaderClaim: actor {:X} (server id {:X}) has been still or off its seat for {} s; asked for now", apActor->formID, aRemote.Id,
-                     RiderClaimRule::kStillBeforeClaim.count());
+        spdlog::info("LeaderClaim: actor {:X} (server id {:X}) has been off its seat for {} s; asked for now", apActor->formID, aRemote.Id,
+                     RiderClaimRule::kOffSeatBeforeClaim.count());
         aRemote.LastRodeAt = {};
     }
     return false;
@@ -3698,7 +3699,7 @@ static bool ClaimWaitsForRider(Actor* apActor, const InterpolationComponent* apI
 
 /**
  * As party leader, ask once a second for the copies left unclaimed on arrival: each once it is near this player and has not ridden for a while.
- * One that came far from this player is asked for when it comes near; one riding in its owner's game, once it has been still or off its seat (RiderClaimRule).
+ * One that came far from this player is asked for when it comes near; one riding in its owner's game, once it has been off its seat (RiderClaimRule).
  */
 void CharacterService::RunLeaderClaims() const noexcept
 {
