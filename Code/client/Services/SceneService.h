@@ -111,7 +111,8 @@ private:
      */
     void TellDoneActions(BGSScene* apScene) noexcept;
     /**
-     * Tell the party that a package action is complete, if this game runs its NPC and the party does not know yet.
+     * Tell the party that a package action is complete, if this game runs its NPC.
+     * It is told at once, and again every few seconds while the scene plays, for a player who was not there or has loaded a save since.
      *
      * @param aSceneId The scene.
      * @param aActionIndex The action's index in the scene.

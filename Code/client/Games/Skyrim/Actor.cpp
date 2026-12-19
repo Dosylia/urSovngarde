@@ -1999,9 +1999,10 @@ static bool CallStealAlarm(Actor* apThis, TESObjectREFR* apRef, TESForm* apObjec
 }
 
 /**
- * The game's Actor::StealAlarm, kept from ending the session, and not run for what another game's actor did.
+ * The game's Actor::StealAlarm, kept from ending the session, and not run where it would fine this player for another game's actor.
  * The game bills its own player for a theft by its player or by an actor marked as its follower, so a copy with that mark costs this player a fine.
  * A copy's own game sees the same theft and bills its own player for it.
+ * A theft by any other copy is reported as usual: the guards and shopkeepers this game runs react to it.
  *
  * @param apThis The offender.
  * @param apRef The object's reference.
@@ -2015,11 +2016,13 @@ void TP_MAKE_THISCALL(HookStealAlarm, Actor, TESObjectREFR* apRef, TESForm* apOb
 {
     const ActorExtension* pOffender = apThis ? apThis->GetExtension() : nullptr;
     const bool cByCopy = pOffender && pOffender->IsRemote();
+    const bool cByMarkedFollower = apThis && apThis->IsPlayerTeammate();
+    const bool cWouldFineThisPlayer = cByCopy && cByMarkedFollower;
     // TEMPORARY: who is named for a theft and by which code, to find why one player was fined for what the other did.
-    spdlog::info("TheftDiag: theft by {:X} ({}{}) of {} x {:X} (reference {:X}), value {}, owned by {:X}, reported from {}", apThis ? apThis->formID : 0,
-                 cByCopy ? "another game's, not reported here" : "this game's", apThis && apThis->IsPlayerTeammate() ? ", marked as this player's follower" : "", aNum,
-                 apObject ? apObject->formID : 0, apRef ? apRef->formID : 0, aTotal, apOwner ? apOwner->formID : 0, ModuleImage::Where(_ReturnAddress()));
-    if (cByCopy)
+    spdlog::info("TheftDiag: theft by {:X} ({}{}) of {} x {:X} (reference {:X}), value {}, owned by {:X}, reported from {}{}", apThis ? apThis->formID : 0,
+                 cByCopy ? "another game's" : "this game's", cByMarkedFollower ? ", marked as this player's follower" : "", aNum, apObject ? apObject->formID : 0,
+                 apRef ? apRef->formID : 0, aTotal, apOwner ? apOwner->formID : 0, ModuleImage::Where(_ReturnAddress()), cWouldFineThisPlayer ? "; not reported here" : "");
+    if (cWouldFineThisPlayer)
         return;
 
     CrashGuard::Enter();

@@ -20,7 +20,8 @@ TEST_CASE("A replayed action's name says whether it puts a copy into furniture",
     }
     SECTION("getting up, and what puts a graph back to standing, take it out")
     {
-        for (const char* cpEvent : {"IdleChairExitStart", "IdleFurnitureExit", "idleTableBackExit", "IdleForceDefaultState", "IdleStop", "IdleStopInstant", "ReturnToDefault"})
+        for (const char* cpEvent : {"IdleChairExitStart", "IdleFurnitureExit", "idleTableBackExit", "IdleForceDefaultState", "IdleStop", "IdleStopInstant", "ReturnToDefault",
+                                    "IdleWoodChopStop", "IdleMesmerizeStop"})
         {
             INFO(cpEvent);
             REQUIRE(Read(cpEvent) == Change::kOutOfFurniture);

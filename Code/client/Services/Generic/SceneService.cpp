@@ -213,7 +213,8 @@ void SceneService::TellDoneActions(BGSScene* apScene) noexcept
 }
 
 /**
- * Tell the party that a package action is complete, if this game runs its NPC and the party does not know yet.
+ * Tell the party that a package action is complete, if this game runs its NPC.
+ * It is told at once, and again every few seconds while the scene plays, for a player who was not there or has loaded a save since.
  *
  * @param aSceneId The scene.
  * @param aActionIndex The action's index in the scene.
@@ -225,12 +226,16 @@ void SceneService::TellActionDone(uint32_t aSceneId, uint32_t aActionIndex, uint
         return;
 
     RequestSceneActionDone request{};
-    if (!m_world.GetModSystem().GetServerModId(aSceneId, request.SceneId) || !m_book.NoteDoneHere(aSceneId, aActionIndex))
+    if (!m_world.GetModSystem().GetServerModId(aSceneId, request.SceneId))
+        return;
+    const SceneActionBook::Telling cTelling = m_book.NoteDoneHere(aSceneId, aActionIndex, std::chrono::steady_clock::now());
+    if (cTelling == SceneActionBook::Telling::kNotNow)
         return;
 
     request.ActionIndex = aActionIndex;
     m_transport.Send(request);
-    spdlog::info("SceneSync: package action {} of scene {:X} is complete for {:X}, run here; told the party", aActionIndex, aSceneId, aActorId);
+    if (cTelling == SceneActionBook::Telling::kFirstTime)
+        spdlog::info("SceneSync: package action {} of scene {:X} is complete for {:X}, run here; told the party", aActionIndex, aSceneId, aActorId);
 }
 
 /**
