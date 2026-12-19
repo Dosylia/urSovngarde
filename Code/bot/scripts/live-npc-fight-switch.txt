@@ -1,6 +1,7 @@
 # TEMPORARY (NpcHitDiag): a line each time an NPC this game runs turns its fight onto a player, off one, or from one player to the other.
 #
 #   python Tools\VR\live-check.py live-npc-fight-switch
+# ticket: T-319
 #
 # In play a spider the host's game ran fought one player, then the other, and the second was never hurt; no line said whom it fought when.
 # A bear of this game's is set on the player, then on the bot's character while the player goes unseen (tdetect).

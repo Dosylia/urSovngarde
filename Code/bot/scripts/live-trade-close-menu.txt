@@ -2,6 +2,7 @@
 #
 #   python Tools\VR\live-check.py live-trade-close-menu
 #   python Tools\VR\live-check.py --expect-fail live-trade-close-menu     on a build without the fix: must be RED
+# ticket: T-263
 #
 # Players had to close the menu by hand after every trade.
 # 1. The menu is closed; the bot asks; the player presses Trade in the box, which opens the menu; both accept; the swap runs and the menu closes.

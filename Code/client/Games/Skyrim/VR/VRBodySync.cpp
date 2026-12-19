@@ -3597,17 +3597,17 @@ bool IsWantedUnderGround(const Actor* apActor, PlacedCorpse& aPlaced, const glm:
 }
 
 /**
- * Measure how close the nearer of the player's hands is to any node of a body.
+ * Measure how close the nearer of a player's hands is to any node of a body.
  * Every node counts, not only the root: a dragon is dragged by a wing or the tail, far from its root.
  *
  * @param apBodyRoot The body's 3D root.
+ * @param apPlayer The player: this one, or another player's copy.
  * @return The distance in units; very large when the body or the hands are not known.
  */
-float NearestHandToBody(void* apBodyRoot) noexcept
+float NearestHandToBody(void* apBodyRoot, Actor* apPlayer) noexcept
 {
-    PlayerCharacter* pPlayer = PlayerCharacter::Get();
     Holding mine;
-    if (!apBodyRoot || !pPlayer || !ResolveHolding(pPlayer, mine) || (!mine.RightHand.Valid && !mine.LeftHand.Valid))
+    if (!apBodyRoot || !apPlayer || !ResolveHolding(apPlayer, mine) || (!mine.RightHand.Valid && !mine.LeftHand.Valid))
         return 1e9f;
 
     float nearest = 1e9f;
@@ -5447,6 +5447,46 @@ float NearestBladeToBody(void* apBodyRoot, const std::array<Blade, 2>& acBlades)
     return nearest;
 }
 
+// How far a body's nodes reach from its root, for IsBladeWithinBodyReach.
+struct BodyReach
+{
+    float Units = 0.f;
+    std::chrono::steady_clock::time_point MeasuredAt{};
+};
+
+/**
+ * Tell whether one of the local player's drawn blades comes within a body's reach of its root, the quick test before NearestBladeToBody walks its nodes.
+ * The reach, from the root to its farthest node, is measured again at most once a second.
+ *
+ * @param apBodyRoot The body's 3D root.
+ * @param acBlades The blades (LocalDrawnBlades); one of length 0 is left out.
+ * @param aReach The body's reach as last measured; measured again here when a second old.
+ * @param aNow The time now.
+ * @return True when a blade comes that near.
+ */
+bool IsBladeWithinBodyReach(void* apBodyRoot, const std::array<Blade, 2>& acBlades, BodyReach& aReach, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    if (!apBodyRoot || (acBlades[0].Length <= 0.f && acBlades[1].Length <= 0.f))
+        return false;
+
+    const glm::vec3 cRoot = ToGlm(At<NiTransform>(apBodyRoot, kWorldOffset).translate);
+    if (aNow - aReach.MeasuredAt >= std::chrono::seconds(1))
+    {
+        aReach.Units = 0.f;
+        VisitTree(apBodyRoot, 1024, [&](void*, void* pNode) {
+            if (pNode)
+                aReach.Units = std::max(aReach.Units, glm::distance(cRoot, ToGlm(At<NiTransform>(pNode, kWorldOffset).translate)));
+        });
+        aReach.MeasuredAt = aNow;
+    }
+
+    // Limbs swing out between two measurements; the margin keeps a touch there from being missed.
+    constexpr float cMargin = 50.f;
+    return std::any_of(acBlades.begin(), acBlades.end(), [&](const Blade& acBlade) {
+        return acBlade.Length > 0.f && DistanceToBlade(cRoot, acBlade) <= aReach.Units + cMargin + BodyClaimRule::kBladeReach;
+    });
+}
+
 bool TakeClash(Clash& aOut) noexcept
 {
     PendingClash pending{};
@@ -6669,18 +6709,20 @@ bool CaptureLocalPose(PlayerCharacter* apPlayer, VRPose& aOutPose, float& aOutHe
  * @param aFormId The body.
  * @param aAsked Whether this game asks for it.
  * @param aNearestHand How near this player's nearer hand is to it, in units.
+ * @param aNearestOtherHand How near the nearest hand of another player's copy is to it, in units.
  * @param aBladeNearAt When one of this player's drawn blades last touched it; the clock's zero when never.
  * @param aMovingSince When its motion was first seen.
  * @param aRestedFor How long it lay still before that.
  */
-void LogBodyMovingHere(const uint32_t aFormId, const bool aAsked, const float aNearestHand, const std::chrono::steady_clock::time_point aBladeNearAt,
-                       const std::chrono::steady_clock::time_point aMovingSince, const std::chrono::milliseconds aRestedFor) noexcept
+void LogBodyMovingHere(const uint32_t aFormId, const bool aAsked, const float aNearestHand, const float aNearestOtherHand,
+                       const std::chrono::steady_clock::time_point aBladeNearAt, const std::chrono::steady_clock::time_point aMovingSince,
+                       const std::chrono::milliseconds aRestedFor) noexcept
 {
     const float cHand = std::min(aNearestHand, 99999.f);
     if (aAsked)
     {
         if (aNearestHand > BodyClaimRule::kHandReach)
-            spdlog::info("Body {:X} is moving here with this player's blade on it (nearest hand {:.0f} units), after it lay still {} ms; asked for as by a hand", aFormId, cHand,
+            spdlog::info("Body {:X} is moving here with this player's blade on it (nearest hand {:.0f} units), after it lay still {} ms; asked for", aFormId, cHand,
                          aRestedFor.count());
         return;
     }
@@ -6690,9 +6732,37 @@ void LogBodyMovingHere(const uint32_t aFormId, const bool aAsked, const float aN
         blade = "no blade of this player's touched it";
     else if (aBladeNearAt + BodyClaimRule::kBladeLead < aMovingSince)
         blade = fmt::format("this player's blade last touched it {} ms before it moved", std::chrono::duration_cast<std::chrono::milliseconds>(aMovingSince - aBladeNearAt).count());
+    else if (aNearestOtherHand <= BodyClaimRule::kHandReach)
+        blade = fmt::format("this player's blade is on it, but another player's hand holds it ({:.0f} units)", aNearestOtherHand);
     else
         blade = fmt::format("this player's blade is on it, but it lay still only {} ms before", aRestedFor.count());
     spdlog::info("Body {:X} is moving here, but no hand of this player's is on it (nearest {:.0f} units) and {}; left to its owner", aFormId, cHand, blade);
+}
+
+/**
+ * Measure how close the nearest hand of another VR player's copy is to any node of a body.
+ * The other VR players are those whose poses this game plays (s_poses): only a VR player's hands hold a body.
+ *
+ * @param apBodyRoot The body's 3D root.
+ * @return The distance in units; very large when no other player's hand is known.
+ */
+float NearestOtherPlayerHandToBody(void* apBodyRoot) noexcept
+{
+    TiltedPhoques::Vector<uint32_t> formIds;
+    {
+        std::shared_lock lock(s_posesLock);
+        for (const auto& entry : s_poses)
+            formIds.push_back(entry.first);
+    }
+
+    float nearest = 1e9f;
+    for (const uint32_t cFormId : formIds)
+    {
+        Actor* pCopy = Cast<Actor>(TESForm::GetById(cFormId));
+        if (pCopy && pCopy->GetExtension() && pCopy->GetExtension()->IsRemotePlayer())
+            nearest = std::min(nearest, NearestHandToBody(apBodyRoot, pCopy));
+    }
+    return nearest;
 }
 
 /**
@@ -6739,6 +6809,7 @@ bool IsRemoteBodyGrabbedHere(Actor* apActor, const glm::vec3& acOwnerPosition) n
         std::chrono::steady_clock::time_point StillSince{};  // when it last moved, or its owner moved it; its rest starts there
         std::chrono::milliseconds RestedFor{};               // how long it lay still before the motion seen now
         std::chrono::steady_clock::time_point BladeNearAt{}; // when one of this player's drawn blades last touched it
+        BodyReach Reach{};                                   // how far its nodes reach from its root, so that only a blade near it walks them
     };
     static std::unordered_map<uint32_t, Watch> s_watch;
 
@@ -6759,7 +6830,9 @@ bool IsRemoteBodyGrabbedHere(Actor* apActor, const glm::vec3& acOwnerPosition) n
     }
 
     // A blade's touch can last a single frame, so it is looked for every frame while a blade is drawn.
-    if (NearestBladeToBody(pRoot, LocalDrawnBlades()) <= BodyClaimRule::kBladeReach)
+    // The body's nodes are walked only while a blade comes within their reach of its root.
+    if (const std::array<Blade, 2> cBlades = LocalDrawnBlades();
+        IsBladeWithinBodyReach(pRoot, cBlades, watch.Reach, now) && NearestBladeToBody(pRoot, cBlades) <= BodyClaimRule::kBladeReach)
         watch.BladeNearAt = now;
 
     // Sampled every 100 ms, as the owner samples its own bodies (CaptureBodyPose, at the snapshot rate).
@@ -6816,9 +6889,10 @@ bool IsRemoteBodyGrabbedHere(Actor* apActor, const glm::vec3& acOwnerPosition) n
     if (movingFor >= 300 && !watch.Reported)
     {
         watch.Reported = true;
-        const float cHand = NearestHandToBody(pRoot);
-        cGrabbed = BodyClaimRule::IsMovedByThisPlayer(cHand, watch.BladeNearAt, watch.MovingSince, watch.RestedFor);
-        LogBodyMovingHere(apActor->formID, cGrabbed, cHand, watch.BladeNearAt, watch.MovingSince, watch.RestedFor);
+        const float cHand = NearestHandToBody(pRoot, PlayerCharacter::Get());
+        const float cOtherHand = NearestOtherPlayerHandToBody(pRoot);
+        cGrabbed = BodyClaimRule::IsMovedByThisPlayer(cHand, cOtherHand, watch.BladeNearAt, watch.MovingSince, watch.RestedFor);
+        LogBodyMovingHere(apActor->formID, cGrabbed, cHand, cOtherHand, watch.BladeNearAt, watch.MovingSince, watch.RestedFor);
     }
 
     return cGrabbed;
@@ -6911,7 +6985,7 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
     // A body hanging still from one of this player's hands has not come to rest: the others would drop it under that hand.
     // The hand is looked for only when the body would stop being sent, so a held body costs one search every two seconds.
     const bool cStill = now - capture.MovedAt >= std::chrono::seconds(2) || (!capture.Boneless && now - capture.LastChangeAt >= std::chrono::seconds(2));
-    if (capture.Sent && cStill && NearestHandToBody(pRoot) <= 40.f)
+    if (capture.Sent && cStill && NearestHandToBody(pRoot, PlayerCharacter::Get()) <= 40.f)
     {
         capture.MovedAt = now;
         capture.LastChangeAt = now;
