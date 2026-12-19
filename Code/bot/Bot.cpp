@@ -74,6 +74,8 @@
 #include <Messages/RequestQuestUpdate.h>
 #include <Messages/RequestWarState.h>
 #include <Messages/NotifyQuestUpdate.h>
+#include <Messages/RequestSceneActionDone.h>
+#include <Messages/NotifySceneActionDone.h>
 #include <Messages/RequestActorValueChanges.h>
 #include <Messages/RequestDeathStateChange.h>
 #include <Messages/RequestHealthChangeBroadcast.h>
@@ -1982,6 +1984,14 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         const auto& message = static_cast<const NotifyQuestUpdate&>(acMessage);
         ++m_questUpdates[message.Id.BaseId];
         spdlog::info("Quest update relayed to this bot: quest {:X}:{:X}, stage {}, status {}", message.Id.ModId, message.Id.BaseId, message.Stage, message.Status);
+        return;
+    }
+
+    // A scene's package another party member's game says is complete, as the server passes it on.
+    if (opcode == NotifySceneActionDone::Opcode)
+    {
+        const auto& message = static_cast<const NotifySceneActionDone&>(acMessage);
+        spdlog::info("Scene package relayed to this bot: scene {:X}:{:X}, action {}", message.SceneId.ModId, message.SceneId.BaseId, message.ActionIndex);
         return;
     }
 
@@ -3931,6 +3941,23 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "scenedone <scene hex> <action>": a package action of a Skyrim.esm scene is complete in this bot's game, as the game that runs its NPC says it.
+    if (name == "scenedone")
+    {
+        uint32_t scene = 0;
+        if (args.size() < 2 || !ParseHex(args[0], scene))
+        {
+            spdlog::error("[script] scenedone needs a hex scene id and an action's index, e.g. 'scenedone 2726E 1'");
+            return true;
+        }
+        RequestSceneActionDone request{};
+        request.SceneId = GameId(0, scene);
+        request.ActionIndex = static_cast<uint32_t>(arg(1, 0.f));
+        SendMsg(request);
+        spdlog::info("[script] package action {} of scene {:X} said to be complete", request.ActionIndex, scene);
+        return true;
+    }
+
     // "war <owner> <flags> [<objective>=<flags> ...]": the civil war as a party leader's game sends it.
     // Every hold gets that owner and every objective those flags (1 shown, 2 completed, 4 failed); then each named objective its own.
     if (name == "war")
@@ -4136,6 +4163,35 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         values.Values[kHealth] = arg(0, 0.f);
         SendMsg(values);
         spdlog::info("[script] NPC {:X} sent at health {:.0f}", pNpc->ServerId, arg(0, 0.f));
+        return true;
+    }
+
+    // "npcidle <event>": an NPC this bot owns goes into that idle, named alone as the server replays it on a copy made late.
+    if (name == "npcidle")
+    {
+        if (args.empty())
+        {
+            spdlog::error("[script] npcidle needs a graph event, e.g. 'npcidle IdleTableEnterInstant'");
+            return true;
+        }
+        const KnownActor* pNpc = nullptr;
+        for (const auto& actor : m_actors)
+            if (actor.OwnedByUs && !actor.IsPlayer && actor.ServerId != m_serverId)
+                pNpc = &actor;
+        if (!pNpc)
+        {
+            spdlog::warn("[script] npcidle: this bot owns no NPC");
+            return true;
+        }
+        ActionEvent idle{};
+        idle.Tick = GetClock().GetCurrentTick();
+        idle.ActorId = pNpc->ServerId;
+        idle.EventName = args[0].c_str();
+        idle.TargetEventName = args[0].c_str();
+        RequestActionEvents actions{};
+        actions.Actions[pNpc->ServerId].push_back(idle);
+        SendMsg(actions);
+        spdlog::info("[script] NPC {:X} performs '{}'", pNpc->ServerId, args[0]);
         return true;
     }
 

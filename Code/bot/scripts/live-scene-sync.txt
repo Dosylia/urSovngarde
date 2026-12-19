@@ -1,0 +1,49 @@
+# A scene goes on here once the game that runs its NPC says the NPC's package is complete.
+# ticket: T-135
+#
+#   python Tools\VR\live-check.py live-scene-sync
+#   python Tools\VR\live-check.py --expect-fail live-scene-sync     on a build without the change: must be RED
+#
+# Every game plays a quest's scenes itself, and a package ends only in the game that runs its NPC.
+# In the other games the scene stood in that phase for good, and the later scenes of its NPCs never began: Helgen stopped at stage 70.
+# Here the bot runs Urag (reference 1C1B4), 7500 units in front of the player, where this game, leading, keeps him a copy.
+# The scene in which he fetches books (2726E) begins here: package 1, then package 2, then a line.
+# It must stand in its first phase, go on at the bot's word for each package, and end.
+# The other side, this game telling the party, is live-scene-sync-owner.
+log live scene sync
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+stay
+log REQUIRE bot logged info\] In the party of player \d+ as a member
+
+log -- the bot's Urag, 7500 units in front of the player
+infront 7500
+wait 1
+npc 1C1B4
+waitfor owned == 1 20
+wait 10
+log REQUIRE logged CharacterSpawnRequest, server id: \w+, form id: 1C1B4,
+
+log -- the scene begins here, with Urag a copy
+log DO papyrus Scene Start 2726E
+wait 50
+log REQUIRE scene 2726E playing
+log CHECK logged SceneSync: scene 2726E has stood in phase 0 for 45 s, waiting on package action 1 of 1C1B4, run by another game
+log CHECK absent SceneSync: package action 1 of scene 2726E set complete here
+expect owned == 1
+
+log -- his packages end in the bot's game
+scenedone 2726E 1
+wait 5
+log CHECK logged SceneSync: package action 1 of scene 2726E set complete here in phase 0
+scenedone 2726E 2
+wait 5
+log CHECK logged SceneSync: package action 2 of scene 2726E set complete here in phase 1
+wait 25
+log CHECK scene 2726E over
+log CHECK game alive
+wait 2
+log done
+stop

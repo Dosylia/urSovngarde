@@ -85,6 +85,7 @@
 #include <Messages/TradeCancelRequest.h>
 #include <Messages/TradeHandOverReport.h>
 #include <Messages/TradeResumeRequest.h>
+#include <Messages/RequestSceneActionDone.h>
 
 using TiltedPhoques::UniquePtr;
 
@@ -99,7 +100,7 @@ struct ClientMessageFactory
             PartyChangeLeaderRequest, PartyKickRequest, RequestActorValueChanges, RequestActorMaxValueChanges, EnterExteriorCellRequest, RequestHealthChangeBroadcast, ActivateRequest, LockChangeRequest, AssignObjectsRequest, RequestDeathStateChange, ShiftGridCellRequest,
             RequestOwnershipTransfer, RequestOwnershipClaim, RequestObjectInventoryChanges, SpellCastRequest, ProjectileLaunchRequest, InterruptCastRequest, AddTargetRequest, ScriptAnimationRequest, DrawWeaponRequest, MountRequest, NewPackageRequest, RequestRespawn, SyncExperienceRequest,
             RequestEquipmentChanges, SendChatMessageRequest, TeleportCommandRequest, PlayerRespawnRequest, DialogueRequest, SubtitleRequest, PlayerDialogueRequest, PlayerLevelRequest, TeleportRequest, RequestPlayerHealthUpdate, RequestWeatherChange, RequestCurrentWeather, RequestSetWaypoint,
-            RequestRemoveWaypoint, RemoveSpellRequest, SetTimeCommandRequest, RequestDroppedItemAdd, RequestDroppedItemRemove, RequestDroppedItemMove, RequestWorldObjectMove, ClashRequest, PlayerPlaceRequest, VoiceDataRequest, VoiceStateRequest, ArrowNockedRequest, PlayerDownedRequest, ReviveRequest, SafePointRequest, RequestActionEvents, RequestHourMove, RequestReferenceEnable, RequestWarState, RequestFollowerState, RequestPartyPlugin, RequestPartyValue, RequestActorPresence, RequestNpcPlugins, RequestTimeSkip, RequestCombatState, TradeInviteRequest, TradeAnswerRequest, TradeOfferRequest, TradeConfirmRequest, TradeCancelRequest, TradeHandOverReport, TradeResumeRequest>;
+            RequestRemoveWaypoint, RemoveSpellRequest, SetTimeCommandRequest, RequestDroppedItemAdd, RequestDroppedItemRemove, RequestDroppedItemMove, RequestWorldObjectMove, ClashRequest, PlayerPlaceRequest, VoiceDataRequest, VoiceStateRequest, ArrowNockedRequest, PlayerDownedRequest, ReviveRequest, SafePointRequest, RequestActionEvents, RequestHourMove, RequestReferenceEnable, RequestWarState, RequestFollowerState, RequestPartyPlugin, RequestPartyValue, RequestActorPresence, RequestNpcPlugins, RequestTimeSkip, RequestCombatState, TradeInviteRequest, TradeAnswerRequest, TradeOfferRequest, TradeConfirmRequest, TradeCancelRequest, TradeHandOverReport, TradeResumeRequest, RequestSceneActionDone>;
 
         return s_visitor(std::forward<T>(func));
     }

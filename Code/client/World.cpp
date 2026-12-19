@@ -15,6 +15,7 @@
 #include <Services/ObjectService.h>
 #include <Services/DroppedItemService.h>
 #include <Services/QuestService.h>
+#include <Services/SceneService.h>
 #include <Services/ActorValueService.h>
 #include <Services/InventoryService.h>
 #include <Services/MagicService.h>
@@ -63,6 +64,7 @@ World::World()
     ctx().emplace<DroppedItemService>(*this, m_dispatcher, m_transport);
     ctx().emplace<CalendarService>(*this, m_dispatcher, m_transport);
     ctx().emplace<QuestService>(*this, m_dispatcher);
+    ctx().emplace<SceneService>(*this, m_dispatcher, m_transport);
     ctx().emplace<PartyService>(*this, m_dispatcher, m_transport);
     ctx().emplace<ActorValueService>(*this, m_dispatcher, m_transport);
     ctx().emplace<InventoryService>(*this, m_dispatcher, m_transport);

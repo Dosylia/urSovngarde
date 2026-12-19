@@ -8,6 +8,8 @@
 #include <Messages/NotifyQuestUpdate.h>
 #include <Messages/RequestWarState.h>
 #include <Messages/NotifyWarState.h>
+#include <Messages/RequestSceneActionDone.h>
+#include <Messages/NotifySceneActionDone.h>
 
 #include <Setting.h>
 namespace
@@ -21,6 +23,7 @@ QuestService::QuestService(World& aWorld, entt::dispatcher& aDispatcher)
 {
     m_questUpdateConnection = aDispatcher.sink<PacketEvent<RequestQuestUpdate>>().connect<&QuestService::OnQuestChanges>(this);
     m_warStateConnection = aDispatcher.sink<PacketEvent<RequestWarState>>().connect<&QuestService::OnWarState>(this);
+    m_sceneActionDoneConnection = aDispatcher.sink<PacketEvent<RequestSceneActionDone>>().connect<&QuestService::OnSceneActionDone>(this);
 }
 
 void QuestService::OnWarState(const PacketEvent<RequestWarState>& acMessage) noexcept
@@ -32,6 +35,23 @@ void QuestService::OnWarState(const PacketEvent<RequestWarState>& acMessage) noe
 
     NotifyWarState notify{};
     notify.State = acMessage.Packet.State;
+    GameServer::Get()->SendToParty(notify, acMessage.pPlayer->GetParty(), acMessage.GetSender());
+}
+
+/**
+ * Tell the rest of the party that a scene's package action is complete in the game that runs its NPC.
+ *
+ * @param acMessage The scene and the action, from that game.
+ */
+void QuestService::OnSceneActionDone(const PacketEvent<RequestSceneActionDone>& acMessage) noexcept
+{
+    // Quests, and so their scenes, are shared in a party only.
+    if (!m_world.GetPartyService().GetPlayerParty(acMessage.pPlayer))
+        return;
+
+    NotifySceneActionDone notify{};
+    notify.SceneId = acMessage.Packet.SceneId;
+    notify.ActionIndex = acMessage.Packet.ActionIndex;
     GameServer::Get()->SendToParty(notify, acMessage.pPlayer->GetParty(), acMessage.GetSender());
 }
 

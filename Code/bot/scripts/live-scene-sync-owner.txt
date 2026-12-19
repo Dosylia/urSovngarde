@@ -1,0 +1,39 @@
+# This game tells the party when a scene's package ends for an NPC it runs.
+# ticket: T-135
+#
+#   python Tools\VR\live-check.py live-scene-sync-owner
+#   python Tools\VR\live-check.py --expect-fail live-scene-sync-owner     on a build without the change: must be RED
+#
+# The other side of live-scene-sync: here this game runs Urag (reference 1C1B4) in the Arcanaeum, and his scene 2726E plays.
+# Run it in a game in which the bot's Urag of live-scene-sync never was, or before that script.
+# At the end the player goes back to the rig's start by Papyrus MoveTo, as the bot finds nobody indoors.
+log live scene sync owner
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+log REQUIRE bot logged info\] In the party of player \d+ as a member
+log DO god on
+
+log -- to the Arcanaeum; Urag is this game's
+log DO console coc WinterholdCollegeArcanaeum
+wait 40
+log REQUIRE ref 1C1B4 near player 6000
+log DO papyrus Scene Start 2726E
+wait 3
+log REQUIRE scene 2726E playing
+wait 60
+log CHECK logged SceneSync: package action 1 of scene 2726E is complete for 1C1B4, run here; told the party
+log CHECK logged SceneSync: package action 2 of scene 2726E is complete for 1C1B4, run here; told the party
+log CHECK bot logged info\] Scene package relayed to this bot: scene 0:2726E, action 1
+log CHECK bot logged info\] Scene package relayed to this bot: scene 0:2726E, action 2
+log CHECK scene 2726E over
+
+log -- back to the rig's start in Tamriel
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

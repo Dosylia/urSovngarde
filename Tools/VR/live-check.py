@@ -48,7 +48,7 @@ Checks:
                                                                           pelvis), and that it is that close to it later
     ref npc ... | ref copy ...                                            any "ref" check, on this game's copy of the
                                                                           bot's NPC or of the bot, whatever its id here
-    scene <hex> playing                                                   a scene of the game's own plays
+    scene <hex> playing|over                                              a scene of the game's own plays, or does not
     ref <hex> world <hex>                                                 a reference is in that world space
     papyrus <Script> <Function> <self> [argument ...] is <value>          what a native function answers, e.g. Quest IsObjectiveCompleted 29940 n:101 is true
     ref <hex> cell same | ref <hex> cell other                            a reference of the game's own is in the
@@ -1352,9 +1352,9 @@ class Run:
                 detail = 'reference %s at %s, %s units from (%s)%s' % (form, [round(v) for v in at] if known else at,
                                                                      round(apart) if known else '?', ', '.join(words[3:6]), ', seen from above' if flat else '')
             elif who == 'scene':
-                # "scene <hex> playing": a scene of the game's own plays.
+                # "scene <hex> playing|over": a scene of the game's own plays, or does not.
                 playing = papyrus('Scene', 'IsPlaying', words[1])
-                ok = playing is True
+                ok = playing is (words[2] == 'playing')
                 detail = 'scene %s, IsPlaying %s' % (words[1], playing)
             elif who == 'ref' and words[2] == 'world':
                 # "ref <hex> world <hex>": in that world space. A reference outside the loaded area has no parent cell, but knows its world.
