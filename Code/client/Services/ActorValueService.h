@@ -145,6 +145,20 @@ private:
      */
     void CreateActorValuesComponent(entt::entity aEntity, Actor* apActor) noexcept;
 
+    /**
+     * Note a blow on another game's NPC in this game, so its owner's older health does not undo it (CopyHealthCorrection).
+     *
+     * @param aFormId The copy's form id.
+     */
+    void NoteHitHere(uint32_t aFormId) noexcept;
+    /**
+     * Count the seconds since a blow on a copy in this game.
+     *
+     * @param aFormId The copy's form id.
+     * @return The seconds; a large number when none was noted.
+     */
+    float SecondsSinceHitHere(uint32_t aFormId) const noexcept;
+
     World& m_world;
     entt::dispatcher& m_dispatcher;
     TransportService& m_transport;
@@ -161,4 +175,6 @@ private:
     Set<uint32_t> m_healthResends;
     //! Form ids of NPCs whose death a blow sent again, and when it may be sent again (ResendDeathAfterBlow).
     Map<uint32_t, std::chrono::steady_clock::time_point> m_deathResends;
+    //! Form ids of other games' NPCs a blow in this game reached, and when (NoteHitHere).
+    Map<uint32_t, std::chrono::steady_clock::time_point> m_hitsHere;
 };

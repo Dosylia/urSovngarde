@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 #include <Helpers/Throttle.h>
 #include <Helpers/PerfScope.h>
+#include <Copies/CopyHealthCorrection.h>
 
 #include <Services/ActorValueService.h>
 #include <Services/CombatService.h>
@@ -235,7 +236,7 @@ void ActorValueService::BroadcastActorValues() noexcept
         return;
 
     // Only changes are sent, so a copy that misses one stays wrong until the next change.
-    // A player's health, magicka and stamina are therefore re-sent every three seconds.
+    // A player's health, magicka and stamina, and an NPC's health, are therefore re-sent every three seconds.
     static std::chrono::steady_clock::time_point s_nextRefresh{};
     const auto refreshNow = std::chrono::steady_clock::now();
     const bool cRefresh = refreshNow >= s_nextRefresh;
@@ -288,7 +289,6 @@ void ActorValueService::BroadcastActorValues() noexcept
             }
         }
 
-        // Players only: NPC copies are corrected in OnActorValueChanges, and there are far more of them.
         if (cRefresh && isPlayer)
         {
             for (const uint32_t key : {uint32_t(ActorValueInfo::kHealth), uint32_t(ActorValueInfo::kMagicka), uint32_t(ActorValueInfo::kStamina)})
@@ -297,10 +297,16 @@ void ActorValueService::BroadcastActorValues() noexcept
                 requestMaxValueChanges.Values[key] = pActor->GetActorPermanentValue(key);
             }
         }
+        // A living NPC's health and its most: a copy that drifted from it, as by a blow only its own game saw, is put right (OnActorValueChanges).
+        else if (cRefresh && !pActor->IsDead())
+        {
+            requestValueChanges.Values[ActorValueInfo::kHealth] = pActor->GetActorValue(ActorValueInfo::kHealth);
+            requestMaxValueChanges.Values[ActorValueInfo::kHealth] = pActor->GetActorPermanentValue(ActorValueInfo::kHealth);
+        }
 
         // The server took a blow's change, and something here may have given the health back since.
         // Unchanged, it would not be sent, and the server would stay lower: its number is what a hand-off and a joining player take.
-        // The copies take it only when it is 25 or more away from theirs, as any value.
+        // The copies take it only when the gap is one CopyHealthCorrection puts right, as any value.
         // A small change still waiting to go out would land after it and take the server lower again, so it waits for the next broadcast.
         if (m_healthResends.contains(formIdComponent.Id) && (m_smallHealthChanges.contains(localComponent.Id) || m_smallSpellChanges.contains(localComponent.Id)))
             stillToResend.insert(formIdComponent.Id);
@@ -376,6 +382,8 @@ void ActorValueService::OnHealthChange(const HealthChangeEvent& acEvent) noexcep
 
     if (acEvent.DeltaHealth < 0.f && m_world.all_of<LocalComponent>(*cHitteeEntity))
         m_healthResends.insert(acEvent.HitteeId);
+    if (acEvent.DeltaHealth < 0.f && m_world.all_of<RemoteComponent>(*cHitteeEntity))
+        NoteHitHere(acEvent.HitteeId);
 
     if (acEvent.DeltaHealth > -1.0f && acEvent.DeltaHealth < 1.0f)
     {
@@ -395,6 +403,33 @@ void ActorValueService::OnHealthChange(const HealthChangeEvent& acEvent) noexcep
     m_transport.Send(requestHealthChange);
 
     spdlog::debug("Sent out delta health through collection: {:X}:{:f}", serverId, acEvent.DeltaHealth);
+}
+
+/**
+ * Note a blow on another game's NPC in this game, so its owner's older health does not undo it (CopyHealthCorrection).
+ *
+ * @param aFormId The copy's form id.
+ */
+void ActorValueService::NoteHitHere(const uint32_t aFormId) noexcept
+{
+    // Old entries only matter for a second and a half; a fight with many copies keeps the map small this way.
+    if (m_hitsHere.size() > 256)
+        m_hitsHere.clear();
+    m_hitsHere[aFormId] = std::chrono::steady_clock::now();
+}
+
+/**
+ * Count the seconds since a blow on a copy in this game.
+ *
+ * @param aFormId The copy's form id.
+ * @return The seconds; a large number when none was noted.
+ */
+float ActorValueService::SecondsSinceHitHere(const uint32_t aFormId) const noexcept
+{
+    const auto cHit = m_hitsHere.find(aFormId);
+    if (cHit == m_hitsHere.end())
+        return 1e9f;
+    return std::chrono::duration<float>(std::chrono::steady_clock::now() - cHit->second).count();
 }
 
 void ActorValueService::RunSmallHealthUpdates() noexcept
@@ -796,12 +831,11 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
             if (!isRemotePlayer)
             {
                 // An NPC's health here is only the sum of the damage deltas that arrived, so it drifts when one is lost.
-                // Only a gap that matters is corrected: the delta path carries deaths, and the two would fight every frame.
+                // Its owner sends it again every 3 s (BroadcastActorValues); which gaps are put right is CopyHealthCorrection's.
                 // Corrections are logged, to show whether deltas are being dropped.
                 const float current = pActor->GetActorValue(ActorValueInfo::kHealth);
-                const float gap = std::abs(current - value);
-                constexpr float cWorthCorrecting = 25.f;
-                if (gap < cWorthCorrecting)
+                const auto cTarget = CopyHealthCorrection::Target(current, value, kNpcCopyHealthFloor, SecondsSinceHitHere(pActor->formID));
+                if (!cTarget)
                     continue;
 
                 static std::chrono::steady_clock::time_point s_nextSaid{};
@@ -814,12 +848,9 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
 
                 // A number alone does not kill a copy (ApplyHealthChange): with no death played it would stay on its feet.
                 if (value < kNpcCopyHealthFloor)
-                {
                     SayNpcCopyKeptUp(pActor, value);
-                    value = kNpcCopyHealthFloor;
-                }
 
-                pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, value);
+                pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, *cTarget);
                 continue;
             }
 

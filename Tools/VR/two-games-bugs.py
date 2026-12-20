@@ -33,6 +33,8 @@ ASK_FILE = os.path.join(tempfile.gettempdir(), 'two-games-second')
 SESSION_START = 'Skyrim Together client, build'
 ANCHOR_LOG = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
 OLD_ORC, BANDIT_MELEE, BANDIT_TANK, MAGE = '62128', 'F62D7', 'F62D9', '753CB'
+# Ralof, a reference of the save (not a base to place): a game keeps the same actor for him across a reconnect.
+RALOF = '0x0002BF9E'
 ITEM = '12EB7'
 FIREBOLT, SPARKS = '12FD0', '2DD2A'
 MISTWATCH, WINDHELM = 'Tamriel 34 -9', 'Tamriel 33 6'
@@ -1081,6 +1083,97 @@ def t_walk_away(r, n):
             len(apart), len(near), sum(1 for _, d in apart if d > 200), ', '.join('%s %.0f' % x for x in apart if x[1] > 200)[:300], ', '.join(missing)[:300]))
 
 
+def t_copy_health(r, n):
+    """2026-12-20 drift: a copy's health lowered in its own game stayed under its owner's for over a minute, as the owner sends an NPC's health only when its own changes.
+    The first game places an NPC; the second takes 30 off its copy; 8 s later the copy must be within 10 of its owner's health again. The note says PASS or FAIL."""
+    for g in (r.a, r.b):
+        g.tough()
+        g.set_ai(False)
+    r.both_at(gap=250)
+    form = r.a.spawn(MAGE)
+    time.sleep(8)
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
+    there = r.b.sids.get(sid) if sid else None
+    if not there:
+        n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
+    else:
+        r.b.p.tool('papyrus', {'action': 'call', 'script': 'Actor', 'function': 'DamageActorValue', 'self': {'form': there}, 'args': ['Health', 30.0]})
+        lowered = r.b.actor(there)
+        time.sleep(8)
+        owner, copy = r.a.actor(form), r.b.actor(there)
+        if not owner or not copy:
+            n.append('NOT RUN: the NPC or its copy is gone (owner %s, copy %s)' % (bool(owner), bool(copy)))
+        else:
+            gap = abs(owner['hp'] - copy['hp'])
+            n.append('%s: 8 s after the copy lost 30 in the second game (it read %.0f then), the owner has %.0f and the copy %.0f' % (
+                'PASS' if gap <= 10 else 'FAIL', lowered['hp'] if lowered else -1, owner['hp'], copy['hp']))
+    for g in (r.a, r.b):
+        g.set_ai(True)
+
+
+def feet_swing(game, form, seconds):
+    """How far a foot swings against the pelvis, sideways, sampled that long in that game; None when the feet could not be read.
+    Walking legs read 28-75 units, a body walking on the spot too, and standing ones about 3 (live-check's feet check): the graph's Speed cannot tell."""
+    def node(name):
+        at = [game.papyrus('NetImmerse', 'GetNodeWorldPosition' + axis, None, [{'form': form}, name, False]) for axis in 'XY']
+        return at if all(isinstance(v, (int, float)) for v in at) and any(at) else None
+    offsets = {'NPC L Foot [Lft ]': [], 'NPC R Foot [Rft ]': []}
+    end = time.time() + seconds
+    while time.time() < end:
+        pelvis = node('NPC Pelvis [Pelv]')
+        for name, got in offsets.items():
+            foot = node(name)
+            if pelvis and foot:
+                got.append((foot[0] - pelvis[0], foot[1] - pelvis[1]))
+    spans = [max(math.dist(a, b) for a in got for b in got) for got in offsets.values() if len(got) >= 5]
+    return max(spans) if spans else None
+
+
+def t_rejoin_walk(r, n):
+    """2026-12-20 16:29: after a reconnect an NPC walked on the spot against a wall while its owner's stood. Offline, the reconnecting game ran it and its AI began a walk; back as a copy, nothing ended it.
+    The first game runs Ralof, a reference of the save, and keeps him standing (its AI off); the second drops its connection, walks him by its own AI, and connects again mid-walk.
+    A placed NPC would not do: its copy is made anew on a reconnect, with a graph that never walked. Run it in fresh games: the walk is left on.
+    Its copy's legs must stand within 10 s, as its owner's do. The note says PASS or FAIL."""
+    r.a.tough()
+    r.b.tough()
+    r.a.set_ai(False)
+    r.b.set_ai(True)
+    r.both_at(gap=250)
+    form = RALOF
+    r.a.papyrus('ObjectReference', 'MoveTo', form, [{'form': play.PLAYER_FORM}, 0.0, 200.0, 0.0, False])
+    time.sleep(10)
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in r.a.sids.items() if f == form), None)
+    there = r.b.sids.get(sid) if sid else None
+    if not there:
+        n.append('NOT RUN: the first game does not run Ralof (server id %s), or the second has no copy of him' % sid)
+        r.a.set_ai(True)
+        return
+    toggle_connection(r.b, r.a)
+    time.sleep(5)
+    r.b.papyrus('Actor', 'KeepOffsetFromActor', there, [{'form': play.PLAYER_FORM}, 0.0, -1500.0, 0.0, 0.0, 0.0, 0.0, 150.0, 75.0])
+    walking = feet_swing(r.b, there, 3)
+    if not r.b.connected() and walking is not None and walking >= 25:
+        toggle_connection(r.b, r.a)
+        time.sleep(15)
+        # The copy can come back under another id: the server's id says which it is now.
+        r.b.read_log()
+        copy = r.b.sids.get(sid) or there
+        copy_swing, owner_swing = feet_swing(r.b, copy, 6), feet_swing(r.a, form, 4)
+        verdict = 'NOT RUN (its feet could not be read)' if copy_swing is None else 'PASS' if copy_swing <= 8 else 'FAIL'
+        n.append('%s: offline the second game walked the NPC (feet swinging %.0f units); after the reconnect (connected %s) its copy %s\'s feet swing %s units, its owner\'s %s' % (
+            verdict, walking, r.b.connected(), copy, None if copy_swing is None else round(copy_swing), None if owner_swing is None else round(owner_swing)))
+    else:
+        n.append('NOT RUN: the second game was not offline with the NPC walking (connected %s, feet swinging %s)' % (r.b.connected(), walking))
+        if not r.b.connected():
+            toggle_connection(r.b, r.a)
+            time.sleep(15)
+    r.a.set_ai(True)
+
+
 def t_sword_pause(r, n):
     """2026-11-15 Companions: one game sat paused in its journal while the other player drew a sword, and the paused game never showed it.
     The watcher pauses, the drawer draws, the watcher runs again: its copy of the drawer should hold the sword out."""
@@ -1118,7 +1211,7 @@ def t_sword_pause(r, n):
     call(drawer, 'SheatheWeapon')
 
 
-TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause}
+TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'rejoin-walk': t_rejoin_walk}
 
 
 def game_ids():
