@@ -1,0 +1,70 @@
+"""Tests for rig_batches.py: the game sessions of a run, and the second run of a script.
+
+Run: python Tools/VR/test_rig_batches.py
+"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import rig_batches  # noqa: E402
+
+
+class AreaLoads(unittest.TestCase):
+    def test_save_loads_and_console_travel_count(self):
+        """Save loads and console travel count."""
+        script = 'log DO load last\r\nlog DO console coc WhiterunBanneredMare\r\nlog DO console cow Tamriel 34 -9\r\nlog DO console player.moveto 44E13\r\n'
+        self.assertEqual(rig_batches.area_loads(script), 4)
+
+    def test_other_actions_and_comments_do_not_count(self):
+        """Other actions and comments do not count."""
+        script = '# log DO load last\nlog DO console player.kill\nlog DO papyrus ObjectReference MoveTo 14 copy\nlog DO logmark\n'
+        self.assertEqual(rig_batches.area_loads(script), 0)
+
+
+class SplitIntoSessions(unittest.TestCase):
+    def test_scripts_without_loads_share_a_session(self):
+        """Scripts without loads share a session, up to the script limit."""
+        names = ['a', 'b', 'c', 'd', 'e']
+        sessions = rig_batches.split_into_sessions(names, dict.fromkeys(names, 0), most_loads=6, most_scripts=4)
+        self.assertEqual(sessions, [['a', 'b', 'c', 'd'], ['e']])
+
+    def test_a_session_ends_before_its_loads_pass_the_limit(self):
+        """A session ends before its loads pass the limit, and the order is kept."""
+        loads = {'a': 4, 'b': 0, 'c': 2, 'd': 2, 'e': 0}
+        sessions = rig_batches.split_into_sessions(list(loads), loads, most_loads=6, most_scripts=20)
+        self.assertEqual(sessions, [['a', 'b', 'c'], ['d', 'e']])
+
+    def test_a_script_over_the_limit_still_runs(self):
+        """A script with more loads than the limit still runs, alone."""
+        loads = {'a': 0, 'b': 9, 'c': 0}
+        self.assertEqual(rig_batches.split_into_sessions(list(loads), loads, most_loads=6), [['a'], ['b'], ['c']])
+
+
+class SecondRun(unittest.TestCase):
+    def test_only_a_run_that_did_not_pass_is_repeated(self):
+        """Only a run that did not pass is repeated."""
+        self.assertTrue(rig_batches.needs_second_run('failed', False, False, False))
+        self.assertTrue(rig_batches.needs_second_run('invalid', False, False, False))
+        self.assertFalse(rig_batches.needs_second_run('ok', False, False, False))
+
+    def test_red_runs_known_reds_and_crashes_are_not_repeated(self):
+        """Red runs, known reds and crashed games are not repeated."""
+        self.assertFalse(rig_batches.needs_second_run('failed', True, False, False))
+        self.assertFalse(rig_batches.needs_second_run('failed', False, True, False))
+        self.assertFalse(rig_batches.needs_second_run('failed', False, False, True))
+
+    def test_passing_the_second_time_is_not_a_pass(self):
+        """Passing the second time is not a pass."""
+        kind, note = rig_batches.after_second_run('FAILED: copy 3d', 'ok', 'ok')
+        self.assertEqual(kind, 'unreliable')
+        self.assertIn('FAILED: copy 3d', note)
+
+    def test_failing_twice_keeps_the_second_verdict(self):
+        """Failing twice keeps the second verdict."""
+        self.assertEqual(rig_batches.after_second_run('FAILED: a', 'failed', 'FAILED: b'), ('failed', 'FAILED: b (the first run too: FAILED: a)'))
+
+
+if __name__ == '__main__':
+    unittest.main()

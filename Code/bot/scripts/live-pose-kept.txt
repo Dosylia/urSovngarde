@@ -8,6 +8,7 @@
 # rebuilding the bones from the animation: at some frames the draw shows the game's own stance, 15 to 50 units away (the flicker).
 # PoseKeepDiag counts, every 10 s, at how many frame ends the pelvis was still where the last one put it.
 # Before the change it was moved at every frame end on the rig (599 of 599); now the pose is written again after that update.
+# A window may hold 2 such frame ends: a copy lost at more of them is seen to flicker.
 # The setup is live-hands': the bot replays the player's own stream as its character, 50 units in front of the headset.
 log live pose kept
 waitfor connected 45
@@ -30,8 +31,8 @@ replay me 3
 wait 3
 # Two whole 10 s windows of the copy posed.
 wait 22
-log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at \d{1,2} \(
-log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at \d{3,} \(
+log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at [0-2] \(
+log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at (?:[3-9]|\d\d+) \(
 log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
 log CHECK game alive
 wait 3

@@ -1,0 +1,88 @@
+# A VR player's copy keeps its pose after a shared wait: before it, after it, and for a copy made after it.
+#
+#   python Tools\VR\live-check.py live-pose-kept-after-sleep
+# ticket: T-9
+# max runtime: 600
+#
+# In play the flicker followed a sleep: the other player's copy made after it lost its pose at a quarter of the frame ends and more.
+# It has never been seen red: the rig's copy stays clean through all four phases, so this does not show that flicker.
+# On a fresh MGO rig the copy was not posed until the game had been through a loading screen: phase 1 stops the script then, run it again.
+# The setup is live-pose-kept's: the bot replays the player's own stream as its character, 50 units in front of the headset.
+# The rig server must share the time: Gameplay:bEnableSleep=true in build\windows\x64\release\config\STServer.ini, set while it is stopped.
+log live pose kept after sleep
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+handtargets -2 -18 38 8 -16 40
+
+log -- phase 1: before the wait
+log DO logmark
+replay me 3
+wait 25
+log -- a copy that is never posed proves nothing: stop here then
+log REQUIRE logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends
+log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at [0-2] \(
+log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at (?:[3-9]|\d\d+) \(
+
+log -- the wait: the bot confirms first and the player last
+timeskip 2
+wait 2
+log DO logmark
+log DO menu open Sleep/Wait Menu
+log DO sleep 2
+log DO key e 200
+wait 15
+log CHECK logged SleepVote: everyone confirmed, skipping [\d.]+ h
+
+log -- phase 2: the same copy after the wait
+log DO logmark
+replay me 3
+wait 25
+log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at [0-2] \(
+log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at (?:[3-9]|\d\d+) \(
+
+log -- phase 3: a copy made after the wait
+disconnect
+wait 5
+reconnect
+waitfor connected 60
+waitfor known other 40
+wait 5
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO logmark
+replay me 4
+wait 35
+log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at [0-2] \(
+log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at (?:[3-9]|\d\d+) \(
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+
+log -- phase 4: a loading screen after the wait, out to the inn and back, as the other player's game had one
+log DO console coc WhiterunBanneredMare
+wait 30
+log DO waitfor inworld 90
+log DO console cow Tamriel 34 -9
+wait 30
+log DO waitfor inworld 90
+disconnect
+wait 5
+reconnect
+waitfor connected 60
+waitfor known other 40
+wait 5
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO logmark
+replay me 4
+wait 35
+log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at [0-2] \(
+log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at (?:[3-9]|\d\d+) \(
+log CHECK game alive
+log done
+stop

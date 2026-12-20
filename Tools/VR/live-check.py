@@ -14,6 +14,8 @@ build, the rig's frame rate, the bot's fake network and when the bot started, wa
 precondition did not hold, or the bot warned that a line could not do its part, such as "nobody to hit": the run
 proves nothing either way); INCONCLUSIVE (nothing failed, but a check found nothing to judge and said SKIPPED);
 NOT RUN. With --expect-fail: RED (a check failed, so the test catches the bug) or NOT RED (it passed without the fix).
+A run that is not a pass is run once more at once; both are kept in the history. ok the second time is shown as UNRELIABLE, never as a pass.
+Red runs, known reds and crashed games are run once.
 A test counts once it has been RED on a build without its fix and ok with it.
 Every new script names the ticket it proves in its header (`# ticket: T-n`); one that fails on purpose until a ticket is
 fixed says `# known red: T-n`, and its failure shows as KNOWN RED, never counted as a failure (script_tickets.py).
@@ -178,6 +180,7 @@ from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, wait_for_save_load
 from journey_steps import Steps  # noqa: E402
 from referee_lines import breaks_in, nothing_judged, read_allowed_rules, read_proving_rules, watched_in  # noqa: E402
 from script_gate import GATE_FILE, add_gates  # noqa: E402
+import rig_batches  # noqa: E402
 from script_tickets import code_hash, merge_tickets, read_ticket_header  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -759,6 +762,10 @@ def setup():
 SETUP = setup()
 # Where each run's verdict is kept: the file LIVE_CHECK_HISTORY names (set on the rig's PC), else one in the build folder.
 HISTORY = os.environ.get('LIVE_CHECK_HISTORY') or os.path.join(ROOT, 'build', 'live-history.jsonl')
+
+
+# The pause after a script, for the server to take its bot out before the next one joins; the game has dropped the copy within 0.1 s.
+BOT_GONE_PAUSE = 2
 
 
 def now():
@@ -3239,10 +3246,50 @@ def run_conditions(lines, env):
     return (fps[len(fps) // 2] if fps else None), network
 
 
+def print_sessions(names):
+    """
+    Print the game sessions a run of those scripts takes, one a line (run-live.ps1).
+
+    @param names The scripts, in the order they run.
+    """
+    loads = {}
+    for name in names:
+        with io.open(os.path.join(ROOT, 'Code', 'bot', 'scripts', name + '.txt'), encoding='utf-8', errors='replace') as f:
+            loads[name] = rig_batches.area_loads(f.read())
+    for session in rig_batches.split_into_sessions(names, loads):
+        print(' '.join(session))
+
+
+def run_script(name, expect_fail, facts):
+    """
+    Run one script once and keep its verdict in the history.
+
+    @param name The script.
+    @param expect_fail True for a red run on a build without the fix.
+    @param facts What every record of this script carries: its hash, its tickets, and whether this is its second run.
+    @return The run, its results, the verdict and the note.
+    """
+    started = now()
+    run = Run(name)
+    results = run.run()
+    kind, note = verdict(run, results, expect_fail)
+    lines = session_lines()
+    fps, network = run_conditions(lines[getattr(run, 'log_start', 0):], getattr(run, 'bot_env', os.environ))
+    record(dict({'time': started, 'script': name, 'build': client_build(lines), 'verdict': kind, 'expect_fail': expect_fail,
+                 'times': dict(run.times, checked=now()), 'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
+                 'checks': [{'result': 'skip' if ok is None else ('pass' if ok else 'fail'), 'check': text, 'detail': str(detail)[:300]}
+                            for ok, text, detail in results]}, **facts))
+    time.sleep(BOT_GONE_PAUSE)
+    return run, results, kind, note
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != '--flat']
     if args == ['--list']:
         print('\n'.join(ALL))
+        return 0
+    if args[:1] == ['--sessions']:
+        print_sessions(args[1:] or ALL)
         return 0
     # --expect-fail: the build in the game is one without the fix the scripts guard; each must fail to count as a test.
     expect_fail = '--expect-fail' in args
@@ -3303,23 +3350,26 @@ def main():
     if startup:
         failed += 1
     for name in scripts:
-        started = now()
         # A game that went down takes every later script with it; say so once instead of failing each in turn.
         try:
             urllib.request.urlopen(HEALTH, timeout=6).read()
         except Exception:
             table.append((name, 0, 0, 'NOT RUN: the game is gone'))
             failed += 1
-            record(dict({'time': started, 'script': name, 'script_hash': script_hashes[name], 'verdict': 'not run', 'note': 'the game is gone', 'expect_fail': expect_fail},
+            record(dict({'time': now(), 'script': name, 'script_hash': script_hashes[name], 'verdict': 'not run', 'note': 'the game is gone', 'expect_fail': expect_fail},
                         **script_proves[name]))
             continue
-        run = Run(name)
-        results = run.run()
-        kind, note = verdict(run, results, expect_fail)
+        facts = dict(script_proves[name], script_hash=script_hashes[name])
+        known_red = script_proves[name]['knownRed']
+        run, results, kind, note = run_script(name, expect_fail, facts)
+        if rig_batches.needs_second_run(kind, expect_fail, bool(known_red), bool(getattr(run, 'crash', None))):
+            print('   -- not a pass: run once more, to tell a real result from a chance one', flush=True)
+            first_note = note
+            run, results, second_kind, second_note = run_script(name, expect_fail, dict(facts, rerun=True))
+            kind, note = rig_batches.after_second_run(first_note, second_kind, second_note)
         bad = [text for ok, text, _ in results if ok is False]
         total += len(results)
         # A script known red for an open ticket fails on purpose: shown, never counted as a failure.
-        known_red = script_proves[name]['knownRed']
         if known_red and kind == 'failed' and not getattr(run, 'crash', None):
             note = 'KNOWN RED (%s): %s' % (', '.join(known_red), note)
         elif known_red and kind == 'ok':
@@ -3328,15 +3378,8 @@ def main():
         elif kind not in ('ok', 'red'):
             failed += 1
         shots += run.shots
-        lines = session_lines()
-        fps, network = run_conditions(lines[getattr(run, 'log_start', 0):], getattr(run, 'bot_env', os.environ))
-        record(dict({'time': started, 'script': name, 'script_hash': script_hashes[name], 'build': client_build(lines), 'verdict': kind, 'expect_fail': expect_fail,
-                'times': dict(run.times, checked=now()), 'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
-                'checks': [{'result': 'skip' if ok is None else ('pass' if ok else 'fail'), 'check': text, 'detail': str(detail)[:300]}
-                           for ok, text, detail in results]}, **script_proves[name]))
         table.append((name, len(results), len(bad), note))
         report_rows.append((name, kind, note, results, jank_text(getattr(run, 'jank', {})), run.shots))
-        time.sleep(6)  # let the server finish removing the bot before the next one joins
 
     print('\n%-20s %6s %6s  %s' % ('script', 'checks', 'failed', ''))
     for name, n, bad, note in table:
