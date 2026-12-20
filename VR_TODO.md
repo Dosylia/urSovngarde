@@ -25,6 +25,21 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
       Rig, two real games on one PC: a quiet minute gave 254 comparisons of 20 characters, none differing; a copy's health lowered in the second game alone (10 against 50) opened a `Drift:` line within 4 s. A copy moved 600 units snapped back to its owner's place, so nothing to report there.
       Found on the way: a copy's health changed in its own game stays changed, as the owner sends health only when its own changes.
       To see in play: a session together, then the server log's `Drift:` lines and summaries.
+      First play, 2026-12-20 16:25-16:55 (MGO, build 4abe5821): 500 to 1100 comparisons a minute of 30 to 58 characters; place and life agreed but for a few 3-7 s gaps around hand-overs.
+      What players saw go wrong was what NPCs did (walking on the spot, standing on a horse, gear gone), which the report does not carry yet: their action, mount and worn items are the next things to add.
+- [ ] **A copy's health that changes in its own game is never put right** (drift, 2026-12-20). Copies sat at 10 health against 35 at their owner for 96 s; the owner sends health only when its own changes. Seen on the rig too (a copy lowered to 10 stayed at 10 against 50).
+      Fixed, uncommitted, not seen in play: the owner sends each living NPC's health and its most every 3 s, and the copy takes a gap over 10 points and a tenth (at most 50) of the owner's health (`CopyHealthCorrection`, 5 unit tests), not raised within 1.5 s of a blow in its own game.
+      Build 4abe5821-dirty.9e271b3, FUS only. Rig, two real games, `two-games-bugs.py copy-health`: red on the build before (copy 20, owner 50, 8 s after the copy lost 30), green on the fix (50 and 50).
+      live-npc, live-copy-health-first and live-copy-bleedout ok, twice. One rig crash on the first run, not reproduced in two reruns: SkyrimVR.exe+0x2B57C3 from +0x70881E on a job thread, reading 0x500000009, a bear this game had taken over on its stack; the one health correction before it was one the old rule made too.
+- [ ] **NPCs walk on the spot after the other player reconnects** (2026-12-20 16:29, the AP Helgen inn). On the disconnect every copy became the game's own for 4 s and its AI started a walk (`ActionFlood ... NPC_TurnToWalkRight90`); back as copies, the one `moveStop` sent was refused (`ReplayDiag: refused 'moveStop' on AAF99`), and since T-343 a copy's AI no longer ends a walk.
+      The owner stood (`SceneSync: scene 8A2000FA has stood in phase 7`), so the copy walked against the wall until removed 2 minutes later.
+      Likely fix, not built without a reproduction: the path that makes a reconnecting game's NPC a copy again (CharacterService, "its assignment went to another game") does not call `InterpolationSystem::WatchLostStride`, which the hand-over path does.
+      Not reproduced on the rig yet. The bot sends no movement for a standing NPC, unlike a real game (ten reports a second), so a bot test goes red for another reason; `two-games-bugs.py rejoin-walk` needs a reference of the save, as a placed NPC's copy is made anew on a reconnect, and Ralof, offline in the second game, did not walk at `KeepOffsetFromActor` (the placed mage did).
+- [ ] **A dead NPC's copy goes naked when its owner changes its gear after the death** (Lokir, 2026-12-20 16:34). The owner took the bound-hands item off the body and put three pieces on; each armor equip on the copy takes all worn armor off and puts it back (`InventoryService::OnNotifyEquipmentChanges`), three times in 24 ms on a fresh ragdoll.
+      Nothing repairs it: the naked NPC check skips the dead. Not covered by a rig test (`live-dead-copy-hands` checks weapons and arrows only).
+- [ ] **A beheading's second body falls without end after it changes owner** (2026-12-20 16:35, the first prisoner). Each game's beheading mod made its own body (known, line about the two bodies under "Helgen"), the server then swapped their owners, and the body player 2's game now owned fell to z -1195355: FallStop only catches copies.
+- [ ] **After a reconnect, the other player's copy has a changed skeleton and more of its pose left to the game** (2026-12-20, after the shared sleep). Player 2 reconnected 24 s after waking; every copy of player 1 made after it went from 168 nodes and 220 flattened bones to about 211 and 177 within 10 s, and "transforms not written again" tripled (6.8k-13.6k to 25k-39k per 10 s).
+      The sleep itself left one 166-degree head step in player 1's own pose, sent once. Fits "player 2 saw player 1 weird" (T-9); not known yet whether player 2 reconnected because the body already looked wrong.
 
 ### Next play session
 
@@ -66,6 +81,13 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   The copy's blade length now comes from the weapon's own data; it was read from a box that did not match where the copy's sword was drawn.
   The weapon's physics body, what a hand or an object bumps into, keeps the body's size.
   Play check: each draws a sword and compares. Log: `GripDiag` lines, temporary, own and copy in the same words.
+- [!] **Another player's body flickers again outdoors around Helgen (T-9; play 2026-12-19 21:29-21:34, after sleeping). Not fixed, cause not found; TEMPORARY logging.**
+  In Seen's game the copy's pose was lost at more than a quarter of the frame ends for its whole life (`moved by something else`), its bones reached 7 times their length, and some rotations were no rotations (`a bone the renderer cannot use`). The other game saw less of it.
+  It follows a sleep, as the players saw it: since 2026-12-12, a 10 s window with more than a tenth of its frame ends lost came only after one (12-13, 12-16, 12-19), apart from one single window and the warped-bodies build of 12-17. Not every sleep brings it.
+  On 12-19 the copy was clean before the sleep; the one made about a minute after it was bad from its first window. A guess, not shown: the game updates that copy while the frame end is writing its pose.
+  Rig, 2026-12-20 (MGO): `live-pose-kept-after-sleep` read clean before the wait, after it, for a copy made after it, and after a loading screen (0 to 2 frame ends lost in 10 s). It does not reproduce the flicker.
+  Not reproduced on the rig: at the Helgen spot the test copy was never drawn. `live-pose-kept` now allows 2 such frame ends in 10 s, not 99; not run since the change.
+  Play check: play around Helgen together, then send both logs, whether it flickered or not. Read `PoseKeepDiag: copy X, why it moved:`.
 - [!] **From play on MGO, 2026-12-19: three things not fixed.**
   After sleeping, one player's copy stayed about 270 units from where its owner had it for 14 s (`broke hands: 261.02`); the walk fix above may or may not change it.
   After waking, a body looked bent out of shape (screenshot); the referee read nothing wrong then. Not reproduced.

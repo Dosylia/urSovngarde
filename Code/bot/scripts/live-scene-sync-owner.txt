@@ -5,7 +5,7 @@
 #   python Tools\VR\live-check.py --expect-fail live-scene-sync-owner     on a build without the change: must be RED
 #
 # The other side of live-scene-sync: here this game runs Urag (reference 1C1B4) in the Arcanaeum, and his scene 2726E plays.
-# Run it in a game in which the bot's Urag of live-scene-sync never was, or before that script.
+# Run it in a fresh game: the bot's Urag of live-scene-sync takes him out of the Arcanaeum for the rest of the game.
 # At the end the player goes back to the rig's start by Papyrus MoveTo, as the bot finds nobody indoors.
 log live scene sync owner
 waitfor connected 45

@@ -31,6 +31,12 @@ struct Kept
     Writes Transforms;
     //! Kept again at the current frame end.
     bool Fresh = false;
+    // TEMPORARY (PoseKeepDiag): the counts of PoseReplay::Updates, added to by the update jobs.
+    std::atomic<uint32_t> Rewritten{0};
+    std::atomic<uint32_t> DuringFrameEnd{0};
+    std::atomic<uint32_t> RootUnusable{0};
+    std::atomic<uint32_t> Other3D{0};
+    std::atomic<uint32_t> WritesSkipped{0};
 };
 
 // Written at the frame end, read by the game's update jobs while the frame is drawn.
@@ -87,26 +93,39 @@ NiTransform FromRebase(const Rebase::Transform& acTransform) noexcept
 void WriteAgain(Actor* apActor) noexcept
 {
     std::shared_lock lock(s_lock);
-    if (s_frameEndRunning)
-        return;
     const auto cIt = s_kept.find(apActor->formID);
     if (cIt == s_kept.end())
         return;
-    // A copy whose 3D was replaced since the frame end has none of those bones any more.
-    if (apActor->GetNiNode() != cIt->second.pRoot)
+    Kept& kept = cIt->second;
+    if (s_frameEndRunning)
+    {
+        ++kept.DuringFrameEnd;
         return;
-    const Kept& cKept = cIt->second;
+    }
+    // A copy whose 3D was replaced since the frame end has none of those bones any more.
+    if (apActor->GetNiNode() != kept.pRoot)
+    {
+        ++kept.Other3D;
+        return;
+    }
+    const Kept& cKept = kept;
     const Rebase::Transform cFrom = ToRebase(cKept.RootAtKeep);
     const Rebase::Transform cTo = ToRebase(RootWorld(cKept.pRoot));
     // A root caught halfway through a write would carry its mixed rotation into every bone: the game's own update is left as it is this time.
     if (cKept.FollowRoot && (!Rebase::IsUsable(cFrom) || !Rebase::IsUsable(cTo)))
+    {
+        ++kept.RootUnusable;
         return;
+    }
+    ++kept.Rewritten;
     for (const Write& write : cKept.Transforms)
     {
         // A value that is no clean transform is never written: it would be drawn, and posed on again at the next frame end.
         const Rebase::Transform cValue = ToRebase(write.Value);
         if (*write.pCheck == write.Expected && Rebase::IsUsable(cValue))
             *write.pTarget = cKept.FollowRoot ? FromRebase(Rebase::Onto(cValue, cFrom, cTo)) : write.Value;
+        else
+            ++kept.WritesSkipped;
     }
 }
 
@@ -172,6 +191,22 @@ void FinishFrameEnd() noexcept
     std::erase_if(s_kept, [](const auto& acEntry) { return !acEntry.second.Fresh; });
     s_keptCount.store(s_kept.size(), std::memory_order_release);
     s_frameEndRunning = false;
+}
+
+/**
+ * TEMPORARY (PoseKeepDiag): take a kept copy's update counts and start them again.
+ *
+ * @param aFormId The copy's form id.
+ * @return The counts; all zero for a copy whose pose is not kept.
+ */
+Updates TakeUpdates(const uint32_t aFormId) noexcept
+{
+    std::shared_lock lock(s_lock);
+    const auto cIt = s_kept.find(aFormId);
+    if (cIt == s_kept.end())
+        return {};
+    Kept& kept = cIt->second;
+    return Updates{kept.Rewritten.exchange(0), kept.DuringFrameEnd.exchange(0), kept.RootUnusable.exchange(0), kept.Other3D.exchange(0), kept.WritesSkipped.exchange(0)};
 }
 } // namespace PoseReplay
 

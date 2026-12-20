@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Games/Skyrim/VR/PoseReplay.h>
+
 #include <cstdint>
 
 /**
@@ -15,8 +17,9 @@ namespace PoseKeepDiag
  * @param aFormId The copy's form id.
  * @param aStillWhereLeft True when its pelvis was still where the last frame end put it, false when something moved it since.
  * @param aBodyShift How far across the ground, in game units, this frame end moved the whole body to put its hips where the pose has them.
+ * @param acUpdates What the game's updates of the copy did since the last frame end.
  */
-void NotePosed(uint32_t aFormId, bool aStillWhereLeft, float aBodyShift) noexcept;
+void NotePosed(uint32_t aFormId, bool aStillWhereLeft, float aBodyShift, const PoseReplay::Updates& acUpdates) noexcept;
 
 /**
  * Count one position the interpolation gives a copy of another player.

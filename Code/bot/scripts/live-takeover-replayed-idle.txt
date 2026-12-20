@@ -9,6 +9,7 @@
 # Here the bot's Tolfdir (1C1A1), 7500 units in front of the player, goes into the table idle as the server replays it, and then comes near.
 # This game leads, so it takes him over, and must take his graph out of the idle and tell the others.
 # A run counts only when (REQUIRE) he stands in the player's save: an NPC seated there sits for this game too, not by his graph alone (Ralof before the Helgen intro).
+# The game keeps a Tolfdir it took over, and then the bot's is only named, not owned: run this in a fresh game.
 log live takeover replayed idle
 waitfor connected 45
 expect known me

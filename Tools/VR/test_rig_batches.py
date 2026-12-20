@@ -46,6 +46,24 @@ class SplitIntoSessions(unittest.TestCase):
         loads = {'a': 0, 'b': 0, 'c': 0}
         self.assertEqual(rig_batches.split_into_sessions(list(loads), loads, {'b'}), [['a', 'b'], ['c']])
 
+    def test_a_script_that_needs_a_fresh_game_starts_its_session(self):
+        """A script that needs a fresh game is the first of its session, and the next may follow it."""
+        loads = {'a': 0, 'b': 0, 'c': 0}
+        self.assertEqual(rig_batches.split_into_sessions(list(loads), loads, (), {'b'}), [['a'], ['b', 'c']])
+        self.assertEqual(rig_batches.split_into_sessions(list(loads), loads, (), {'a'}), [['a', 'b', 'c']])
+
+
+class NeedsAFreshGame(unittest.TestCase):
+    def test_headers_that_say_so_are_found(self):
+        """The ways script headers say it are found."""
+        self.assertTrue(rig_batches.needs_a_fresh_game("# The game keeps a Ralof it gained: run this in a fresh game.\n"))
+        self.assertTrue(rig_batches.needs_a_fresh_game("# It needs a fresh game (headless.ps1 up), as live-standin-takeover does.\n"))
+        self.assertTrue(rig_batches.needs_a_fresh_game("# Run this script after a fresh `headless.ps1 up`, which loads the save again.\n"))
+
+    def test_a_script_line_is_not_a_header(self):
+        """A line the script logs is not its header."""
+        self.assertFalse(rig_batches.needs_a_fresh_game("log -- the character creation menu first, as it opened in a fresh game\n"))
+
 
 class LeavesThePlayerAway(unittest.TestCase):
     def test_headers_that_say_so_are_found(self):

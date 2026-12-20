@@ -10,6 +10,7 @@
 # The scene in which he fetches books (2726E) begins here: package 1, then package 2, then a line.
 # It must stand in its first phase, go on at the bot's word for each package, and end.
 # The other side, this game telling the party, is live-scene-sync-owner.
+# A game that ran Urag in an earlier script keeps him, and then the bot's is only named, not owned: run this in a fresh game.
 log live scene sync
 waitfor connected 45
 expect known me

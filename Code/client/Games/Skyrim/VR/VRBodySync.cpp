@@ -4995,8 +4995,9 @@ void OnFrameEnd() noexcept
         }
         if (cWatchKeep)
         {
+            const PoseReplay::Updates cUpdates = PoseReplay::TakeUpdates(formId);
             if (cPosedJustBefore)
-                PoseKeepDiag::NotePosed(formId, cStillWhereLeft, glm::length(glm::vec2(worldOffset.x, worldOffset.y)));
+                PoseKeepDiag::NotePosed(formId, cStillWhereLeft, glm::length(glm::vec2(worldOffset.x, worldOffset.y)), cUpdates);
             rig.PelvisLeft = OnRoot(pRoot, keptPelvis.World().translate);
             rig.PelvisLeftAt = s_frameEndNumber;
         }

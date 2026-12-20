@@ -12,6 +12,8 @@ MOST_SCRIPTS = 20
 _LOADS_AN_AREA = re.compile(r'^\s*log DO (?:load\b|console (?:coc|cow|player\.moveto)\b)', re.MULTILINE | re.IGNORECASE)
 # A script header saying the script ends with the player away from the rig's start ("It leaves the player in Helgen's keep").
 _LEAVES_THE_PLAYER_AWAY = re.compile(r'^#\s*(?:It\s+)?leaves the player (?:in|inside|on|at)\b', re.MULTILINE | re.IGNORECASE)
+# A script header saying the script needs a game nothing ran in before ("run this in a fresh game", "after a fresh `headless.ps1 up`").
+_NEEDS_A_FRESH_GAME = re.compile(r'^#.*\bfresh (?:game|start|`?headless\.ps1 up)', re.MULTILINE | re.IGNORECASE)
 # The verdicts a second run can tell apart from chance.
 _WORTH_A_SECOND_RUN = ('failed', 'invalid', 'inconclusive', 'not run')
 
@@ -37,20 +39,31 @@ def leaves_the_player_away(script):
     return bool(_LEAVES_THE_PLAYER_AWAY.search(script))
 
 
-def split_into_sessions(names, loads_of, ends_session=(), most_loads=MOST_LOADS, most_scripts=MOST_SCRIPTS):
+def needs_a_fresh_game(script):
+    """
+    Whether a live script's header says it needs a game no other script ran in, as when an earlier one keeps the NPC it takes.
+
+    @param script The script's text.
+    @return True when it needs a fresh game.
+    """
+    return bool(_NEEDS_A_FRESH_GAME.search(script))
+
+
+def split_into_sessions(names, loads_of, ends_session=(), starts_session=(), most_loads=MOST_LOADS, most_scripts=MOST_SCRIPTS):
     """
     Split scripts into game sessions, keeping their order: scripts depend on where the one before left the player.
 
     @param names The scripts, in the order they run.
     @param loads_of The area loads of each script, by name.
     @param ends_session The scripts that leave the player away from the rig's start: each is the last of its session.
+    @param starts_session The scripts that need a fresh game: each is the first of its session.
     @param most_loads The most loads one session takes; a single script with more has a session of its own.
     @param most_scripts The most scripts one session takes.
     @return The sessions, each a list of names.
     """
     sessions, session, loads = [], [], 0
     for name in names:
-        if session and (len(session) >= most_scripts or loads + loads_of[name] > most_loads):
+        if session and (name in starts_session or len(session) >= most_scripts or loads + loads_of[name] > most_loads):
             sessions.append(session)
             session, loads = [], 0
         session.append(name)

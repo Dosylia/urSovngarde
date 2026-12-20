@@ -7,7 +7,7 @@
 # Here this game runs Urag (reference 1C1B4) in the Arcanaeum, and his scene 2726E plays while the bot is away.
 # His first package completes then, about 7 s after the start, and only this game is in the party to hear it.
 # His AI is switched off before his second one completes, about 12 s after the start, so the scene still plays when the bot comes back.
-# Run it before live-scene-sync, whose bot takes Urag outdoors.
+# Run it in a fresh game: the bot of live-scene-sync takes Urag outdoors for the rest of the game.
 # A bot runs its script only in the world, and it finds nobody indoors.
 # So the lines for the game are all said before it comes back, and the first of them holds the others while it hears of the package.
 # The last ones take the player to the rig's start by Papyrus MoveTo, where the bot goes into the world again.

@@ -31,10 +31,38 @@ struct Window
     uint32_t Placed = 0;
     uint32_t PlacedAtOnce = 0;
     uint32_t GivenAtFrameEnd = 0;
+    // The frame ends where something had moved the bones, by what the game's updates had done since the last one.
+    uint32_t MovedNoUpdate = 0;
+    uint32_t MovedAfterRewrite = 0;
+    uint32_t MovedDuringFrameEnd = 0;
+    uint32_t MovedRootUnusable = 0;
+    uint32_t MovedOther3D = 0;
+    // Single transforms not written again, at every frame end.
+    uint32_t WritesSkipped = 0;
 };
 
 std::mutex s_lock;
 std::unordered_map<uint32_t, Window> s_windows;
+
+/**
+ * Count a frame end at which the bones had been moved under what the game's updates did before it, the likeliest first.
+ *
+ * @param arWindow The copy's window.
+ * @param acUpdates The updates since the last frame end.
+ */
+void NoteCause(Window& arWindow, const PoseReplay::Updates& acUpdates) noexcept
+{
+    if (acUpdates.DuringFrameEnd)
+        ++arWindow.MovedDuringFrameEnd;
+    else if (acUpdates.RootUnusable)
+        ++arWindow.MovedRootUnusable;
+    else if (acUpdates.Other3D)
+        ++arWindow.MovedOther3D;
+    else if (acUpdates.Rewritten)
+        ++arWindow.MovedAfterRewrite;
+    else
+        ++arWindow.MovedNoUpdate;
+}
 
 /**
  * Write a copy's window to the log and start a new one.
@@ -52,6 +80,11 @@ void Report(const uint32_t aFormId, Window& arWindow, const std::chrono::steady_
                  "{} of {} positions given to it moved its 3D at once, {} were given at the frame end",
                  aFormId, cSeconds, arWindow.FrameEnds, arWindow.StillWhereLeft, arWindow.MovedSince, arWindow.Switches, cShiftAverage, arWindow.ShiftMost,
                  arWindow.PlacedAtOnce, arWindow.Placed, arWindow.GivenAtFrameEnd);
+    if (arWindow.MovedSince || arWindow.WritesSkipped)
+        spdlog::info("PoseKeepDiag: copy {:X}, why it moved: no update of the game's {}, after the pose was written again {}, an update during the frame end {}, "
+                     "root not usable {}, another 3D {}; {} transforms not written again",
+                     aFormId, arWindow.MovedNoUpdate, arWindow.MovedAfterRewrite, arWindow.MovedDuringFrameEnd, arWindow.MovedRootUnusable, arWindow.MovedOther3D,
+                     arWindow.WritesSkipped);
     arWindow = Window{};
     arWindow.Since = aNow;
 }
@@ -63,8 +96,9 @@ void Report(const uint32_t aFormId, Window& arWindow, const std::chrono::steady_
  * @param aFormId The copy's form id.
  * @param aStillWhereLeft True when its pelvis was still where the last frame end put it, false when something moved it since.
  * @param aBodyShift How far across the ground, in game units, this frame end moved the whole body to put its hips where the pose has them.
+ * @param acUpdates What the game's updates of the copy did since the last frame end.
  */
-void NotePosed(const uint32_t aFormId, const bool aStillWhereLeft, const float aBodyShift) noexcept
+void NotePosed(const uint32_t aFormId, const bool aStillWhereLeft, const float aBodyShift, const PoseReplay::Updates& acUpdates) noexcept
 {
     const auto cNow = std::chrono::steady_clock::now();
     std::scoped_lock lock(s_lock);
@@ -76,7 +110,11 @@ void NotePosed(const uint32_t aFormId, const bool aStillWhereLeft, const float a
     if (aStillWhereLeft)
         ++window.StillWhereLeft;
     else
+    {
         ++window.MovedSince;
+        NoteCause(window, acUpdates);
+    }
+    window.WritesSkipped += acUpdates.WritesSkipped;
     if (window.HasLast && window.LastStill != aStillWhereLeft)
         ++window.Switches;
     window.HasLast = true;

@@ -53,4 +53,27 @@ void Keep(uint32_t aFormId, void* apRoot, Writes aWrites, bool aFollowRoot) noex
  * and let the update jobs write the kept transforms again.
  */
 void FinishFrameEnd() noexcept;
+
+//! TEMPORARY (PoseKeepDiag): what the game's updates of one kept copy did since this was last taken.
+struct Updates
+{
+    //! Updates after which the pose was written again.
+    uint32_t Rewritten = 0;
+    //! Updates that ended while a frame end was writing, so nothing was written after them.
+    uint32_t DuringFrameEnd = 0;
+    //! Updates after which the root could not be followed, so nothing was written.
+    uint32_t RootUnusable = 0;
+    //! Updates of a 3D other than the one the pose was kept from.
+    uint32_t Other3D = 0;
+    //! Single transforms left as the game had them: their check failed or their value was no clean transform.
+    uint32_t WritesSkipped = 0;
+};
+
+/**
+ * TEMPORARY (PoseKeepDiag): what the game's updates of a copy did since the last call, counted from zero again afterwards.
+ *
+ * @param aFormId The copy's form id.
+ * @return The counts; all zero for a copy whose pose is not kept.
+ */
+[[nodiscard]] Updates TakeUpdates(uint32_t aFormId) noexcept;
 } // namespace PoseReplay
