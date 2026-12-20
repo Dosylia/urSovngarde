@@ -3252,11 +3252,14 @@ def print_sessions(names):
 
     @param names The scripts, in the order they run.
     """
-    loads = {}
+    loads, leave_away = {}, set()
     for name in names:
         with io.open(os.path.join(ROOT, 'Code', 'bot', 'scripts', name + '.txt'), encoding='utf-8', errors='replace') as f:
-            loads[name] = rig_batches.area_loads(f.read())
-    for session in rig_batches.split_into_sessions(names, loads):
+            script = f.read()
+        loads[name] = rig_batches.area_loads(script)
+        if rig_batches.leaves_the_player_away(script):
+            leave_away.add(name)
+    for session in rig_batches.split_into_sessions(names, loads, leave_away):
         print(' '.join(session))
 
 

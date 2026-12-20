@@ -10,6 +10,8 @@ MOST_LOADS = 6
 MOST_SCRIPTS = 20
 # A live script line that makes the player's game load an area: a save load, or console travel.
 _LOADS_AN_AREA = re.compile(r'^\s*log DO (?:load\b|console (?:coc|cow|player\.moveto)\b)', re.MULTILINE | re.IGNORECASE)
+# A script header saying the script ends with the player away from the rig's start ("It leaves the player in Helgen's keep").
+_LEAVES_THE_PLAYER_AWAY = re.compile(r'^#\s*(?:It\s+)?leaves the player (?:in|inside|on|at)\b', re.MULTILINE | re.IGNORECASE)
 # The verdicts a second run can tell apart from chance.
 _WORTH_A_SECOND_RUN = ('failed', 'invalid', 'inconclusive', 'not run')
 
@@ -24,12 +26,24 @@ def area_loads(script):
     return len(_LOADS_AN_AREA.findall(script))
 
 
-def split_into_sessions(names, loads_of, most_loads=MOST_LOADS, most_scripts=MOST_SCRIPTS):
+def leaves_the_player_away(script):
+    """
+    Whether a live script's header says it ends with the player away from the rig's start.
+    The scripts after it look for the player there, so its session ends with it.
+
+    @param script The script's text.
+    @return True when it leaves the player away.
+    """
+    return bool(_LEAVES_THE_PLAYER_AWAY.search(script))
+
+
+def split_into_sessions(names, loads_of, ends_session=(), most_loads=MOST_LOADS, most_scripts=MOST_SCRIPTS):
     """
     Split scripts into game sessions, keeping their order: scripts depend on where the one before left the player.
 
     @param names The scripts, in the order they run.
     @param loads_of The area loads of each script, by name.
+    @param ends_session The scripts that leave the player away from the rig's start: each is the last of its session.
     @param most_loads The most loads one session takes; a single script with more has a session of its own.
     @param most_scripts The most scripts one session takes.
     @return The sessions, each a list of names.
@@ -41,6 +55,9 @@ def split_into_sessions(names, loads_of, most_loads=MOST_LOADS, most_scripts=MOS
             session, loads = [], 0
         session.append(name)
         loads += loads_of[name]
+        if name in ends_session:
+            sessions.append(session)
+            session, loads = [], 0
     if session:
         sessions.append(session)
     return sessions

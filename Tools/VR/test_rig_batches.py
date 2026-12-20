@@ -41,6 +41,23 @@ class SplitIntoSessions(unittest.TestCase):
         loads = {'a': 0, 'b': 9, 'c': 0}
         self.assertEqual(rig_batches.split_into_sessions(list(loads), loads, most_loads=6), [['a'], ['b'], ['c']])
 
+    def test_a_script_that_leaves_the_player_away_ends_its_session(self):
+        """A script that leaves the player away is the last of its session."""
+        loads = {'a': 0, 'b': 0, 'c': 0}
+        self.assertEqual(rig_batches.split_into_sessions(list(loads), loads, {'b'}), [['a', 'b'], ['c']])
+
+
+class LeavesThePlayerAway(unittest.TestCase):
+    def test_headers_that_say_so_are_found(self):
+        """Headers saying the script leaves the player away are found."""
+        self.assertTrue(rig_batches.leaves_the_player_away("# Boss.\n# It leaves the player inside Bleak Falls Barrow: run it alone.\n"))
+        self.assertTrue(rig_batches.leaves_the_player_away("# Leaves the player in the inn: run it after the other trade scripts.\n"))
+
+    def test_a_mention_of_another_script_is_not(self):
+        """A header naming another script that leaves the player away is not one."""
+        self.assertFalse(rig_batches.leaves_the_player_away("# the script before this one (live-teleport-far) leaves the player at the far end.\n"))
+        self.assertFalse(rig_batches.leaves_the_player_away("log -- given up, so the test leaves the player standing\n"))
+
 
 class SecondRun(unittest.TestCase):
     def test_only_a_run_that_did_not_pass_is_repeated(self):
