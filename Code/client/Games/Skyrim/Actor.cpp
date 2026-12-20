@@ -1901,11 +1901,20 @@ float Actor::SpeakSound(const char* pFile, uint32_t* apSoundHandle)
     return cAnswer;
 }
 
+/**
+ * Skips the AI of an actor another game drives, so its copy here only does what its owner sends.
+ * On VR this is the actor's AI update (VRAddressOverrides.h, id 37356): packages, what it notices, the fights it starts.
+ *
+ * @param apThis The actor the game updates.
+ * @param aDeltaTime The time step.
+ * @return The game's own answer, or 0 when the AI was skipped (the VR function returns nothing, and its callers read nothing).
+ */
 char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
 {
     // Remote actors are driven by their owner, so their AI doesn't run here. A remote corpse still updates, or its ragdoll never falls.
     // The character controller's timestep is kept valid while the AI is skipped (upstream #901).
     // A controller created during the skip would otherwise have a zero step and glide after a collision.
+    // On VR the game's Actor::Update, which steps the controller, runs apart from the AI update and is not skipped.
     //
     // GetExtension() returns null for anything this client did not allocate as an ExActor, and this hook sees every actor.
     // An actor we do not extend is not remote, so it takes the normal path.
@@ -1915,25 +1924,16 @@ char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
     const ActorExtension* pExtension = apThis->GetExtension();
     const bool cKnockedNpc = pExtension && !pExtension->IsRemotePlayer() && apThis->actorState.IsKnockedDown();
 
-    // TEMPORARY: whether this hook ever sees an actor, or only the address of a local smart pointer, and whether it ever skips.
-    static std::atomic<uint32_t> s_calls{0};
-    static std::atomic<uint32_t> s_onStack{0};
-    static std::atomic<uint32_t> s_actors{0};
-    static std::atomic<uint32_t> s_skips{0};
-    const auto cFromHere = reinterpret_cast<intptr_t>(apThis) - reinterpret_cast<intptr_t>(&pExtension);
-    s_onStack += cFromHere > -0x10000 && cFromHere < 0x10000 ? 1 : 0;
-    s_actors += pExtension ? 1 : 0;
-    s_skips += pExtension && pExtension->IsRemote() && !apThis->actorState.IsDeadOrDying() && !apThis->actorState.IsBleedingOut() && !cKnockedNpc ? 1 : 0;
-    if (const uint32_t cCalls = ++s_calls; cCalls <= 5 || cCalls % 1000 == 0)
-        spdlog::info("ActorProcessDiag: of {} calls, {} had their argument on the stack, {} saw an actor, {} skipped it", cCalls, s_onStack.load(), s_actors.load(), s_skips.load());
-
-    if (pExtension && pExtension->IsRemote() && !apThis->actorState.IsDeadOrDying() && !apThis->actorState.IsBleedingOut() && !cKnockedNpc)
+    const bool cDrivenElsewhere = pExtension && pExtension->IsRemote() && !apThis->actorState.IsDeadOrDying() && !apThis->actorState.IsBleedingOut() && !cKnockedNpc;
+    if (cDrivenElsewhere)
     {
+#ifndef SKYRIMVR
         if (apThis->currentProcess)
         {
             if (auto* pController = apThis->currentProcess->GetCharController())
                 pController->UpdateStepTiming(aDeltaTime);
         }
+#endif
         return 0;
     }
 

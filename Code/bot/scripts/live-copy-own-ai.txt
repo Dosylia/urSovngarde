@@ -1,0 +1,46 @@
+# A copy of an NPC another game owns does only what its owner sends: its own AI does not start a fight here.
+#
+#   python Tools\VR\live-check.py live-copy-own-ai
+#   python Tools\VR\live-check.py --expect-fail live-copy-own-ai     on a build where copies run their own AI: must be RED
+# ticket: T-343
+#
+# The bot brings a bear it owns and never makes it attack: in the owner's game the bear stands still.
+# With combat AI on, a copy whose own AI runs sees the player, turns on them and walks off from where its owner has it.
+# In play, Stormcloak copies turned hostile on their own and kept the combat music on.
+log live copy own ai
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+log DO god on
+
+log -- the bot brings a bear and keeps it standing where it is
+npc temp 23A8A
+waitfor owned == 1 20
+wait 5
+log REQUIRE npc exists
+log REQUIRE npc alive
+
+log -- combat AI on: only the owner's game may decide that the bear fights
+log DO combat on
+npcmove 0 0 0
+wait 5
+npcmove 0 0 0
+wait 5
+npcmove 0 0 0
+wait 5
+log CHECK npc fights none
+log CHECK npc alive
+
+# Both games agree at the end: the bear is where its owner has it, alive, with no second bear of this game's own.
+npcmove 0 0 0
+report
+wait 3
+log CHECK desync all
+log DO combat off
+log DO god off
+log CHECK game alive
+wait 2
+log done
+stop

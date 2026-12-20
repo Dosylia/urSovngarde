@@ -1231,10 +1231,13 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Check each against our code before acting: two claims did not hold when that was done.
       - Fixed, not yet seen in play (T-109, 2026-12-10): on VR, `BSAnimationGraphManager` has `lock` at 0x98 and the active graph at 0xA8 (the game locks +0x98 at 0x1405020d0 and reads +0xA8 at 0x140b1d8b0); the client used the AE offsets 0xA0 and 0xB0 and now uses VR's.
         Rig: `live-walk` 7 of 7 and `live-copy` 22 of 22; `BehaviorVar::Patch` lines now say `manager index 0` where the build before said `manager index 3794558720`. To see in play: copies' legs and animation as before.
-      - Confirmed: `HookActorProcess` (id 37356, VR 0x1406226a0) sits on a small alarm check. It never sees an actor and skips nothing, so copies run their own AI, against "Remote AI suppression" in KNOWN_ISSUES.
-        It may be what writes a copy's graph each frame (see "An NPC taken over while it walks"). Moving it to 0x1405e0e20 stops the movement step, not the AI, and needs a real game. A decision, not a quick fix.
-        Seen in play 2026-11-08 21:35 to 21:37 at Fort Greymoor: Stormcloak copies near player 2, who is a Stormcloak in that save, went red on the compass, kept combat music on and flickered, without attacking, for about a minute.
-        That fits copies running their own AI against the owner's replay. What started the fight was not logged; the only candidate is the host's PvP hit on player 2 at 21:33:34. Left as it is for now, by player 2's choice.
+      - Fixed, not yet seen in play (T-343): `HookActorProcess` (id 37356) sat on a small alarm check on VR (0x1406226a0), never saw an actor and skipped nothing, so copies ran their own AI.
+        It now sits on the actor's AI update, VR 0x1405dee70 (SE 36356): packages, what the actor notices, the fights it starts. The movement, the animation and the character controller run elsewhere and go on.
+        Build v1.9.83-73-g81605463-dirty.1b59a1f, on FUS and MGO. Rig: `live-copy-own-ai` (a bear copy left near the player starts no fight) red twice on the build before, green on the fix.
+        Unchanged on the rig against the build before: copies, NPCs, walking, knockdowns, weapon swaps, drawn spells, follower copies, fight hand-overs, stand-in takeover, AI-walk takeover, theft, crime, mounts.
+        Not shown by the rig: the scene-sync tests and three takeover tests are invalid on both builds (their NPC is not where the script expects it), so quest scenes with a copy in them are untested.
+        Risks to watch in play: a quest scene whose NPC is the other game's copy (Helgen), an NPC that stays remote by mistake now freezes, a taken-over NPC starts from its last package.
+        Seen in play 2026-11-08 at Fort Greymoor: Stormcloak copies went red on the compass, kept combat music on and flickered for about a minute. That is the case the fix is for.
       - One check only: `ApplyAnimationVariables` (id 39004) reads a third argument in r8b, and the live `ForceAction` path passes none, so a copy may get the wrong variables after a forced action.
       - Confirmed, small: `InterruptCast` (SE 33630) is called without its bool, so a copy's magicka refund depends on a leftover register.
       - Suspect: `CalculateRealDamage` applies the multiplier the game skips for a fall, so the health change sent for fall damage is too high. A hit by a player never takes that path.

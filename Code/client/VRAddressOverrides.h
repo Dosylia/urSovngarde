@@ -106,10 +106,10 @@ static constexpr VRAddressOverrideEntry kVRAddressOverrides[] = {
     { 36741u, 0x0604f30u }, // SE 36741 Actor::GetDetectionState
     { 37147u, 0x05d5120u }, // SE 36174 animation helper
     { 37175u, 0x05d63a0u }, // SE 36196 Character dtor
-    // Upstream skips SE 37356 (0x619ab0, the actor's AI) for remote actors.
-    // It must not map to SE 36365 (0x5e0e20, the whole per-frame update), or remote actors slide with frozen bones.
-    // 0x6226a0 is the VR address the public database gives for 37356, and it sits 0x40 after 37354 as in SE.
-    { 37356u, 0x06226a0u }, // SE 37356 Actor::Process (AI)
+    // Upstream skips the actor's AI for remote actors through id 37356, an AE id: SE 36365, on VR the locomotion step 0x5e0e20, not the AI.
+    // On VR the hook goes on the actor's AI update instead (SE 36356, VR 0x5dee70): its packages, what it notices and the fights it starts.
+    // The game's own "AI off" (Actor::EnableAI) is checked at its top; the animation, the movement and the character controller run elsewhere.
+    { 37356u, 0x05dee70u }, // VR actor's AI update (SE 36356), under upstream's id
     { 37511u, 0x05ee4f0u }, // SE 36511 TESObjectREFR::PayGoldToContainer
     { 37521u, 0x05eeca0u }, // SE 36521 Actor::PickUpObject
     { 37542u, 0x05f0e20u }, // SE 36541 Actor speak sound

@@ -171,6 +171,8 @@ entries below are under `#ifdef SKYRIMVR` with `static_assert`s.
   with its own ragdoll; once dead it is moved to the owner's corpse position when more than 64 units away.
 - **Remote AI suppression** (`Actor::Process` hook) skips every remote actor except corpses. Letting remote
   players run their update was tried against the interior head glitch and made both players flicker constantly.
+  On VR the hook sits on the actor's AI update (packages, what it notices, the fights it starts); its movement,
+  animation and character controller still run, driven by what the owner sends.
 - **Addresses from TiltedEvolutionVR:** about 60 VR addresses (remote NPC AI suppression, item sync, dialogue,
   subtitles, waypoints, beast form, time skip and more) come from that fork's table, cross-checked against
   SE/AE function sizes and this repo's git history. Its Papyrus VM vtable layout (two extra VR virtuals) is
