@@ -5,11 +5,19 @@
 #include <Copies/CopyRegistry.h>
 #include <World.h>
 #include <Events/UpdateEvent.h>
+#include <Forms/ActorValueInfo.h>
 #include <Games/ActorExtension.h>
 #include <Messages/RequestActorPresence.h>
 #include <Services/CombatService.h>
 #include <Services/TransportService.h>
 
+/**
+ * Watch the frame's updates, to report on each 2 s mark of the server's clock once the server has accepted this player.
+ *
+ * @param aWorld The client's world.
+ * @param aDispatcher Where the frame's update comes from.
+ * @param aTransport The connection to the server, and its clock.
+ */
 PresenceService::PresenceService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
     : m_world(aWorld)
     , m_transport(aTransport)
@@ -17,19 +25,28 @@ PresenceService::PresenceService(World& aWorld, entt::dispatcher& aDispatcher, T
 {
 }
 
+/**
+ * Send the report when the server's clock passes a new mark.
+ *
+ * @param acEvent The frame's update.
+ */
 void PresenceService::OnUpdate(const UpdateEvent&) noexcept
 {
     // The whole list each time, so a lost or late report is put right by the next one.
     // Only once the server has accepted this player: it kicks a connection that sends anything before.
-    const auto cNow = std::chrono::steady_clock::now();
-    if (cNow < m_nextReport || !m_transport.IsOnline())
+    if (!m_transport.IsOnline())
         return;
-    m_nextReport = cNow + std::chrono::seconds(2);
+    const uint64_t cTick = m_transport.GetClock().GetCurrentTick();
+    const uint64_t cMark = cTick / kReportEveryMs;
+    if (cMark == m_lastMark)
+        return;
+    m_lastMark = cMark;
 
     const TiltedPhoques::Set<uint32_t> standIns = CopyRegistry::StandInCopies();
     const CombatService& combat = m_world.GetCombatService();
 
     RequestActorPresence request{};
+    request.SampleTick = cTick;
     const auto add = [this, &request, &standIns, &combat](const entt::entity aEntity, const uint32_t aServerId, const bool aOwn)
     {
         const auto* pFormId = m_world.try_get<FormIdComponent>(aEntity);
@@ -46,6 +63,9 @@ void PresenceService::OnUpdate(const UpdateEvent&) noexcept
         // The server keeps it, so a game that takes the character over carries the fight on.
         if (aOwn)
             presence.CombatTarget = combat.FightOf(pActor);
+        presence.Measured = true;
+        presence.Position = glm::vec3(pActor->position.x, pActor->position.y, pActor->position.z);
+        presence.Health = pActor->GetActorValue(ActorValueInfo::kHealth);
         request.Actors.push_back(presence);
     };
 

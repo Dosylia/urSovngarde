@@ -146,6 +146,15 @@ void PresenceService::OnActorPresenceRequest(const PacketEvent<RequestActorPrese
         it->Kind = acActor.Kind;
         it->Dead = acActor.Dead;
         it->At = cNow;
+        if (it->Measured && it->SampleTick != acMessage.Packet.SampleTick)
+        {
+            it->PreviousPosition = it->Position;
+            it->PreviousTick = it->SampleTick;
+        }
+        it->Measured = acActor.Measured;
+        it->Position = acActor.Position;
+        it->Health = acActor.Health;
+        it->SampleTick = acMessage.Packet.SampleTick;
         // A player who reconnects comes back under a new id, so old entries would pile up on a character that lives for hours.
         std::erase_if(seenBy, [cNow](const PresenceComponent::Seen& acSeen) { return cNow - acSeen.At > std::chrono::minutes(1); });
     }

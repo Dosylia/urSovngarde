@@ -20,6 +20,12 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
+- [ ] **Measure how far the two games drift apart** (sync plan step 0). Each game's 2 s presence report now carries every character's place and health, on the server's clock; the server's DriftService compares each copy with its owner's game and logs `Drift:` lines (a difference that opens, how long it lasted, a summary each minute). Only measures: nothing is sent back or put right.
+      A protocol change: every client and the server need this build together. Built, 12 unit tests (`[drift]`), reviewed; not in any deployed folder.
+      Rig, two real games on one PC: a quiet minute gave 254 comparisons of 20 characters, none differing; a copy's health lowered in the second game alone (10 against 50) opened a `Drift:` line within 4 s. A copy moved 600 units snapped back to its owner's place, so nothing to report there.
+      Found on the way: a copy's health changed in its own game stays changed, as the owner sends health only when its own changes.
+      To see in play: a session together, then the server log's `Drift:` lines and summaries.
+
 ### Next play session
 
 All of this needs build dd9f756 or later, on both players and the server (a protocol change: an older client cannot join). Do what you can, in any order. Each line says what
