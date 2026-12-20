@@ -27,6 +27,7 @@
 #include <Interface/UI.h>
 #include <Services/PapyrusService.h>
 #include <Services/Generic/IntroWaitRepair.h>
+#include <Copies/HeldStageRule.h>
 
 static TESQuest* FindQuestByNameId(const String& name)
 {
@@ -40,7 +41,7 @@ using HeldStages = QuestService::HeldStages;
 
 static void ApplyHeldStages(TESQuest* apQuest, HeldStages& aHeld, size_t aCount) noexcept;
 static void ReleaseStagesForWaitingPhases(TESQuest* apQuest, HeldStages& aHeld) noexcept;
-static void ReleaseUncheckedStages(TESQuest* apQuest, HeldStages& aHeld) noexcept;
+static void ReleaseUncheckedStages(TESQuest* apQuest, HeldStages& aHeld, bool aIsLeader) noexcept;
 
 QuestService::QuestService(World& aWorld, entt::dispatcher& aDispatcher)
     : m_world(aWorld)
@@ -298,13 +299,8 @@ void QuestService::OnUpdate(const UpdateEvent&) noexcept
     if (m_heldStages.empty())
         return;
 
-    // Only the leader holds member stages.
-    // A game that no longer leads applies what it held, before newer stages come in to apply at once.
-    if (!m_world.GetPartyService().IsLeader())
-    {
-        FlushHeldStages("this game no longer leads the party");
-        return;
-    }
+    // Only the leader's scenes hold stages back; in every game a stage waits for the scripts of the one before it.
+    const bool cIsLeader = m_world.GetPartyService().IsLeader();
 
     // A playing scene can wait on what this game cannot make happen, a package another game runs for one.
     // Its phase then never ends here, so after this long without progress the held stages are applied anyway.
@@ -322,12 +318,13 @@ void QuestService::OnUpdate(const UpdateEvent&) noexcept
         TESQuest* pQuest = Cast<TESQuest>(TESForm::GetById(questFormId));
         if (HeldStages* pHeld = GetHeldStages(questFormId, pQuest))
         {
-            ReleaseStagesForWaitingPhases(pQuest, *pHeld);
-            ReleaseUncheckedStages(pQuest, *pHeld);
+            if (cIsLeader)
+                ReleaseStagesForWaitingPhases(pQuest, *pHeld);
+            ReleaseUncheckedStages(pQuest, *pHeld, cIsLeader);
 
             if (!pHeld->Stages.empty() && cNow - pHeld->LastProgress > cNoProgressFlush)
             {
-                spdlog::info("QuestHold: no progress on the held member quest stages for {:X} in 30 s; applying the {} left in order", questFormId, pHeld->Stages.size());
+                spdlog::info("QuestHold: no progress on the held quest stages for {:X} in 30 s; applying the {} left in order", questFormId, pHeld->Stages.size());
                 ApplyHeldStages(pQuest, *pHeld, pHeld->Stages.size());
             }
         }
@@ -380,7 +377,7 @@ void QuestService::FlushHeldStages(const char* acpReason) noexcept
         if (!pHeld || pHeld->Stages.empty())
             continue;
 
-        spdlog::info("QuestHold: applying the {} held member quest stages for {:X} now, {}", pHeld->Stages.size(), questFormId, acpReason);
+        spdlog::info("QuestHold: applying the {} held quest stages for {:X} now, {}", pHeld->Stages.size(), questFormId, acpReason);
         ApplyHeldStages(pQuest, *pHeld, pHeld->Stages.size());
     }
 
@@ -532,7 +529,7 @@ BSTEventResult QuestService::OnEvent(const TESQuestStageItemDoneEvent* apEvent, 
 
             applied.erase(appliedIt);
             it.value().LastProgress = std::chrono::steady_clock::now();
-            spdlog::debug("Fragment of applied member quest stage {} for {:X} done, {} applied stages left", stage, questFormId, applied.size());
+            spdlog::debug("Fragment of applied quest stage {} for {:X} done, {} applied stages left", stage, questFormId, applied.size());
         });
 
     return BSTEventResult::kOk;
@@ -698,6 +695,16 @@ static bool IsCheckedByPlayingScene(TESQuest* apQuest, uint16_t aStage, uint32_t
     return false;
 }
 
+/**
+ * Keep a stage another game reached until it can be applied here (OnUpdate releases it).
+ * Behind a stage whose scripts still run it goes last, in the order the other game ran them.
+ * Behind one a scene holds, a lower stage goes first, so that it is not held up with it.
+ *
+ * @param apQuest The quest.
+ * @param aStage The stage.
+ * @param aSceneId The playing scene that checks the stage, or 0 when it waits behind the stages before it.
+ * @param aPhase That scene's phase.
+ */
 void QuestService::HoldStage(TESQuest* apQuest, uint16_t aStage, uint32_t aSceneId, uint32_t aPhase) noexcept
 {
     HeldStages& held = m_heldStages[apQuest->formID];
@@ -706,14 +713,32 @@ void QuestService::HoldStage(TESQuest* apQuest, uint16_t aStage, uint32_t aScene
         held.LastProgress = std::chrono::steady_clock::now();
 
     Vector<uint16_t>& stages = held.Stages;
-    auto it = std::lower_bound(stages.begin(), stages.end(), aStage);
-    if (it == stages.end() || *it != aStage)
-        stages.insert(it, aStage);
+    if (std::find(stages.begin(), stages.end(), aStage) == stages.end())
+    {
+        // Only the leader's scenes hold stages back.
+        const bool cIsLeader = m_world.GetPartyService().IsLeader();
+        const auto cIsHeldByScene = [apQuest, cIsLeader](const uint16_t aWaiting) { return cIsLeader && IsCheckedByPlayingScene(apQuest, aWaiting); };
+        stages.insert(HeldStageRule::PlaceFor(stages, aStage, !held.Applied.empty(), cIsHeldByScene), aStage);
+    }
 
     if (aSceneId)
         spdlog::info("Holding member quest stage {} for {:X} until no playing scene of it checks it: scene {:X} phase {} does", aStage, apQuest->formID, aSceneId, aPhase);
     else
-        spdlog::info("Holding member quest stage {} for {:X} behind the stages held before it", aStage, apQuest->formID);
+        spdlog::info("Quest stage {} for {:X} waits for the stages before it", aStage, apQuest->formID);
+}
+
+/**
+ * Remember a stage just applied here, so that the next ones of its quest wait until its scripts have run (HoldStage, ReleaseUncheckedStages).
+ * Applied in the same moment, as a loading screen hands on all the stages reached meanwhile, a later stage picks its scripts by what the earlier ones have not set yet.
+ *
+ * @param aHeld The quest's held stages.
+ * @param aStage The stage.
+ */
+static void NoteApplied(HeldStages& aHeld, const uint16_t aStage) noexcept
+{
+    const auto cNow = std::chrono::steady_clock::now();
+    aHeld.Applied.push_back({aStage, cNow});
+    aHeld.LastProgress = cNow;
 }
 
 static void ApplyHeldStages(TESQuest* apQuest, HeldStages& aHeld, size_t aCount) noexcept
@@ -727,7 +752,7 @@ static void ApplyHeldStages(TESQuest* apQuest, HeldStages& aHeld, size_t aCount)
         // The next held stage waits for this one's first done fragment, or for a while when none reports (see GetHeldStages).
         const uint16_t cStage = aHeld.Stages[i];
         if (apQuest->ScriptSetStage(cStage))
-            aHeld.Applied.push_back({cStage, std::chrono::steady_clock::now()});
+            NoteApplied(aHeld, cStage);
     }
 
     aHeld.Stages.erase(aHeld.Stages.begin(), aHeld.Stages.begin() + aCount);
@@ -764,13 +789,19 @@ static void ReleaseStagesForWaitingPhases(TESQuest* apQuest, HeldStages& aHeld) 
     }
 }
 
-// Applies held stages in order while no playing scene checks the next one, e.g. once the scenes that did have ended.
-// Waits first for each stage it applied to report a done fragment, or for two seconds.
-static void ReleaseUncheckedStages(TESQuest* apQuest, HeldStages& aHeld) noexcept
+/**
+ * Apply held stages in order, each once the one before it has run its scripts: it reported a done fragment, or two seconds went by.
+ * In the leader's game a stage also waits while a playing scene checks it.
+ *
+ * @param apQuest The quest.
+ * @param aHeld Its held stages.
+ * @param aIsLeader Whether this game leads the party.
+ */
+static void ReleaseUncheckedStages(TESQuest* apQuest, HeldStages& aHeld, const bool aIsLeader) noexcept
 {
-    while (!aHeld.Stages.empty() && aHeld.Applied.empty() && !IsCheckedByPlayingScene(apQuest, aHeld.Stages.front()))
+    while (!aHeld.Stages.empty() && aHeld.Applied.empty() && !(aIsLeader && IsCheckedByPlayingScene(apQuest, aHeld.Stages.front())))
     {
-        spdlog::info("Applying held member quest stage {} for {:X}, no playing scene checks it", aHeld.Stages.front(), apQuest->formID);
+        spdlog::info("Applying held quest stage {} for {:X}, the stages before it have run", aHeld.Stages.front(), apQuest->formID);
         ApplyHeldStages(apQuest, aHeld, 1);
     }
 }
@@ -786,13 +817,13 @@ HeldStages* QuestService::GetHeldStages(uint32_t aQuestFormId, TESQuest* apQuest
     if (!apQuest || apQuest->IsStopped())
     {
         if (!held.Stages.empty())
-            spdlog::info("Dropping held member quest stages for {:X}, quest stopped or missing", aQuestFormId);
+            spdlog::info("Dropping held quest stages for {:X}, quest stopped or missing", aQuestFormId);
 
         m_heldStages.erase(it);
         return nullptr;
     }
 
-    // Reached by the leader's own scripts in the meantime
+    // Reached by this game's own scripts in the meantime
     std::erase_if(
         held.Stages,
         [apQuest](uint16_t aStage)
@@ -800,7 +831,7 @@ HeldStages* QuestService::GetHeldStages(uint32_t aQuestFormId, TESQuest* apQuest
             if (!apQuest->IsStageReached(aStage))
                 return false;
 
-            spdlog::info("Dropping held member quest stage {} for {:X}, already reached here", aStage, apQuest->formID);
+            spdlog::info("Dropping held quest stage {} for {:X}, already reached here", aStage, apQuest->formID);
             return true;
         });
 
@@ -815,8 +846,8 @@ HeldStages* QuestService::GetHeldStages(uint32_t aQuestFormId, TESQuest* apQuest
             if (cNow - acApplied.At < cAppliedWait)
                 return false;
 
-            spdlog::info("QuestHold: applied member quest stage {} for {:X}, no fragment reported done within 2 s; the next held stage may go", acApplied.Stage,
-                         aQuestFormId);
+            if (!held.Stages.empty())
+                spdlog::info("QuestHold: applied quest stage {} for {:X}, no fragment reported done within 2 s; the next held stage may go", acApplied.Stage, aQuestFormId);
             held.LastProgress = cNow;
             return true;
         });
@@ -830,6 +861,12 @@ HeldStages* QuestService::GetHeldStages(uint32_t aQuestFormId, TESQuest* apQuest
     return &held;
 }
 
+/**
+ * Start, advance or stop a quest here as another game of the party did.
+ * A stage waits behind the ones before it until their scripts have run, and in the leader's game also while a playing scene checks it.
+ *
+ * @param aUpdate The quest, what happened to it and its stage.
+ */
 void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
 {
     ModSystem& modSystem = World::Get().GetModSystem();
@@ -853,20 +890,24 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
 
     // A member stage the leader's playing scene checks can push it past its own scripts (a phase ending before its lines
     // and scripts ran), so hold it, and the stages after it, until the scene gets there or reaches it itself.
-    const bool cIsLeaderStage = aUpdate.Status == NotifyQuestUpdate::StageUpdate && m_world.GetPartyService().IsLeader();
-    HeldStages* pHeld = cIsLeaderStage || aUpdate.Status == NotifyQuestUpdate::Stopped ? GetHeldStages(formId, pQuest) : nullptr;
+    // In every game, a stage that comes while the one before it still runs its scripts waits for it.
+    // A stage run again by the leader's game is not kept, since a kept stage that was reached before is dropped.
+    const bool cCanWait = aUpdate.Status == NotifyQuestUpdate::StageUpdate && !cRepeat;
+    HeldStages* pHeld = cCanWait || aUpdate.Status == NotifyQuestUpdate::Stopped ? GetHeldStages(formId, pQuest) : nullptr;
     uint32_t checkingSceneId = 0;
     uint32_t checkingPhase = 0;
-    if (cIsLeaderStage && (pHeld || IsCheckedByPlayingScene(pQuest, aUpdate.Stage, &checkingSceneId, &checkingPhase)))
+    const bool cSceneChecks =
+        cCanWait && !pHeld && m_world.GetPartyService().IsLeader() && IsCheckedByPlayingScene(pQuest, aUpdate.Stage, &checkingSceneId, &checkingPhase);
+    if (cCanWait && (pHeld || cSceneChecks))
     {
         HoldStage(pQuest, aUpdate.Stage, checkingSceneId, checkingPhase);
         return;
     }
 
-    // The member reached the held stages before stopping the quest, and once it's stopped here they're dropped
+    // The other game reached the held stages before stopping the quest, and once it's stopped here they're dropped
     if (pHeld && !pHeld->Stages.empty())
     {
-        spdlog::info("Applying {} held member quest stages for {:X} before it stops", pHeld->Stages.size(), formId);
+        spdlog::info("Applying {} held quest stages for {:X} before it stops", pHeld->Stages.size(), formId);
         ApplyHeldStages(pQuest, *pHeld, pHeld->Stages.size());
     }
 
@@ -892,7 +933,9 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         break;
     }
     case NotifyQuestUpdate::StageUpdate:
-        pQuest->ScriptSetStage(aUpdate.Stage, cRepeat);
+        // A quest still starting runs its own queue of stages, so nothing waits on it.
+        if (pQuest->ScriptSetStage(aUpdate.Stage, cRepeat) && cCanWait && pQuest->IsEnabled())
+            NoteApplied(m_heldStages[formId], aUpdate.Stage);
         bResult = true;
         // Whether the quest runs here: a stage set on a quest that cannot start here leaves its scripts unrun.
         spdlog::info("Remote quest updated: {:X}, stage: {}; running here {}{}", formId, aUpdate.Stage, pQuest->IsEnabled() ? "yes" : "no", cAlreadyReached ? "; run again" : "");

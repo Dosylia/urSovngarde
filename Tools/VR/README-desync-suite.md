@@ -99,6 +99,16 @@ Results are in `build\desync\two-games-cutscene\<quest>`: `results.json`, `findi
 Every stage there was reached by `SetCurrentStageID`, which skips what the player did to get there: confirm a finding from a save made at that point before calling it a bug.
 Loose things a scene lets fall (a pot, a plate) are dropped by each game's own physics and can lie in different places.
 
+`two-games-helgen.py` plays the whole Helgen intro of Alternate Perspective (MGO) in both games, from the inn to the keep, with no stage set by hand:
+
+```
+$env:SKYRIM_FUS_ROOT='C:\MGO'; & Tools\VR\headless.ps1 up -AutoConnect -Twin -StartCell ''
+python Tools\VR\two-games-helgen.py [--until ride]
+```
+
+It checks that the riders live and stay seated, that the dragon flies and that the keep's scene plays in both games; a check that fails for an open item of `VR_TODO.md` reads `OPEN`.
+The second game takes about 6 minutes to start, the intro 9 more. Results are in `build\desync\two-games-helgen`.
+
 ## Adding a test
 
 A function `t_name(r)` in `desync-suite.py`, listed in `TESTS` and `ORDER`, with `r.spawn`, `r.kill`, `r.bot.send`, `r.expect` and `r.picture`; the scanner runs by itself.

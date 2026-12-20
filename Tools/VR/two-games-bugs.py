@@ -331,7 +331,8 @@ class Scanner(threading.Thread):
                 'alive' if x['alive'] else 'dead', 'alive' if y['alive'] else 'dead', min(math.dist(x['pos'], va['at']), math.dist(y['pos'], vb['at']))), x['pos'])
             gap = math.dist(x['pos'], y['pos'])
             limit = 150 if not x['alive'] and not y['alive'] else 300
-            self.note('place %s' % name, near and gap > limit, 5, '%.0f units apart: first %s, second %s, %s' % (gap, [round(v) for v in x['pos']], [round(v) for v in y['pos']], 'dead' if not x['alive'] else 'alive'), x['pos'])
+            # One switched off, or not loaded, in a game is not seen there: where it is says nothing.
+            self.note('place %s' % name, near and gap > limit and x['has3d'] and y['has3d'], 5, '%.0f units apart: first %s, second %s, %s' % (gap, [round(v) for v in x['pos']], [round(v) for v in y['pos']], 'dead' if not x['alive'] else 'alive'), x['pos'])
         for me, there, label in ((va, vb, self.a.label), (vb, va, self.b.label)):
             bodies = [x for x in me['actors'] if not x['alive'] and x['has3d'] and x['name'] != me['name'] and math.dist(x['pos'], me['at']) < NEAR]
             elsewhere = [y for y in there['actors'] if not y['alive'] and y['has3d']]
@@ -1125,7 +1126,8 @@ def game_ids():
     return [int(x) for x in out.split()]
 
 
-def bring_up_second(second):
+def bring_up_second(second, travel=MISTWATCH):
+    """The second game, from the main menu into the newest save and on to travel, or left where the save has it with none: whether it stands there connected."""
     keep = second.log_path
     if os.path.exists(keep):
         try:
@@ -1156,14 +1158,16 @@ def bring_up_second(second):
     if not wait(lambda: (second.p.alive() or {}).get('lastLifecycle') == 'postLoadGame', 240):
         return False
     time.sleep(3)
-    second.p.console('cow ' + MISTWATCH)
-    time.sleep(3)
+    if travel:
+        second.p.console('cow ' + travel)
+        time.sleep(3)
     wait(lambda: 'Loading Menu' not in second.p.tool('menu', {'action': 'list'}).get('openMenus', []), 180)
     return wait(second.connected, 90)
 
 
-def start():
-    """Both games up, each with a body, and the scanner comparing them: (the Run, 0), or (None, the exit code) when a game is missing."""
+def start(travel=MISTWATCH):
+    """Both games up, each with a body, and the scanner comparing them: (the Run, 0), or (None, the exit code) when a game is missing.
+    A second game that has to be started goes on to travel, or stays where its save has it with none."""
     os.makedirs(OUT, exist_ok=True)
     a, b = Game('first', 8921, 1), Game('second', 8922, 2)
     if not a.p.alive():
@@ -1171,7 +1175,7 @@ def start():
         return None, 5
     if not b.p.alive():
         log('bringing up the second game')
-        if not bring_up_second(b):
+        if not bring_up_second(b, travel):
             log('the second game did not come up')
             return None, 6
     ids = game_ids()

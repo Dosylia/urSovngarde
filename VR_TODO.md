@@ -65,6 +65,7 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   After waking, a body looked bent out of shape (screenshot); the referee read nothing wrong then. Not reproduced.
   Parts of a held spell's effect were off the hand. Not reproduced.
   The other player's game crashed in RaceMenu's skee64.dll, called from OBody, on an Imperial soldier in the intro; nothing of ours is on that stack.
+  Seen again on the rig, 2026-12-20, in the second game as a test loaded a save (`skee64.dll+0x16ec3b`, from OBody).
 - [!] **A copy that jumps a long way can stay drawn where it was (rig, 2026-12-19; not seen in play as such; cause unknown).**
   `live-capture-file` made the bot's copy jump about 1,400 units; the game had it at the new place, and for ten seconds or more its body was drawn at the old one.
   Twice in three runs with a long jump. Probably older than this build, not proven.
@@ -92,13 +93,35 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   Now the game that runs the NPC says when its package is done, and the others go on (`SceneService`). Unit test `[scene-sync]`; rig on MGO, 2026-12-19: `live-scene-sync` ok (a scene stands 45 s on an NPC the bot runs, then goes on and ends) and `live-scene-sync-owner` ok (this game runs the NPC and tells the party).
   The game that runs the NPC says it again every 5 s while its scene plays, so a player who joins, comes back or loads a save in the middle hears it too; rig on MGO, 2026-12-19: `live-scene-sync-rejoin` ok, and red on the build before.
   Not covered: a scene that has already ended in the game that runs its NPC while it still plays in another, as nobody is left to say it.
+  Rig on MGO, 2026-12-20, two real games (`two-games-helgen.py`): the whole of Helgen was played twice, from the inn into the keep, and every stage checked came in both games.
   Play check: the whole of Helgen together. Read `SceneSync: package action N of scene X is complete for Y, run here; told the party` and, in the other log, `set complete here in phase N`. If a scene still stops: `SceneSync: scene X has stood in phase N for 45 s, waiting on package action ...` names the NPC and who runs it.
+- [ ] **In the keep at Helgen, Ralof went to his friend's body and stayed there, saying nothing (play 2026-12-19 21:52). Fixed (client, same protocol), rig-tested with two real games, not seen in play.**
+  Player 1's game, which ran Ralof, was still loading the keep when player 2's reached stages 220, 200 and 250 of the intro, and got all three in the same moment. A stage's scripts run a moment after it is set, and a later stage picks its scripts by what the earlier one set, so his scene never began there; player 2's waited for him (`scene 4E1E2 has stood in phase 1 for 45 s`).
+  Now every game runs stages one after another: the next waits until the scripts of the one before are done, 2 s at most (`QuestService`).
+  In the leader's game a lower stage still goes before one a playing scene holds back (unit test `[held-stage]`).
+  Rig on MGO, 2026-12-20: in `two-games-helgen.py` player 2 goes into the keep first, and Ralof's scene 4E1E2 played in both games. The old build never got that far on the rig, so there is no red run.
+  Play check: enter the keep one after the other. Log: `Quest stage N for 3372B waits for the stages before it`, then `Applying held quest stage N for 3372B, the stages before it have run`.
+- [ ] **Alduin appeared at the execution and did nothing, so the story stopped (play 2026-12-19 21:33). Fixed (client, same protocol), rig-tested with two real games, not seen in play.**
+  Both games' scripts switch him on. Player 2's game announced him first and then handed him to player 1's, the leader's. He had been a copy there as he appeared, so the one action that starts him was lost, and he did nothing more.
+  Now an NPC that a member's own script switches on is left to the leader's game to announce for 5 s, as long as the leader is there too.
+  It is not waited for while the server still has it as another game's: at the tower the script switches him off and on again, nobody announces him then, and player 2's game ran him by itself for those 5 s (builds 5d8029a and 8b461a3 on the rig).
+  Rig on MGO, 2026-12-20, `two-games-helgen.py`: he flew in both games (7134 units). On 46da546 he was player 1's again 0.02 s after the switch at the tower.
+  Play check: he lands, shouts and flies off in both games. Log of the one who does not lead, if nothing came from the leader's game: `Actor 32DB7: no character from the leader's game within 5 s of its switch on; announced here`.
+- [ ] **A body dressed by a script in its first moment lay there naked for the other player (play 2026-12-19 21:33, the beheading mod's second body at Helgen). Fixed (client, same protocol), seen working in the rig's log, not seen in play.**
+  Its clothes came while the copy still waited for its 3D, and the copy then put on what it had worn as it was made. Now such a change goes into what the copy is still to be given.
+  Rig on MGO, 2026-12-20: `CopyInventory: waiting copy 100035, ... applied to the inventory it is still to be given`.
+  Not fixed: each game's mod still makes a body of its own, so there are two. The other game's one then falls through the ground and is switched off after about 7 s (`CorpseFall:`, then `FallStop:`); see "Player 2's game slowed to 6 fps" for that fault of copies that come as a body.
 - [ ] **An NPC stands frozen after the other game hands it over (T-320; play 2026-12-19, Torolf AAF97, the second half of the stop above). Fixed in 33ba7fc1, not seen in play.**
   The server replays an NPC's last idle on a copy made late, so a copy could sit "at a table" with no table; taken over like that, its AI was refused every action. Torolf was taken over like that three times in the two logs, and did nothing in the 6 s after each time.
   Now the server forgets the idles of an NPC that went through a door (`went to another place: the N actions kept for its copies are forgotten`, server log), and the game that takes such an NPC over takes it out of the idle (`Takeover: NPC X sat in its furniture as a copy here by its graph alone; its graph took ...`). Unit tests `[replayed-idle]`, `[cell-place]`; rig on MGO `live-takeover-replayed-idle` ok: the NPC leaves the pose and walks off within 3 s of the gain.
-- [ ] **Cart riders climbed out through the middle of the cart and died in a heap (T-321; play 2026-12-19 12:58, player 1's screen). Fixed in 33ba7fc1, not seen in play.**
-  Player 1's game led and took the seated riders over 2 s after the cart stopped, then ran their exits from a seat it does not know. Now a rider is asked for only once it has been off its seat for 2 s, not when the cart merely stands. Rig on MGO `live-leader-claim-rider` ok; the rig has no cart ride.
-  Play check: the carts' arrival in Helgen; both players see each rider climb out at the back. Not explained: the naked NPC spinning under the second cart.
+- [ ] **Cart riders climbed out through the middle of the cart and died in a heap, and the cart horses stopped on the way (T-321, O-19; play 2026-12-19 12:58 and 21:29). 33ba7fc1 was not enough; fixed now in client and server (same protocol), rig-tested with two real games, not seen in play.**
+  Two ways led there. The leader's game asked for seated riders 2 s after the cart stopped; since 33ba7fc1 only once a rider has been off its seat for 2 s.
+  And the server by itself handed the leader every NPC its game had announced, 10 s after its arrival, in the middle of the ride: about 20 at once, with the driver, the prisoners and both horses among them. A horse taken over stops, and the cart behind runs into it. The server cannot see that an NPC rides.
+  Now the server no longer does that. The leader's game asks for each NPC itself once it is near and not riding, and for a cart horse once it has stood for 2 s.
+  It asks for none in the first 10 s after a loading screen or the connection: the server holds such a claim back and grants it at the end, and a horse that stood when it was asked for was walking by then (rig, 2026-12-20).
+  Player 1's server and player 1's game need the new build together: an older client on the new server would no longer take over the NPCs around its player.
+  Rig on MGO, `two-games-helgen.py`: red on 2026-12-20 morning without the server's part (the driver and the prisoners died, the ride stopped at stage 42), green with it (all live, the intro goes on); with the 10 s wait too, neither horse was taken over. Bot pair `leaderannounce` ok, unit test `[rider-claim]`.
+  Play check: the carts' ride and arrival in Helgen; both players see each rider climb out at the back. Not explained: the naked NPC spinning under the second cart.
 - [ ] **One player is fined for what the other did (T-322; play 2026-12-19 12:52, the inn at Helgen: player 2's Flames, player 1's bounty). Cause not certain; a guard and TEMPORARY logging since 33ba7fc1.**
   Player 1's game raised two theft alarms while player 2's Flames played on their copy there. The game bills its own player for a theft by its player or by an actor marked as its follower. A theft by a copy that carries that mark is no longer reported here; a theft by any other copy is, so this game's guards and shopkeepers still react to it.
   Rig on FUS and MGO, 2026-12-19: `live-copy-theft` ok (the copy's theft fines nobody, marked or not; the player's own does).
@@ -107,12 +130,24 @@ his scene never finishes. Use an alternate start, or connect after the intro.
 - [ ] **The tower wall Alduin breaks stayed whole in player 2's game (T-323; play 2026-12-19 13:11). Cause not certain; TEMPORARY logging since 33ba7fc1.**
   The wall (6CF54) is dragon furniture: it opens as the dragon using it bites. In player 2's game Alduin is a copy, which refused most of what it was sent and uses no furniture. `DragonActionDiag:` now logs in both games what a dragon performed, or its copy replayed, and whether it was taken: compare `PerchTowerAttackSmashBite` and what came before it.
   In play both games were offline when the tower scene began and connected in the middle of it (13:10:40 and 13:10:49). Two real games on the rig, f29fba0, 2026-12-19, stages of D0593 set by script: with both connected from the start the wall broke in both games. There player 2's Alduin had gone to the wall through his own AI (`EnterPerchTowerAttackInstant`, target 6CF54) 66 ms before he became a copy.
+  In play 2026-12-19 21:50, both connected from the start, the wall broke in both games. On the rig on 2026-12-20 the bite was taken in both games too; the wall itself was not compared there. `two-games-helgen.py` compares it now, not run since.
   Not tried to the end: player 2 connecting between the perch and the bite. `python Tools/VR/two-games-cutscene.py MQ101DragonAttack 10 15 20 22 25 30 35 40 --load --at 6CF54 --limit 40 --join-after 35` does that and compares the wall (its piece `Chunk06`, 383 units between whole and broken) in both games.
 - [ ] **A player who joins during a quest never gets the stage it has reached (rig, two real games, f29fba0, 2026-12-19). Not fixed, not seen in play as such.**
   Player 2 joined after stage 50 of D0593, set by script in the leader's game: two minutes later its quest was still at stage 0, though the 988 references the leader's scripts had switched arrived at once. The server sends a stage only when it changes (`QuestService::OnQuestChanges`); `Party::QuestStages` only drops doubles.
   32 of 489 objects near the tower then differed, among them the stone blocks `HelgenStoneBlock01` to `05` and 26 invisible walls, gone for the leader only. Why those were not among the 988 is unknown. Rig check: the line above with `10 22 25 35 40 50 --join-after 50`.
-- [ ] **Lokir (654FB) lay dead in player 1's game only (T-324; play 2026-12-19 12:57, on the cart). Cause unknown; TEMPORARY logging since 33ba7fc1.**
-  He was a copy there, at full health, and his own game never said he died. Read `SpawnDeathDiag: copy X given life state N without its owner's word`, with the stack that killed it.
+- [ ] **Lokir (654FB) lay dead in player 1's game only (T-324; play 2026-12-19 12:57 and 21:29, on the cart). Fixed (client, same protocol), rig-tested with two real games, not seen in play.**
+  His own quest script killed him there (`MQ101LokirScript.OnHit`): it kills him once an archer it looks for hits him. PLANCK reports every physical bump as a hit by nobody, and a copy riding the cart bumps into its seat and its neighbours (16 hits on him in 20 s); where no archer is set, the script takes nobody for the archer.
+  Now a hit by nobody on a copy is not told to this game's scripts; the game that runs the NPC still has its own hits, and a hit with an attacker goes through (`Copies/HitByNobody.cpp`).
+  Rig on MGO, `two-games-helgen.py`, 2026-12-20: red on three builds before (dead in the leader's game only), green with it.
+  Play check: the ride; Lokir sits, talks and runs in both games. Log: `HitByNobody: copy 654FB was hit by nobody here`. TEMPORARY `SpawnDeathDiag:` stays for any other copy that dies here alone.
+- [ ] **An error box from "Save & Load Accelerator for SKSE Cosaves" stopped the start of the game (`Memory could not be allocated sufficiently close to the SKSE64 DLL`, 0xC0000017; player 2's PC, MGO, rig, 2026-12-20). Not fixed: a fix is written and left out for now, as player 2 decided; not seen in play.**
+  Windows sometimes puts SKSE at the lowest free address, which the launcher had kept free from `0x78000000` on. That mod looks for memory up to 2 GB below SKSE, so it fails for any address under `0x80000000`; the game waits until someone presses OK.
+  It is rare: 9 of about 145 starts on player 2's PC landed at `0x78000000`, and only MGO has that mod.
+  The fix keeps everything below `0x80000000` blocked while SKSE loads (`kSkseReach` in `SELowZone`). Tried in one such start on the rig: SKSE landed at `0x80000000`, with no box and all 189 plugins loaded.
+  Log: `SKSE VR is at 0x78000000` is a start it can happen in.
+- [ ] **Both games crashed on loading a save after a player's own potion had been dropped (rig, two real games, 2026-12-19 23:32). Cause unknown, not seen in play as such.**
+  `SkyrimVR.exe+0x29b46c`: the game deletes the dropped item and reads the potion it was made of, which is freed already. Our sync had put that potion in the world.
+  The hub has the same crash twice from sessions without our mod, so it may be the game's own. Test: one game, offline, drop a brewed potion, load a save.
 - [ ] **The two cart drivers are swapped between the games (seen in both logs, 2026-12-19). Not fixed.** Quest 3372B fills its aliases 17 and 29 in a different order in each game, so a line or a package meant for one driver reaches the other. Related: T-75.
 - [ ] **A body pushed with a sword, which the other game runs, was not seen moving by the other player (T-318; play 2026-12-16 20:32, the spider). Fixed in 8e9094b6 (client only, same protocol), not seen in play.**
   Player 2's game ran the spider's corpse; player 1's sword pushed it with her hand 74 units off (`no hand of this player's is on it (nearest 74 units); left to its owner`), and her game later put it back. A body another game runs was taken over only with one of this player's hands within 40 units.
@@ -368,8 +403,8 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   If not: in the returning player's log, the other player's `CharacterSpawnRequest` just after the load out, and no `SpawnReveal: copy ...` once back inside.
 - **A cart ride of an alternate start together, such as Alternate Perspective's Helgen (O-15 item 3, O-19).** The drivers and prisoners stay seated all the way, and the ride goes on to Helgen.
   On 2026-12-13 the leader's game took the riders over mid-ride as each came within 6000 units, and each died or got up within a second; the intro then waited at MQ101 stage 42 for the dead driver's `ExitCartEnd`.
-  Since 2026-12-13 the leader's game leaves such an NPC alone while it rides; since 33ba7fc1 also while the cart stands (see "Cart riders" above); rig `live-leader-claim-rider`.
-  Not covered: a hand-over the server makes by itself (on 2026-12-12 the driver changed game that way as the ride began, with no claim line), and escorts on foot.
+  Since 2026-12-13 the leader's game leaves such an NPC alone while it rides; since 33ba7fc1 also while the cart stands; since the build of 2026-12-20 the server hands none over by itself, and the cart horses are left alone too (see "Cart riders" above); rig `two-games-helgen.py`, `live-leader-claim-rider`.
+  Not covered: escorts on foot.
   If not: in the leader's log, `LeaderClaim: actor X (server id Y) rides in its owner's game` and `... has been off its seat for 2 s; asked for now` against the ride's times. TEMPORARY `SeatDiag:` lines in both logs:
   `SeatDiag: NPC X becomes a copy here (...)` and `1 s after becoming a copy` (the sit state as a game gives the driver up), `after this game ran 'IdleCartDriverExit' on it (taken|refused)` and `5 s after 'IdleCartDriverExit'` (did the exit finish, was a fight on).
 
@@ -1234,7 +1269,7 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Now the leader's game claims a copy within 6000 units of its own player, a player's own follower at any distance, and any copy inside the player's interior cell, as before. A copy farther away stays with its owner and is claimed once it comes that near (`...; it came within 6000 units of this player`).
       Rig: `live-leader-claim-near` ok; on 1fcdc77 the copy was claimed at 7500 units (its far check failed; the run reads INVALID because the bot then owned no NPC to move).
       Regression run on 2e9c8bb: `live-npc`, `live-levelled`, `live-levelled-copy-rebuild`, `live-follower-stays-in` ok; `live-copy-through-door` ok on a fresh game (INVALID after other scripts had left Ralof the game's); `live-takeover-walk` INVALID twice, no baseline on this PC.
-      Still open: the server's own `LeaderAssignment` hands the leader an NPC its discovery announces anywhere within cell range; last night's loop did not go that way.
+      The server no longer hands the leader an NPC because its discovery announced it: only the leader's own claim does, so the distance above holds for every way.
 - [!] **A crash in the game's eye tracking on a freed eye bone** (2026-11-08 21:36:54, player 2, Fort Greymoor, Irileth; 2026-11-12 19:49 to 22:15, five times on one public machine, each on a follower copy of Jenassa; the hub links two more machines, one on a Whiterun guard that was no copy). Cause unknown, diagnostic deployed.
       The game's per-actor job (0x7084b0, 0x7032f0, 0x5eb3c0) looks up `NPCEyeBone` by name in the actor's 3D, takes a reference, and crashes giving it back: the bone was freed already while still a child in the skeleton. `+5EB6C6`, `null call from +5EB6C9` and the jump to heap memory are this one call.
       The five Jenassa copies were made 3 s to 2 min before each crash (`Follower: E1BA9 ... is player N's; copy ... shows her`).
@@ -1653,6 +1688,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       position free for 10 s left it beside the horse. Next if taken up: build the rider/mount `ExtraInteraction` on
       the copy, then `PutActorOnMountQuick` (real reverse work on VR).
       Checked 2026-11-05: cmpayc's fork has upstream's mount code unchanged, the same as ours; nothing to borrow.
+      Seen in play 2026-12-19 and on the rig 2026-12-20 (Helgen, Alternate Perspective): Hadvar, Tullius and Elenwen sit on their horses in one game only, so the other player sees a horse without a rider (`Mount: copy 198BC of rider 36 told to ride copy 527F1 of mount 30; the game refused it`).
+      `two-games-helgen.py` reports them as `OPEN`. Tullius and Elenwen then went to Helgen on foot, taken over by the leader's game while they still stood beside their horses.
       The siege mod's cavalry needs it, and ships switched off until then (NPC riders the host seats with
       `InitiateMountPackage`). What it takes besides seating the copy:
       - A mount asked before rider and horse have server ids is dropped without a log line (`OnMountEvent`); hold it until both exist.

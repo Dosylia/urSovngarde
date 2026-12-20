@@ -60,7 +60,14 @@ private:
     void OnLockChangeNotify(const NotifyLockChange& acMessage) noexcept;
     void OnScriptAnimationEvent(const ScriptAnimationEvent&) noexcept;
     void OnNotifyScriptAnimation(const NotifyScriptAnimation&) noexcept;
-    void OnReferenceEnableEvent(const ReferenceEnableEvent&) noexcept;
+    /**
+     * A reference was switched on or off in this game: send the leader's switch to the party, and let the leader's game announce an actor a member's script switched on.
+     * Only the leader's game runs the party's quests (a member cannot start a siege), so only its switches are shared.
+     * A member's own switches, including the ones it applies from the leader, stay its own.
+     *
+     * @param acEvent The reference, and whether it is on now.
+     */
+    void OnReferenceEnableEvent(const ReferenceEnableEvent& acEvent) noexcept;
     void OnNotifyReferenceEnable(const NotifyReferenceEnable&) noexcept;
     void OnScriptDoorEvent(const ScriptDoorEvent&) noexcept;
     void OnUpdate(const UpdateEvent&) noexcept;

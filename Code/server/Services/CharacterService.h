@@ -50,7 +50,6 @@ struct CharacterService
 protected:
     enum class OwnershipTransferReason : uint8_t
     {
-        LeaderAssignment,
         LeaderClaim,
         Mount,
         Relinquish,
@@ -102,26 +101,25 @@ protected:
     ActorData BuildActorData(const entt::entity acEntity) const noexcept;
 
     void ProcessFactionsChanges() const noexcept;
-    //! Hands the party leader the NPCs its game announced right after an arrival, once the grace period is over.
-    void ProcessPendingLeaderAssignments() const noexcept;
-    //! Queues a party leader's assignment or claim made within 10 s of its arrival; false when it can go at once.
-    bool HoldUntilSettled(Player* apLeader, entt::entity aEntity, uint32_t aOwnershipEpoch, OwnershipTransferReason aReason) const noexcept;
+    //! Hands the party leader the NPCs its game asked for right after an arrival, once the grace period is over.
+    void ProcessPendingLeaderClaims() const noexcept;
+    //! Queues a party leader's claim made within 10 s of its arrival; false when it can go at once.
+    bool HoldUntilSettled(Player* apLeader, entt::entity aEntity, uint32_t aOwnershipEpoch) const noexcept;
     //! Removes an NPC from the views of players its move took it out of range of, and sends it to those it came into range of.
     void UpdateViewsAfterMove(const Player* apOwner, entt::entity aEntity, const CellIdComponent& acBefore, const CellIdComponent& acNow, bool aIsDragon) const noexcept;
 
 private:
     World& m_world;
 
-    // A party leader's assignment held back after their arrival (a load): who, which actor, at which epoch, and when.
-    struct PendingLeaderAssignment
+    // A party leader's claim held back after their arrival (a load): who, which actor, at which epoch, and when.
+    struct PendingLeaderClaim
     {
         uint32_t PlayerId;
         entt::entity Entity;
         uint32_t OwnershipEpoch;
         std::chrono::steady_clock::time_point ReadyAt;
-        OwnershipTransferReason Reason;
     };
-    mutable Vector<PendingLeaderAssignment> m_pendingLeaderAssignments;
+    mutable Vector<PendingLeaderClaim> m_pendingLeaderClaims;
 
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_exteriorCellChangeEventConnection;

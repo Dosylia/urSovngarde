@@ -1,43 +1,68 @@
-// When the party leader's game may take over an NPC that sits on something its owner's game moves (client/Copies/RiderClaimRule.h).
+// When the party leader's game may take over an NPC that sits on something its owner's game moves, or a horse that draws a cart (client/Copies/RiderClaimRule.h).
 // The speeds are those its owners reported for an alternate start's cart riders and for NPCs on chairs.
 
 #include <catch2/catch.hpp>
 
 #include <Copies/RiderClaimRule.h>
 
+using RiderClaimRule::Ride;
+using RiderClaimRule::RideOf;
+using RiderClaimRule::Seen;
+
+namespace
+{
+constexpr uint32_t cOnFoot = RiderClaimRule::kOnItsFeet;
+constexpr uint32_t cGettingOn = 2;
+constexpr uint32_t cSitting = 3;
+} // namespace
+
 TEST_CASE("A seated NPC is not taken over while its seat moves", "[rider-claim]")
 {
-    constexpr uint32_t cSitting = 3;
-    constexpr uint32_t cGettingOn = 2;
-    constexpr uint32_t cOnFoot = RiderClaimRule::kOnItsFeet;
-
     SECTION("a prisoner in a moving cart, and a rider getting onto a moving horse, ride")
     {
-        REQUIRE(RiderClaimRule::IsRiding(false, cSitting, false, 140.f));
-        REQUIRE(RiderClaimRule::IsRiding(false, cSitting, false, 4446.f));
-        REQUIRE(RiderClaimRule::IsRiding(false, cGettingOn, false, 223.f));
+        REQUIRE(RideOf(Seen{.SitSleepState = cSitting, .OwnerSpeed = 140.f}) == Ride::OnOne);
+        REQUIRE(RideOf(Seen{.SitSleepState = cSitting, .OwnerSpeed = 4446.f}) == Ride::OnOne);
+        REQUIRE(RideOf(Seen{.SitSleepState = cGettingOn, .OwnerSpeed = 223.f}) == Ride::OnOne);
     }
     SECTION("a rider whose animation is on a horse rides, whatever its sit state here")
     {
-        REQUIRE(RiderClaimRule::IsRiding(false, cOnFoot, true, 300.f));
+        REQUIRE(RideOf(Seen{.SitSleepState = cOnFoot, .OnHorse = true, .OwnerSpeed = 300.f}) == Ride::OnOne);
     }
     SECTION("an NPC on a chair, in a cart that has not driven, or on a horse that stands, does not")
     {
-        REQUIRE_FALSE(RiderClaimRule::IsRiding(false, cSitting, false, 0.f));
-        REQUIRE_FALSE(RiderClaimRule::IsRiding(false, cSitting, false, RiderClaimRule::kMovingSeatSpeed));
-        REQUIRE_FALSE(RiderClaimRule::IsRiding(false, cOnFoot, true, 0.f));
+        REQUIRE(RideOf(Seen{.SitSleepState = cSitting, .OwnerSpeed = 0.f}) == Ride::None);
+        REQUIRE(RideOf(Seen{.SitSleepState = cSitting, .OwnerSpeed = RiderClaimRule::kMovingSpeed}) == Ride::None);
+        REQUIRE(RideOf(Seen{.OnHorse = true, .OwnerSpeed = 0.f}) == Ride::None);
     }
     SECTION("a rider whose cart or horse has stopped still rides, until it is off its seat")
     {
-        REQUIRE(RiderClaimRule::IsRiding(true, cSitting, false, 0.f));
-        REQUIRE(RiderClaimRule::IsRiding(true, cGettingOn, false, 0.f));
-        REQUIRE(RiderClaimRule::IsRiding(true, cOnFoot, true, 0.f));
-        REQUIRE_FALSE(RiderClaimRule::IsRiding(true, cOnFoot, false, 0.f));
-        REQUIRE_FALSE(RiderClaimRule::IsRiding(true, cOnFoot, false, 166.f));
+        REQUIRE(RideOf(Seen{.HasRidden = true, .SitSleepState = cSitting, .OwnerSpeed = 0.f}) == Ride::OnOne);
+        REQUIRE(RideOf(Seen{.HasRidden = true, .SitSleepState = cGettingOn, .OwnerSpeed = 0.f}) == Ride::OnOne);
+        REQUIRE(RideOf(Seen{.HasRidden = true, .OnHorse = true, .OwnerSpeed = 0.f}) == Ride::OnOne);
+        REQUIRE(RideOf(Seen{.HasRidden = true, .SitSleepState = cOnFoot, .OwnerSpeed = 0.f}) == Ride::None);
+        REQUIRE(RideOf(Seen{.HasRidden = true, .SitSleepState = cOnFoot, .OwnerSpeed = 166.f}) == Ride::None);
     }
     SECTION("an NPC on foot does not, however fast it goes")
     {
-        REQUIRE_FALSE(RiderClaimRule::IsRiding(false, cOnFoot, false, 166.f));
-        REQUIRE_FALSE(RiderClaimRule::IsRiding(false, cOnFoot, false, 4446.f));
+        REQUIRE(RideOf(Seen{.OwnerSpeed = 166.f}) == Ride::None);
+        REQUIRE(RideOf(Seen{.OwnerSpeed = 4446.f}) == Ride::None);
     }
+}
+
+TEST_CASE("A cart horse is not taken over while it draws its cart", "[rider-claim]")
+{
+    REQUIRE(RideOf(Seen{.CartHorse = true, .OwnerSpeed = 147.f}) == Ride::OnOne);
+    REQUIRE(RideOf(Seen{.CartHorse = true, .OwnerSpeed = 0.f}) == Ride::None);
+    // It has no seat to get off: once it stands, only RiderClaimRule::kOffSeatBeforeClaim holds it back.
+    REQUIRE(RideOf(Seen{.HasRidden = true, .CartHorse = true, .OwnerSpeed = 0.f}) == Ride::None);
+}
+
+TEST_CASE("A seated NPC or a cart horse is not judged before its owner's movement is known", "[rider-claim]")
+{
+    REQUIRE(RideOf(Seen{.SitSleepState = cSitting}) == Ride::NotKnown);
+    REQUIRE(RideOf(Seen{.OnHorse = true}) == Ride::NotKnown);
+    REQUIRE(RideOf(Seen{.CartHorse = true}) == Ride::NotKnown);
+    // One found riding before still rides, and one on foot is on no ride.
+    REQUIRE(RideOf(Seen{.HasRidden = true, .SitSleepState = cSitting}) == Ride::OnOne);
+    REQUIRE(RideOf(Seen{}) == Ride::None);
 }

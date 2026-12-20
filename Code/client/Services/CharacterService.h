@@ -18,6 +18,7 @@ struct CharacterSpawnRequest;
 struct ServerReferencesMoveRequest;
 struct NotifyActionEvents;
 struct NotifyInventoryChanges;
+struct NotifyEquipmentChanges;
 struct NotifyFactionsChanges;
 struct NotifyRemoveCharacter;
 struct NotifyOwnershipTransfer;
@@ -72,6 +73,13 @@ struct CharacterService
     void FollowOwnersLife(uint32_t aFormId) noexcept;
     // The leader's game switched this actor on here: that game announces it, and this one waits a few seconds for it.
     void LeaderSwitchedOn(uint32_t aFormId) noexcept;
+    /**
+     * This game's own script switched an actor on, as a party member: the leader's game, when the leader is here too, gets to announce it first.
+     * Both games run the same quest script, and the NPCs near the leader are run by the leader's game.
+     *
+     * @param aFormId The actor, switched on just now.
+     */
+    void SwitchedOnByOwnScript(uint32_t aFormId) noexcept;
     // Revives the bodies that asked to while switched off, once they are on and have their 3D.
     void RunRevivalsOnSwitchOn() noexcept;
     /**
@@ -129,7 +137,7 @@ struct CharacterService
     void OnNotifySubtitle(const NotifySubtitle& acMessage) noexcept;
     void OnNotifyActorTeleport(const NotifyActorTeleport& acMessage) noexcept;
     /**
-     * As party leader, take up every actor this game has: another game's are asked for, at once or once near (ProcessNewEntity).
+     * As party leader, take up every actor this game has: another game's are asked for as they come near (ProcessNewEntity).
      */
     void ClaimAllActors() const noexcept;
     /**
@@ -152,7 +160,7 @@ struct CharacterService
 
     /**
      * Bring an actor this game now has into the shared world.
-     * Another game's: as party leader, it is asked for at once when near this player and not riding, or later (RunLeaderClaims).
+     * Another game's: as party leader, it is asked for once it is near this player and not riding (RunLeaderClaims); this player's own follower at once.
      * This game's own: announced to the server, unless it is a ghost, a removed copy or one given to another player.
      *
      * @param aEntity The actor's entity.
@@ -237,8 +245,9 @@ private:
     // This player's followers owned by another player, asked for back once they are near this player.
     void RunFollowerReclaims() const noexcept;
     /**
-     * As party leader, ask once a second for the copies left unclaimed on arrival: each once it is near this player and has not ridden for a while.
-     * One that came far from this player is asked for when it comes near; one riding in its owner's game, once it has been off its seat (RiderClaimRule).
+     * As party leader, look once a second for the copies to ask for (ClaimWhenNear): each once it has its 3D, is near this player and has not ridden for a while.
+     * One that came far from this player is asked for when it comes near; one riding in its owner's game or drawing a cart there, once that has ended (RiderClaimRule).
+     * None is asked for right after an arrival: the server would grant it 10 s later, when the NPC may have got on a ride.
      */
     void RunLeaderClaims() const noexcept;
     // Tells the server who became, or stopped being, this player's follower.
@@ -324,9 +333,29 @@ private:
     void ApplyPendingInventories() noexcept;
     // Whether the entity on this form id is still the copy a waiting inventory came for.
     bool IsSameCopy(uint32_t aFormId, const PendingInventory& acPending) const noexcept;
-    // Changes the owner sends while an inventory waits are applied to it too, or applying it would undo them.
+    /**
+     * Find the inventory a copy is still to be given: its spawn request's while it waits for its 3D, or one that waits for its AI process (m_pendingInventories).
+     *
+     * @param aServerId The copy's server id.
+     * @param aOwnershipEpoch The ownership epoch the copy has to be at.
+     * @return The inventory, or null when the copy waits for none.
+     */
+    Inventory* FindWaitingInventory(uint32_t aServerId, uint32_t aOwnershipEpoch) noexcept;
+    /**
+     * Apply an item its owner's game gave or took to the inventory the copy is still to be given, which would undo the change otherwise.
+     *
+     * @param acMessage The item change.
+     */
     void OnNotifyInventoryChanges(const NotifyInventoryChanges& acMessage) noexcept;
+    /**
+     * Apply what its owner's game has the character wear to the inventory the copy is still to be given.
+     * Without this the copy puts on what it wore as it was spawned: a body dressed or undressed by a script in its first moment shows the old clothes, or none.
+     *
+     * @param acMessage The equipment change, with all the owner's character wears after it.
+     */
+    void OnNotifyEquipmentChanges(const NotifyEquipmentChanges& acMessage) noexcept;
     entt::scoped_connection m_inventoryChangesConnection;
+    entt::scoped_connection m_equipmentChangesConnection;
 
     // Actor form ID -> pick form ID. The active stage lives in ActorExtension.
     // Written from const message handlers, drained by ProcessLeveledConforms.

@@ -1,0 +1,27 @@
+# A party leader's game that only meets another player's NPC gets a copy of it; it takes the NPC over by asking for it. The owner's half.
+# ticket: T-321
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Pair leaderannounce
+#
+# A game announces every NPC it has, and the server handed the leader each one another player ran, 10 s after the leader's arrival.
+# Riders in a moving cart lost their seats and died, and the horses stopped: only the leader's game sees that an NPC rides, and it asks for none that does.
+# This side is a plain member and owns Lydia (A2C94, a reference of Skyrim.esm). The leader announces her too, and asks for her 16 s later.
+log leaderannounce actor
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+ownership accept
+log an NPC of mine
+npc A2C94
+waitfor owned == 1 30
+
+log the leader announces her within 5 s of this, and the server's 10 s hold passes
+wait 18
+expect owned == 1
+
+log the leader asks for her
+waitfor owned == 0 20
+expect owned == 0
+wait 3
+log done
+stop

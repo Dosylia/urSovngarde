@@ -80,6 +80,7 @@
 #include <Messages/NotifyFactionsChanges.h>
 #include <Messages/NotifyRemoveCharacter.h>
 #include <Messages/NotifyInventoryChanges.h>
+#include <Messages/NotifyEquipmentChanges.h>
 #include <Systems/SpawnReveal.h>
 #include <Messages/RequestOwnershipTransfer.h>
 #include <Messages/NotifyOwnershipTransfer.h>
@@ -597,35 +598,99 @@ TiltedPhoques::Vector<uint32_t> s_revivalsOnSwitchOn;
 // One its owner revived is marked by the server instead (RevivedSinceDeath), so that a game joining later knows it too.
 std::unordered_set<uint32_t> s_lifeFollowsOwner;
 
-// When the leader's game last switched each actor on here.
-// For a moment after, the actor is that game's to announce: its plugin or quest placed it, and this game's actor becomes its copy there.
-TiltedPhoques::Map<uint32_t, std::chrono::steady_clock::time_point> s_leaderSwitchedOnAt;
+// When an actor was last switched on here, and by which game.
+struct SwitchedOn
+{
+    std::chrono::steady_clock::time_point At{};
+    // By the leader's game; otherwise by this game's own script, with the leader here too.
+    bool ByLeadersGame{};
+};
+
+// For a moment after its switch on, an actor is the leader's game's to announce: that game's plugin or quest placed it, or runs the same script.
+// This game's actor then becomes its copy.
+// Announced from here first, the leader's own becomes a copy for a moment and loses the first action it makes as it appears, such as a dragon's take-off.
+TiltedPhoques::Map<uint32_t, SwitchedOn> s_switchedOn;
 constexpr auto cWaitForLeader = 5s;
 
-// True while the leader's game may still announce an actor it switched on here; logs the wait's end when nothing came.
+// Placed actors that were another game's copies here until this game let go of them: server id -> form id.
+// A record lasts until the server removes the character or the connection ends, so the server still has each one listed.
+TiltedPhoques::Map<uint32_t, uint32_t> s_droppedCopies;
+
+/**
+ * Remember that an actor was switched on here just now, so that the leader's game gets to announce it first (WaitsForLeader).
+ *
+ * @param aFormId The actor.
+ * @param aByLeadersGame Whether the leader's game switched it on, not this game's own script.
+ */
+void NoteSwitchedOn(const uint32_t aFormId, const bool aByLeadersGame) noexcept
+{
+    const auto cNow = std::chrono::steady_clock::now();
+    for (auto entry = s_switchedOn.begin(); entry != s_switchedOn.end();)
+        entry = cNow - entry->second.At > 1min ? s_switchedOn.erase(entry) : std::next(entry);
+    s_switchedOn[aFormId] = SwitchedOn{cNow, aByLeadersGame};
+}
+
+/**
+ * Check whether the party leader's copy stands loaded here, so that the leader's game has this place loaded too.
+ *
+ * @param aWorld The world.
+ * @return True when it has its 3D here.
+ */
+bool IsLeaderHere(World& aWorld) noexcept
+{
+    const uint32_t cLeaderId = aWorld.GetPartyService().GetLeaderPlayerId();
+    const auto view = aWorld.view<FormIdComponent, PlayerComponent, RemoteComponent>();
+    return std::any_of(std::begin(view), std::end(view),
+                       [view, cLeaderId](const entt::entity aEntity)
+                       {
+                           if (view.get<PlayerComponent>(aEntity).Id != cLeaderId)
+                               return false;
+                           Actor* pLeader = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(aEntity).Id));
+                           return pLeader && pLeader->GetNiNode();
+                       });
+}
+
+/**
+ * Check whether an actor is still another game's on the server, after this game let go of its copy of it.
+ *
+ * @param aFormId The actor.
+ * @return True when the server still has it.
+ */
+bool IsDroppedCopy(const uint32_t aFormId) noexcept
+{
+    return std::any_of(s_droppedCopies.begin(), s_droppedCopies.end(), [aFormId](const auto& acDropped) { return acDropped.second == aFormId; });
+}
+
+// True while the leader's game may still announce an actor switched on here; logs the wait's end when nothing came.
 // A body here whose life follows its owner's waits for as long as it takes: announced from here, this game's save would make it the party's body.
+// One this game's script switched off and on again is not waited for while the server still has it: no other game announces it again, and announced from here it is that game's copy at once.
 bool WaitsForLeader(const Actor* apActor, const bool aIsLeader) noexcept
 {
-    const auto cIt = s_leaderSwitchedOnAt.find(apActor->formID);
-    if (cIt == s_leaderSwitchedOnAt.end())
+    const auto cIt = s_switchedOn.find(apActor->formID);
+    if (cIt == s_switchedOn.end())
         return false;
     if (aIsLeader)
     {
-        s_leaderSwitchedOnAt.erase(cIt);
+        s_switchedOn.erase(cIt);
+        return false;
+    }
+    if (!cIt->second.ByLeadersGame && IsDroppedCopy(apActor->formID))
+    {
+        spdlog::info("Actor {:X} was switched on by this game's own script and is still another game's on the server; announced at once", apActor->formID);
         return false;
     }
     constexpr auto cForever = std::chrono::steady_clock::time_point::max();
-    if (cIt->second == cForever || std::chrono::steady_clock::now() - cIt->second < cWaitForLeader)
+    if (cIt->second.At == cForever || std::chrono::steady_clock::now() - cIt->second.At < cWaitForLeader)
         return true;
     const auto cSeconds = std::chrono::duration_cast<std::chrono::seconds>(cWaitForLeader).count();
     if (apActor->IsDead() && s_lifeFollowsOwner.contains(apActor->formID))
     {
         spdlog::info("Actor {:X} is a body here, and the leader's game sent no character within {} s of its switch on; left for that game to announce", apActor->formID, cSeconds);
-        s_leaderSwitchedOnAt[apActor->formID] = cForever;
+        cIt.value().At = cForever;
         return true;
     }
     spdlog::info("Actor {:X}: no character from the leader's game within {} s of its switch on; announced here", apActor->formID, cSeconds);
-    s_leaderSwitchedOnAt.erase(cIt);
+    s_switchedOn.erase(cIt);
     return false;
 }
 
@@ -1128,6 +1193,7 @@ CharacterService::CharacterService(World& aWorld, entt::dispatcher& aDispatcher,
     m_referenceAddedConnection = m_dispatcher.sink<ActorAddedEvent>().connect<&CharacterService::OnActorAdded>(this);
     m_referenceRemovedConnection = m_dispatcher.sink<ActorRemovedEvent>().connect<&CharacterService::OnActorRemoved>(this);
     m_inventoryChangesConnection = m_dispatcher.sink<NotifyInventoryChanges>().connect<&CharacterService::OnNotifyInventoryChanges>(this);
+    m_equipmentChangesConnection = m_dispatcher.sink<NotifyEquipmentChanges>().connect<&CharacterService::OnNotifyEquipmentChanges>(this);
 
     m_updateConnection = m_dispatcher.sink<UpdateEvent>().connect<&CharacterService::OnUpdate>(this);
     m_actionConnection = m_dispatcher.sink<ActionEvent>().connect<&CharacterService::OnActionEvent>(this);
@@ -1468,11 +1534,24 @@ void CharacterService::FollowOwnersLife(const uint32_t aFormId) noexcept
 
 void CharacterService::LeaderSwitchedOn(const uint32_t aFormId) noexcept
 {
-    const auto cNow = std::chrono::steady_clock::now();
-    for (auto entry = s_leaderSwitchedOnAt.begin(); entry != s_leaderSwitchedOnAt.end();)
-        entry = cNow - entry->second > 1min ? s_leaderSwitchedOnAt.erase(entry) : std::next(entry);
-    s_leaderSwitchedOnAt[aFormId] = cNow;
+    NoteSwitchedOn(aFormId, true);
     AnnounceAgain(aFormId);
+}
+
+/**
+ * This game's own script switched an actor on, as a party member: the leader's game, when the leader is here too, gets to announce it first.
+ * Both games run the same quest script, and the NPCs near the leader are run by the leader's game.
+ *
+ * @param aFormId The actor, switched on just now.
+ */
+void CharacterService::SwitchedOnByOwnScript(const uint32_t aFormId) noexcept
+{
+    // Applying the leader's switch here (ObjectService::ApplyReferenceEnable) reports a switch on too; that one is noted already.
+    const auto cNoted = s_switchedOn.find(aFormId);
+    if (cNoted != s_switchedOn.end() && cNoted->second.ByLeadersGame)
+        return;
+    if (IsLeaderHere(m_world))
+        NoteSwitchedOn(aFormId, false);
 }
 
 void CharacterService::AnnounceAgain(const uint32_t aFormId) noexcept
@@ -1545,7 +1624,7 @@ void CharacterService::RunNotAnnounced() const noexcept
         if (!pActor)
             continue;
 
-        const bool cWaitedForLeader = s_leaderSwitchedOnAt.contains(pActor->formID);
+        const bool cWaitedForLeader = s_switchedOn.contains(pActor->formID);
         if (WaitsForLeader(pActor, m_world.GetPartyService().IsLeader()) || !pActor->parentCell)
         {
             s_notAnnounced.push_back(cEntity);
@@ -1786,7 +1865,8 @@ void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEve
     s_followerReports.clear();
     // A party joined later switches its actors on again, which marks them again.
     s_lifeFollowsOwner.clear();
-    s_leaderSwitchedOnAt.clear();
+    s_switchedOn.clear();
+    s_droppedCopies.clear();
 
     auto remoteView = m_world.view<FormIdComponent, RemoteComponent>();
     for (auto entity : remoteView)
@@ -2054,7 +2134,10 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
 
         // TEMPORARY: a seated NPC's state before it is moved to its owner's place.
         Takeover::LogBecomingCopy(pActor, "its assignment went to another game");
-        DeadAtOwner::Set(m_world.emplace_or_replace<RemoteComponent>(cEntity, acMessage.ServerId, formIdComponent->Id, acMessage.OwnershipEpoch), pActor, acMessage.IsDead);
+        auto& remoteComponent = m_world.emplace_or_replace<RemoteComponent>(cEntity, acMessage.ServerId, formIdComponent->Id, acMessage.OwnershipEpoch);
+        DeadAtOwner::Set(remoteComponent, pActor, acMessage.IsDead);
+        // This player's own follower is asked for below.
+        remoteComponent.ClaimWhenNear = m_world.GetPartyService().IsLeader() && !pActor->IsPlayerFollower();
 
         pActor->GetExtension()->SetRemote(true);
 
@@ -2443,7 +2526,7 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
     }
 
     // Its character came, so the wait for the leader's game is over.
-    s_leaderSwitchedOnAt.erase(pActor->formID);
+    s_switchedOn.erase(pActor->formID);
 
     // The base name lets two players' logs be compared: a leveled creature can resolve to a different animal on each side.
     const auto* pSpawnedBase = Cast<TESNPC>(pActor->baseForm);
@@ -2966,6 +3049,9 @@ void CharacterService::RunReleasedGhosts() const noexcept
 
 void CharacterService::OnRemoveCharacter(const NotifyRemoveCharacter& acMessage) const noexcept
 {
+    if (acMessage.Gone)
+        s_droppedCopies.erase(acMessage.ServerId);
+
     // The follower that kept this player's own one hidden is gone, or may no longer be another player's.
     // Announced again, it is hidden again if she still is.
     if (const auto hidden = s_hiddenFollowers.find(acMessage.ServerId); hidden != s_hiddenFollowers.end())
@@ -3512,7 +3598,7 @@ void CharacterService::OnNotifyActorTeleport(const NotifyActorTeleport& acMessag
 }
 
 /**
- * As party leader, take up every actor this game has: another game's are asked for, at once or once near (ProcessNewEntity).
+ * As party leader, take up every actor this game has: another game's are asked for as they come near (ProcessNewEntity).
  */
 void CharacterService::ClaimAllActors() const noexcept
 {
@@ -3636,26 +3722,44 @@ static bool IsNearLocalPlayer(const Actor* apActor, const InterpolationComponent
 }
 
 /**
- * Check whether an NPC rides in its owner's game: seated or on a horse, or on its way in or out, on something its owner moves or has moved.
+ * Check whether an actor is a horse that draws a cart: the game gives these a race of their own.
  *
- * @param apActor The NPC.
- * @param apInterpolation Its playback of its owner's reports, if it has one.
- * @param aHasRidden Whether it was found riding before, with its claim still waiting for that.
- * @return True while it rides (RiderClaimRule::IsRiding); false when its owner's movement is not known yet.
+ * @param apActor The actor.
+ * @return True for CartHorseRace.
  */
-static bool IsRidingAtOwner(Actor* apActor, const InterpolationComponent* apInterpolation, const bool aHasRidden) noexcept
+static bool IsCartHorse(const Actor* apActor) noexcept
 {
-    static BSFixedString s_onHorse("bIsRiding");
-    bool onHorse = false;
-    apActor->animationGraphHolder.GetVariableBool(&s_onHorse, &onHorse);
-    const float cOwnerSpeed = apInterpolation ? InterpolationSystem::ReportedSpeed(apActor->formID, *apInterpolation) : 0.f;
-    return RiderClaimRule::IsRiding(aHasRidden, apActor->actorState.SitSleepState(), onHorse, cOwnerSpeed);
+    constexpr uint32_t cCartHorseRace = 0xDE505;
+    const auto* pRace = reinterpret_cast<const TESForm*>(apActor->race); // TESRace derives from TESForm first
+    return pRace && pRace->formID == cCartHorseRace;
 }
 
 /**
- * Decide whether the leader's claim on an NPC waits because it rides in its owner's game.
- * Taken over on its ride, an NPC loses the seat, so it is asked for once it has been off it for RiderClaimRule::kOffSeatBeforeClaim.
- * While it waits, its claim stays due (RunLeaderClaims looks again each second); the start and the end of a wait are logged.
+ * Find out whether an NPC is on a ride in its owner's game (RiderClaimRule).
+ *
+ * @param apActor The NPC.
+ * @param apInterpolation Its playback of its owner's reports, if it has one.
+ * @param aHasRidden Whether it was found on a ride before, with its claim still waiting for that.
+ * @return Whether it is on a ride, or that this is not known yet.
+ */
+static RiderClaimRule::Ride RideAtOwner(Actor* apActor, const InterpolationComponent* apInterpolation, const bool aHasRidden) noexcept
+{
+    RiderClaimRule::Seen seen;
+    seen.HasRidden = aHasRidden;
+    seen.SitSleepState = apActor->actorState.SitSleepState();
+    static BSFixedString s_onHorse("bIsRiding");
+    apActor->animationGraphHolder.GetVariableBool(&s_onHorse, &seen.OnHorse);
+    seen.CartHorse = IsCartHorse(apActor);
+    // A speed takes two reports; a copy's first seconds have none.
+    if (apInterpolation && apInterpolation->TimePoints.size() >= 2)
+        seen.OwnerSpeed = InterpolationSystem::ReportedSpeed(apActor->formID, *apInterpolation);
+    return RiderClaimRule::RideOf(seen);
+}
+
+/**
+ * Decide whether the leader's claim on an NPC waits because it rides in its owner's game, or draws a cart there, or may do so.
+ * Taken over on its ride, an NPC loses the seat and a cart horse stops, so it is asked for once it has been off the seat, or has stood, for RiderClaimRule::kOffSeatBeforeClaim.
+ * The start and the end of a ride's wait are logged.
  *
  * @param apActor The NPC.
  * @param apInterpolation Its playback of its owner's reports, if it has one.
@@ -3666,25 +3770,28 @@ static bool ClaimWaitsForRider(Actor* apActor, const InterpolationComponent* apI
 {
     const auto cNow = std::chrono::steady_clock::now();
     const bool cHasRidden = aRemote.LastRodeAt != std::chrono::steady_clock::time_point{};
-    if (IsRidingAtOwner(apActor, apInterpolation, cHasRidden))
+    const RiderClaimRule::Ride cRide = RideAtOwner(apActor, apInterpolation, cHasRidden);
+    if (cRide == RiderClaimRule::Ride::NotKnown)
+        return true;
+
+    if (cRide == RiderClaimRule::Ride::OnOne)
     {
-        if (!cHasRidden)
+        if (!cHasRidden && IsCartHorse(apActor))
+            spdlog::info("LeaderClaim: cart horse {:X} (server id {:X}) is another game's; not asked for until it has stood for {} s", apActor->formID, aRemote.Id,
+                         RiderClaimRule::kOffSeatBeforeClaim.count());
+        else if (!cHasRidden)
             spdlog::info("LeaderClaim: actor {:X} (server id {:X}) rides in its owner's game (sit/sleep state {}); not asked for until it has been off its seat for {} s",
                          apActor->formID, aRemote.Id, apActor->actorState.SitSleepState(), RiderClaimRule::kOffSeatBeforeClaim.count());
         aRemote.LastRodeAt = cNow;
-        aRemote.ClaimWhenNear = true;
         return true;
     }
 
     if (cNow - aRemote.LastRodeAt < RiderClaimRule::kOffSeatBeforeClaim)
-    {
-        aRemote.ClaimWhenNear = true;
         return true;
-    }
 
     if (cHasRidden)
     {
-        spdlog::info("LeaderClaim: actor {:X} (server id {:X}) has been off its seat for {} s; asked for now", apActor->formID, aRemote.Id,
+        spdlog::info("LeaderClaim: actor {:X} (server id {:X}) has {} for {} s; asked for now", apActor->formID, aRemote.Id, IsCartHorse(apActor) ? "stood" : "been off its seat",
                      RiderClaimRule::kOffSeatBeforeClaim.count());
         aRemote.LastRodeAt = {};
     }
@@ -3692,18 +3799,44 @@ static bool ClaimWaitsForRider(Actor* apActor, const InterpolationComponent* apI
 }
 
 /**
- * As party leader, ask once a second for the copies left unclaimed on arrival: each once it is near this player and has not ridden for a while.
- * One that came far from this player is asked for when it comes near; one riding in its owner's game, once it has been off its seat (RiderClaimRule).
+ * Check whether this game came into the place it is in, or to the server, less than 10 s ago; to be called on every update.
+ * It is still bringing actors in then, and the server holds its claims back for as long (CharacterService::HoldUntilSettled there).
+ *
+ * @param aOnline Whether this game is connected.
+ * @return True until 10 s after the last loading screen and the connection.
+ */
+static bool HasJustArrived(const bool aOnline) noexcept
+{
+    constexpr auto cSettleTime = 10s;
+    static std::chrono::steady_clock::time_point s_arrivedAt{};
+    static uint32_t s_loadingScreens = 0;
+
+    // This update may not run while a loading screen shows, so one the game queued since the last update counts too.
+    const uint32_t cLoadingScreens = UI::LoadingScreensQueued();
+    const auto cNow = std::chrono::steady_clock::now();
+    if (!aOnline || cLoadingScreens != s_loadingScreens || GameScreens::IsLoading())
+        s_arrivedAt = cNow;
+    s_loadingScreens = cLoadingScreens;
+    return cNow - s_arrivedAt < cSettleTime;
+}
+
+/**
+ * As party leader, look once a second for the copies to ask for (ClaimWhenNear): each once it has its 3D, is near this player and has not ridden for a while.
+ * One that came far from this player is asked for when it comes near; one riding in its owner's game or drawing a cart there, once that has ended (RiderClaimRule).
+ * None is asked for right after an arrival: the server would grant it 10 s later, when the NPC may have got on a ride.
  */
 void CharacterService::RunLeaderClaims() const noexcept
 {
+    const bool cOnline = m_transport.IsOnline();
+    const bool cJustArrived = HasJustArrived(cOnline);
+
     static std::chrono::steady_clock::time_point s_nextCheck{};
     const auto cNow = std::chrono::steady_clock::now();
     if (cNow < s_nextCheck)
         return;
     s_nextCheck = cNow + std::chrono::seconds(1);
 
-    if (!m_transport.IsOnline() || !m_world.GetPartyService().IsLeader())
+    if (!cOnline || cJustArrived || !m_world.GetPartyService().IsLeader())
         return;
 
     auto view = m_world.view<FormIdComponent, RemoteComponent>(entt::exclude<WaitingFor3D>);
@@ -3730,7 +3863,7 @@ void CharacterService::RunLeaderClaims() const noexcept
 
 /**
  * Bring an actor this game now has into the shared world.
- * Another game's: as party leader, it is asked for at once when near this player and not riding, or later (RunLeaderClaims).
+ * Another game's: as party leader, it is asked for once it is near this player and not riding (RunLeaderClaims); this player's own follower at once.
  * This game's own: announced to the server, unless it is a ghost, a removed copy or one given to another player.
  *
  * @param aEntity The actor's entity.
@@ -3769,13 +3902,8 @@ void CharacterService::ProcessNewEntity(entt::entity aEntity) const noexcept
         // A body stays with its owner: a hand on it is what asks for it (IsRemoteBodyGrabbedHere).
         if (m_world.GetPartyService().IsLeader() && IsLeaderClaimable(pActor, *pRemoteComponent))
         {
-            const auto* pInterpolation = m_world.try_get<InterpolationComponent>(aEntity);
-            const bool cNear = IsNearLocalPlayer(pActor, pInterpolation);
-            if (!pActor->IsPlayerFollower() && cNear && ClaimWaitsForRider(pActor, pInterpolation, *pRemoteComponent))
-                return;
-
             // A player's own follower is claimed at any distance, as before: the server decides that claim by its follower rules.
-            if (pActor->IsPlayerFollower() || cNear)
+            if (pActor->IsPlayerFollower())
             {
                 pRemoteComponent->ClaimWhenNear = false;
                 spdlog::info("Sending ownership claim for actor {:X} with server id {:X}", pActor->formID, pRemoteComponent->Id);
@@ -3785,7 +3913,7 @@ void CharacterService::ProcessNewEntity(entt::entity aEntity) const noexcept
             }
 
             pRemoteComponent->ClaimWhenNear = true;
-            spdlog::info("New entity remotely managed, form id: {:X}, server id: {:X}; farther than {:.0f} units from this player, claimed if it comes nearer", pActor->formID,
+            spdlog::info("New entity remotely managed, form id: {:X}, server id: {:X}; asked for once it is within {:.0f} units of this player and not riding", pActor->formID,
                          pRemoteComponent->Id, cLeaderClaimDistance);
             return;
         }
@@ -3845,13 +3973,14 @@ void CharacterService::RequestServerAssignment(const entt::entity aEntity) const
     if (!pNpc)
         return;
 
-    // Switched on here by the leader's game a moment ago: that game announces it, and this one's actor becomes its copy.
+    // Switched on here a moment ago: the leader's game announces it, and this one's actor becomes its copy.
     // Announced from here first, it stood where this game had it, not where the leader's plugin put it, and was this game's.
     if (WaitsForLeader(pActor, m_world.GetPartyService().IsLeader()))
     {
         if (std::find(s_notAnnounced.begin(), s_notAnnounced.end(), aEntity) == s_notAnnounced.end())
             s_notAnnounced.push_back(aEntity);
-        spdlog::info("Actor {:X} was switched on by the leader's game; waiting up to {} s for its character before announcing it here", pActor->formID,
+        spdlog::info("Actor {:X} was switched on by {}; waiting up to {} s for its character before announcing it here", pActor->formID,
+                     s_switchedOn[pActor->formID].ByLeadersGame ? "the leader's game" : "this game's own script with the leader here",
                      std::chrono::duration_cast<std::chrono::seconds>(cWaitForLeader).count());
         return;
     }
@@ -4034,6 +4163,9 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
 
     if (m_world.all_of<RemoteComponent>(aEntity))
     {
+        if (!cTemporaryId)
+            s_droppedCopies[m_world.get<RemoteComponent>(aEntity).Id] = aFormId;
+
         Actor* pActor = apActor;
 
         if (pActor)
@@ -5541,38 +5673,66 @@ bool CharacterService::IsSameCopy(const uint32_t aFormId, const PendingInventory
     return false;
 }
 
-void CharacterService::OnNotifyInventoryChanges(const NotifyInventoryChanges& acMessage) noexcept
+/**
+ * Find the inventory a copy is still to be given: its spawn request's while it waits for its 3D, or one that waits for its AI process (m_pendingInventories).
+ *
+ * @param aServerId The copy's server id.
+ * @param aOwnershipEpoch The ownership epoch the copy has to be at.
+ * @return The inventory, or null when the copy waits for none.
+ */
+Inventory* CharacterService::FindWaitingInventory(const uint32_t aServerId, const uint32_t aOwnershipEpoch) noexcept
 {
-    if (acMessage.OwnershipEpoch == 0)
-        return;
+    if (aOwnershipEpoch == 0)
+        return nullptr;
 
-    // A copy waiting for its 3D gets its spawn request's inventory once it has it, which would undo this change.
     auto waitingView = m_world.view<RemoteComponent, WaitingFor3D>();
     for (auto entity : waitingView)
     {
         const auto& cRemote = waitingView.get<RemoteComponent>(entity);
-        if (cRemote.Id != acMessage.ServerId || cRemote.OwnershipEpoch != acMessage.OwnershipEpoch)
-            continue;
-        if (!acMessage.Drop || acMessage.Item.Count < 0)
-        {
-            waitingView.get<WaitingFor3D>(entity).SpawnRequest.InventoryContent.AddOrRemoveEntry(acMessage.Item);
-            spdlog::info("CopyInventory: waiting copy {:X}, an inventory change from its owner applied to its spawn request too ({:+})", acMessage.ServerId, acMessage.Item.Count);
-        }
-        return;
+        if (cRemote.Id == aServerId && cRemote.OwnershipEpoch == aOwnershipEpoch)
+            return &waitingView.get<WaitingFor3D>(entity).SpawnRequest.InventoryContent;
     }
 
     for (auto it = m_pendingInventories.begin(); it != m_pendingInventories.end(); ++it)
     {
-        if (it->second.ServerId != acMessage.ServerId || it->second.OwnershipEpoch != acMessage.OwnershipEpoch)
-            continue;
-        // As InventoryService applies it to the actor: a drop takes the items out, a pick-up does nothing yet.
-        if (!acMessage.Drop || acMessage.Item.Count < 0)
-        {
-            it.value().Content.AddOrRemoveEntry(acMessage.Item);
-            spdlog::info("CopyInventory: waiting inventory of {:X}, an inventory change from its owner applied to it too ({:+})", it->first, acMessage.Item.Count);
-        }
-        return;
+        if (it->second.ServerId == aServerId && it->second.OwnershipEpoch == aOwnershipEpoch)
+            return &it.value().Content;
     }
+    return nullptr;
+}
+
+/**
+ * Apply an item its owner's game gave or took to the inventory the copy is still to be given, which would undo the change otherwise.
+ *
+ * @param acMessage The item change.
+ */
+void CharacterService::OnNotifyInventoryChanges(const NotifyInventoryChanges& acMessage) noexcept
+{
+    // As InventoryService applies it to the actor: a drop takes the items out, a pick-up does nothing yet.
+    if (acMessage.Drop && acMessage.Item.Count >= 0)
+        return;
+    Inventory* pWaiting = FindWaitingInventory(acMessage.ServerId, acMessage.OwnershipEpoch);
+    if (!pWaiting)
+        return;
+    pWaiting->AddOrRemoveEntry(acMessage.Item);
+    spdlog::info("CopyInventory: waiting copy {:X}, an inventory change from its owner applied to the inventory it is still to be given ({:+})", acMessage.ServerId,
+                 acMessage.Item.Count);
+}
+
+/**
+ * Apply what its owner's game has the character wear to the inventory the copy is still to be given.
+ * Without this the copy puts on what it wore as it was spawned: a body dressed or undressed by a script in its first moment shows the old clothes, or none.
+ *
+ * @param acMessage The equipment change, with all the owner's character wears after it.
+ */
+void CharacterService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& acMessage) noexcept
+{
+    Inventory* pWaiting = FindWaitingInventory(acMessage.ServerId, acMessage.OwnershipEpoch);
+    if (!pWaiting)
+        return;
+    pWaiting->UpdateEquipment(acMessage.CurrentInventory);
+    spdlog::info("CopyInventory: waiting copy {:X}, what its owner's character wears now applied to the inventory it is still to be given ({} worn)", acMessage.ServerId,
+                 acMessage.CurrentInventory.Entries.size());
 }
 
 /**

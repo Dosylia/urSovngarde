@@ -809,13 +809,27 @@ bool LogDue(std::chrono::steady_clock::time_point& aNext) noexcept
 }
 } // namespace
 
+/**
+ * A reference was switched on or off in this game: send the leader's switch to the party, and let the leader's game announce an actor a member's script switched on.
+ * Only the leader's game runs the party's quests (a member cannot start a siege), so only its switches are shared.
+ * A member's own switches, including the ones it applies from the leader, stay its own.
+ *
+ * @param acEvent The reference, and whether it is on now.
+ */
 void ObjectService::OnReferenceEnableEvent(const ReferenceEnableEvent& acEvent) noexcept
 {
-    // Only the leader's game runs the party's quests (a member cannot start a siege), so only its switches are shared.
-    // A member's own switches, including the ones it applies from the leader, stay its own.
-    if (!m_transport.IsConnected() || !m_world.GetPartyService().IsLeader())
+    const auto& cParty = m_world.GetPartyService();
+    if (!m_transport.IsConnected() || !cParty.IsInParty())
         return;
-    if (IsSharedSwitchKind(Cast<TESObjectREFR>(TESForm::GetById(acEvent.FormId))))
+
+    auto* pRef = Cast<TESObjectREFR>(TESForm::GetById(acEvent.FormId));
+    if (!cParty.IsLeader())
+    {
+        if (acEvent.Enabled && IsSwitchableActor(pRef))
+            m_world.GetCharacterService().SwitchedOnByOwnScript(acEvent.FormId);
+        return;
+    }
+    if (IsSharedSwitchKind(pRef))
         m_enableChanges.emplace_back(acEvent.FormId, acEvent.Enabled);
 }
 

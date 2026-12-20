@@ -30,9 +30,13 @@ struct TESQuest;
  * already reached, except that a member runs them again on a quest that allows repeated stages. Stops skip scripts.
  * ScopedQuestOverride keeps the events this fires from being sent back.
  *
+ * Pacing: a stage's scripts run a moment after it is set, and a later stage can pick its own scripts by what they set.
+ * So in every game a stage that comes while the one before it still runs its scripts waits for it, for two seconds at most;
+ * a loading screen hands on all the stages the other game reached meanwhile at once.
+ *
  * Scenes: setting a stage a playing scene waits on can end its phase early, skipping its lines and scripts and leaving
  * the quest stuck. So the leader, whose world the party follows, holds member stages that the running or next phase checks and
- * queues later ones behind them. Members apply every stage right away.
+ * queues later ones behind them. Members do not wait for scenes.
  *
  * The civil war: its battle quests run on the leader only, so a member's game never runs the scripts that give a hold to
  * the winner and move the journal on. The leader sends who owns each hold and the state of each objective, and a member
@@ -57,7 +61,7 @@ public:
 
     struct HeldStages
     {
-        // Member stages not applied yet, sorted
+        // Stages other games reached that are not applied here yet, in the order they go (HoldStage)
         Vector<uint16_t> Stages{};
         struct AppliedStage
         {
@@ -87,7 +91,13 @@ private:
     BSTEventResult OnEvent(const TESTopicInfoEvent*, const EventDispatcher<TESTopicInfoEvent>*) override;
     BSTEventResult OnEvent(const TESLoadGameEvent*, const EventDispatcher<TESLoadGameEvent>*) override;
 
-    void OnQuestUpdate(const NotifyQuestUpdate&) noexcept;
+    /**
+     * Start, advance or stop a quest here as another game of the party did.
+     * A stage waits behind the ones before it until their scripts have run, and in the leader's game also while a playing scene checks it.
+     *
+     * @param aUpdate The quest, what happened to it and its stage.
+     */
+    void OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept;
     /**
      * Follow the party leader's civil war in this member's game, forward only.
      * The holds take the leader's owners and the journal's war objectives gain the leader's flags.
@@ -103,7 +113,16 @@ private:
      * Forget what this member set from the leader's war, and which of the leader's states it found behind, so that the next state the leader sends is looked at afresh.
      */
     void ForgetAppliedWarState() noexcept;
-    // aSceneId and aPhase: the playing scene and phase that check the stage, 0 when it waits behind stages held before it.
+    /**
+     * Keep a stage another game reached until it can be applied here (OnUpdate releases it).
+     * Behind a stage whose scripts still run it goes last, in the order the other game ran them.
+     * Behind one a scene holds, a lower stage goes first, so that it is not held up with it.
+     *
+     * @param apQuest The quest.
+     * @param aStage The stage.
+     * @param aSceneId The playing scene that checks the stage, or 0 when it waits behind the stages before it.
+     * @param aPhase That scene's phase.
+     */
     void HoldStage(TESQuest* apQuest, uint16_t aStage, uint32_t aSceneId, uint32_t aPhase) noexcept;
     // Applies every quest's held stages in order, without waiting for scenes: the server relays a stage only once, so dropping them would lose them.
     void FlushHeldStages(const char* acpReason) noexcept;

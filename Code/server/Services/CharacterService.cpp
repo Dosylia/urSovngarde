@@ -297,10 +297,10 @@ void CharacterService::OnUpdate(const UpdateEvent&) const noexcept
 {
     ProcessFactionsChanges();
     HandOffAbandonedActors();
-    ProcessPendingLeaderAssignments();
+    ProcessPendingLeaderClaims();
 }
 
-bool CharacterService::HoldUntilSettled(Player* apLeader, const entt::entity aEntity, const uint32_t aOwnershipEpoch, const OwnershipTransferReason aReason) const noexcept
+bool CharacterService::HoldUntilSettled(Player* apLeader, const entt::entity aEntity, const uint32_t aOwnershipEpoch) const noexcept
 {
     // Right after the leader's arrival (a load), its game is still bringing actors in.
     // Handed over at once, they go back and forth between the games, so the hand-over waits until the arrival is 10 s old.
@@ -309,19 +309,19 @@ bool CharacterService::HoldUntilSettled(Player* apLeader, const entt::entity aEn
     if (std::chrono::steady_clock::now() >= cReadyAt)
         return false;
 
-    m_pendingLeaderAssignments.push_back(PendingLeaderAssignment{apLeader->GetId(), aEntity, aOwnershipEpoch, cReadyAt, aReason});
-    spdlog::info("Ownership: {} of actor {:X} by player {:X} held back until 10 s after their arrival", GetOwnershipTransferReasonName(aReason), World::ToInteger(aEntity),
-                 apLeader->GetId());
+    m_pendingLeaderClaims.push_back(PendingLeaderClaim{apLeader->GetId(), aEntity, aOwnershipEpoch, cReadyAt});
+    spdlog::info("Ownership: {} of actor {:X} by player {:X} held back until 10 s after their arrival", GetOwnershipTransferReasonName(OwnershipTransferReason::LeaderClaim),
+                 World::ToInteger(aEntity), apLeader->GetId());
     return true;
 }
 
-void CharacterService::ProcessPendingLeaderAssignments() const noexcept
+void CharacterService::ProcessPendingLeaderClaims() const noexcept
 {
-    if (m_pendingLeaderAssignments.empty())
+    if (m_pendingLeaderClaims.empty())
         return;
 
     const auto cNow = std::chrono::steady_clock::now();
-    for (auto it = m_pendingLeaderAssignments.begin(); it != m_pendingLeaderAssignments.end();)
+    for (auto it = m_pendingLeaderClaims.begin(); it != m_pendingLeaderClaims.end();)
     {
         if (cNow < it->ReadyAt)
         {
@@ -329,8 +329,8 @@ void CharacterService::ProcessPendingLeaderAssignments() const noexcept
             continue;
         }
 
-        const PendingLeaderAssignment cPending = *it;
-        it = m_pendingLeaderAssignments.erase(it);
+        const PendingLeaderClaim cPending = *it;
+        it = m_pendingLeaderClaims.erase(it);
 
         Player* const pPlayer = m_world.GetPlayerManager().GetById(cPending.PlayerId);
         if (!pPlayer || !m_world.valid(cPending.Entity))
@@ -339,8 +339,8 @@ void CharacterService::ProcessPendingLeaderAssignments() const noexcept
         // What is held back here is never a grab, so an NPC that died in the wait stays with its owner.
         if (const auto* pCharacter = m_world.try_get<CharacterComponent>(cPending.Entity); pCharacter && pCharacter->IsDead())
             continue;
-        if (CanClaimOwnership(pPlayer, cPending.Entity, cPending.OwnershipEpoch, cPending.Reason))
-            TransferOwnership(pPlayer, cPending.Entity, cPending.Reason);
+        if (CanClaimOwnership(pPlayer, cPending.Entity, cPending.OwnershipEpoch, OwnershipTransferReason::LeaderClaim))
+            TransferOwnership(pPlayer, cPending.Entity, OwnershipTransferReason::LeaderClaim);
     }
 }
 
@@ -467,7 +467,6 @@ void CharacterService::OnAssignCharacterRequest(const PacketEvent<AssignCharacte
             const bool cOwnFollower = ConnectedFollowerPlayer(m_world, ownerComponent) == acMessage.pPlayer->GetId();
 
             const bool isOwner = ownerComponent.GetOwner() == acMessage.pPlayer;
-            const bool transferToLeader = !isOwner && !cOwnFollower && CanClaimOwnership(acMessage.pPlayer, *itor, ownerComponent.OwnershipEpoch, OwnershipTransferReason::LeaderAssignment);
 
             if (!characterComponent.LeveledNpcPickId && message.LeveledNpcPickId != GameId{})
             {
@@ -488,10 +487,9 @@ void CharacterService::OnAssignCharacterRequest(const PacketEvent<AssignCharacte
             response.BaseId = characterComponent.BaseId.Id;
             acMessage.pPlayer->Send(response);
 
+            // A party leader gets another player's NPC as a copy too, and its game asks for the ones it can take over (its RunLeaderClaims).
+            // Handed over here for being announced, riders lost their seats and their cart stopped: the server cannot see that an NPC rides.
             // The assignment response establishes a remote component before the grant arrives.
-            if (transferToLeader && !HoldUntilSettled(acMessage.pPlayer, *itor, ownerComponent.OwnershipEpoch, OwnershipTransferReason::LeaderAssignment))
-                TransferOwnership(acMessage.pPlayer, *itor, OwnershipTransferReason::LeaderAssignment);
-
             const bool cMoved = cOwnFollower && GiveFollowerToPlayer(acMessage.pPlayer, *itor, cFollowerBefore);
             if (cMoved || ownerComponent.FollowerOfPlayerId != cFollowerBefore)
                 ResendToViewers(*itor);
@@ -646,11 +644,11 @@ void CharacterService::OnOwnershipClaimRequest(const PacketEvent<RequestOwnershi
     if (!CanClaimOwnership(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch, OwnershipTransferReason::LeaderClaim))
         return;
 
-    // The leader's game claims each NPC it loads, so after its arrival the claim waits like an assignment.
+    // The leader's game claims each NPC it loads, so after its arrival the claim waits.
     // A dead body to drag goes at once.
     const auto* pCharacter = m_world.try_get<CharacterComponent>(cEntity);
     const bool cLivingNpc = pCharacter && !pCharacter->IsDead();
-    if (cLivingNpc && HoldUntilSettled(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch, OwnershipTransferReason::LeaderClaim))
+    if (cLivingNpc && HoldUntilSettled(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch))
         return;
     TransferOwnership(acMessage.pPlayer, cEntity, OwnershipTransferReason::LeaderClaim);
 }
@@ -1326,8 +1324,6 @@ const char* CharacterService::GetOwnershipTransferReasonName(const OwnershipTran
 {
     switch (aReason)
     {
-    case OwnershipTransferReason::LeaderAssignment:
-        return "party leader assignment";
     case OwnershipTransferReason::LeaderClaim:
         return "party leader claim";
     case OwnershipTransferReason::Mount:
@@ -1407,14 +1403,12 @@ bool CharacterService::CanClaimOwnership(Player* apPlayer, const entt::entity aE
 
     // A dead body goes to whoever grabs it, party or not, since only the owner sends its bones.
     // The epoch check above settles two players grabbing at once.
-    // A game that only registers it gets a copy: taking it would make that game's corpse the truth for everyone.
-    const bool cDeadBody = characterComponent.IsDead();
-    if (cDeadBody)
-        return aReason == OwnershipTransferReason::LeaderAssignment ? reject("a dead body changes hands only when it is grabbed") : true;
+    if (characterComponent.IsDead())
+        return true;
 
     auto& partyService = m_world.GetPartyService();
-    if (!partyService.IsPlayerInParty(apPlayer) || (!cDeadBody && !aFollower && !partyService.IsPlayerLeader(apPlayer)))
-        return reject(cDeadBody || aFollower ? "the player is not in a party" : "the player is not the party leader");
+    if (!partyService.IsPlayerInParty(apPlayer) || (!aFollower && !partyService.IsPlayerLeader(apPlayer)))
+        return reject(aFollower ? "the player is not in a party" : "the player is not the party leader");
 
     PartyService::Party* const pParty = partyService.GetPlayerParty(apPlayer);
     if (!pParty || std::find(pParty->Members.begin(), pParty->Members.end(), pCurrentOwner) == pParty->Members.end())
