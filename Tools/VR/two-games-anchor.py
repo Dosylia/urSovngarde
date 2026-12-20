@@ -22,6 +22,8 @@ import pcfolders
 ASK_FILE = os.path.join(tempfile.gettempdir(), 'two-games-second')
 LOG_FILE = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
 SECOND_FOLDER = os.path.join(os.environ['LOCALAPPDATA'], 'SkyrimTogetherVR', 'two-games-second')
+# An empty file only the second game's copy of the shader cache holds.
+COPY_MARK = 'two-games-second-copy'
 # The name Mod Organizer gives its virtual folder, and two flags of usvfsVirtualLinkDirectoryStatic (usvfs.h).
 VIRTUAL_FOLDER = b'mod_organizer_instance'
 LINK_NEW_FILES_TOO = 4
@@ -54,13 +56,27 @@ def log(text):
         f.write(f'{time.strftime("%H:%M:%S")} {text}\n')
 
 
+def listed(folder):
+    """The names in a folder of Mod Organizer's virtual folder, or None when it shows no such folder.
+
+    Python 3.12 on recent Windows 11 asks isdir, exists and stat through a call the virtual folder does not answer, so they see only the real disk.
+    A listing goes through the virtual folder.
+    """
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return None
+
+
 def copy_shader_cache(cache):
-    """The second game's copy of the cache, as the mods have it now; None when there is no cache to copy."""
+    """The second game's copy of the cache, as the mods have it now, marked as the copy; None when there is no cache to copy."""
     shutil.rmtree(SECOND_FOLDER, ignore_errors=True)
-    if not os.path.isdir(cache):
+    if listed(cache) is None:
         return None
     copy = os.path.join(SECOND_FOLDER, 'ShaderCache')
-    shutil.copytree(cache, copy, dirs_exist_ok=True)
+    # Contents only: copying a file's times and attributes asks stat, which does not see the virtual folder.
+    shutil.copytree(cache, copy, copy_function=shutil.copyfile, dirs_exist_ok=True)
+    open(os.path.join(copy, COPY_MARK), 'w').close()
     return copy
 
 
@@ -92,8 +108,8 @@ def start_second(root, exe, folder, cache, cache_copy):
     """The second game's process; raises OSError when its shader cache could not be given to it."""
     if cache_copy:
         link_in_virtual_folder(root, cache_copy, cache)
-        pack, own = (os.path.join(place, 'Optimized.A.csxpack') for place in (cache, cache_copy))
-        if os.path.exists(own) and not os.path.samefile(pack, own):
+        # Only the copy holds the mark, so the game folder shows it once the link took.
+        if COPY_MARK not in (listed(cache) or []):
             raise OSError('the game folder still shows the first game\'s shader cache')
     log('second game: ' + (f'shader cache {cache_copy}' if cache_copy else 'no shader cache to copy'))
     return subprocess.Popen([exe], cwd=folder, env=dict(os.environ, TWO_GAMES_SECOND='1'))
