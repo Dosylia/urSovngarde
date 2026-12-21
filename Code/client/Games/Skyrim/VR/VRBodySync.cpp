@@ -8,6 +8,7 @@
 #include <Games/Skyrim/VR/LegLocalDiag.h>
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
 #include <Games/Skyrim/VR/PoseReplay.h>
+#include <Games/Skyrim/VR/Rebase.h>
 #include <Games/Skyrim/VR/VRHaptics.h>
 #include <Games/Skyrim/VR/VRControllers.h>
 #include <Games/Skyrim/VR/FingerChains.h>
@@ -571,48 +572,6 @@ void ReadFingerRotations(const HandFingers& acFingers, const glm::mat3& acHandWo
     }
 }
 
-/**
- * Pose the fingers below an already posed hand: each finger bone turns as sent, relative to the bone before it.
- * Each finger's entries are walked from the hand down, so a helper bone between two finger bones follows its parent with its own local transform, its scale included.
- * Every entry's world follows its parent's, keeping its own local offset; a finger bone keeps its world scale.
- *
- * @param acFingers The hand's finger bones, with the helpers on the way to them.
- * @param acHandWorld The hand's world transform, as just posed.
- * @param apRotations The five fingers' three rotations each, thumb first, relative to the bone before.
- */
-void WriteFingerRotations(const HandFingers& acFingers, const NiTransform& acHandWorld, const glm::quat* apRotations) noexcept
-{
-    for (size_t f = 0; f < VRPose::kFingersPerHand; ++f)
-    {
-        NiTransform parent = acHandWorld;
-        glm::mat3 boneBefore = ToGlm(acHandWorld.rotate);
-        size_t k = 0;
-        for (uint8_t* pEntry : acFingers.Paths[f])
-        {
-            if (!pEntry || k == VRPose::kBonesPerFinger)
-                break;
-            NiTransform& local = *reinterpret_cast<NiTransform*>(pEntry + kBoneEntryLocal);
-            NiTransform& world = *reinterpret_cast<NiTransform*>(pEntry + kBoneEntryWorld);
-            const glm::mat3 parentRotation = ToGlm(parent.rotate);
-            if (pEntry == acFingers.Bones[f * VRPose::kBonesPerFinger + k])
-            {
-                const glm::mat3 cWorldRotation = boneBefore * glm::mat3_cast(apRotations[f * VRPose::kBonesPerFinger + k]);
-                local.rotate = FromGlm(glm::transpose(parentRotation) * cWorldRotation);
-                world.rotate = FromGlm(cWorldRotation);
-                boneBefore = cWorldRotation;
-                ++k;
-            }
-            else
-            {
-                world.rotate = FromGlm(parentRotation * ToGlm(local.rotate));
-                world.scale = parent.scale * local.scale;
-            }
-            world.translate = FromGlm(ToGlm(parent.translate) + parentRotation * (ToGlm(local.translate) * parent.scale));
-            parent = world;
-        }
-    }
-}
-
 struct RemotePose
 {
     // The whole pose is a position and nothing else (see VRPose::NoBones): a skeleton the bone search cannot read.
@@ -711,6 +670,11 @@ struct RigBone
         return pNode ? At<NiTransform>(pNode, kWorldOffset) : *reinterpret_cast<NiTransform*>(pEntry + kBoneEntryWorld);
     }
 
+    [[nodiscard]] const NiTransform& Local() const noexcept
+    {
+        return pNode ? At<NiTransform>(pNode, kLocalOffset) : *reinterpret_cast<NiTransform*>(pEntry + kBoneEntryLocal);
+    }
+
     void WriteWorld(const NiTransform& acWorld) const noexcept
     {
         if (pNode)
@@ -763,6 +727,52 @@ RigBone MakeRigBone(void* apNode, uint8_t* apEntry) noexcept
     return bone;
 }
 
+/**
+ * Pose the fingers below an already posed hand: each finger bone turns as sent, relative to the bone before it.
+ * Each finger's entries are walked from the hand down, so a helper bone between two finger bones follows its parent with its own local transform, its scale included.
+ * Every bone's world follows its parent's, keeping its own local offset; a finger bone keeps its world scale.
+ * A finger bone can have a node of its own (XPMSE's do), and the game then draws the finger from the node, so both are written.
+ *
+ * @param acFingers The hand's finger bones, with the helpers on the way to them.
+ * @param acHandWorld The hand's world transform, as just posed.
+ * @param apRotations The five fingers' three rotations each, thumb first, relative to the bone before.
+ */
+void WriteFingerRotations(const HandFingers& acFingers, const NiTransform& acHandWorld, const glm::quat* apRotations) noexcept
+{
+    for (size_t f = 0; f < VRPose::kFingersPerHand; ++f)
+    {
+        NiTransform parent = acHandWorld;
+        glm::mat3 boneBefore = ToGlm(acHandWorld.rotate);
+        size_t k = 0;
+        for (uint8_t* pEntry : acFingers.Paths[f])
+        {
+            if (!pEntry || k == VRPose::kBonesPerFinger)
+                break;
+            const RigBone cBone{NodeOfEntry(pEntry), pEntry};
+            NiTransform local = cBone.Local();
+            NiTransform world = cBone.World();
+            const glm::mat3 parentRotation = ToGlm(parent.rotate);
+            if (pEntry == acFingers.Bones[f * VRPose::kBonesPerFinger + k])
+            {
+                const glm::mat3 cWorldRotation = boneBefore * glm::mat3_cast(apRotations[f * VRPose::kBonesPerFinger + k]);
+                local.rotate = FromGlm(glm::transpose(parentRotation) * cWorldRotation);
+                cBone.WriteLocal(local);
+                world.rotate = FromGlm(cWorldRotation);
+                boneBefore = cWorldRotation;
+                ++k;
+            }
+            else
+            {
+                world.rotate = FromGlm(parentRotation * ToGlm(local.rotate));
+                world.scale = parent.scale * local.scale;
+            }
+            world.translate = FromGlm(ToGlm(parent.translate) + parentRotation * (ToGlm(local.translate) * parent.scale));
+            cBone.WriteWorld(world);
+            parent = world;
+        }
+    }
+}
+
 // The two-sided finger arrays (Fingers, FingersFound) hold the left hand first, then the right.
 // Not VRPose::kLeftHand and kRightHand, which are the hand bones' places in the skeleton.
 constexpr size_t kLeftSide = 0;
@@ -780,20 +790,19 @@ struct Rig
     // Every node and flattened bone of the skeleton, each once, for the whole-body offset in PoseActor.
     // Empty when the skeleton root was not found.
     std::vector<RigBone> Body;
-    // One node of the bones the pose does not drive, for RebuildStanceFromAnimation.
+    // One node of the body, for RebuildStanceFromAnimation.
     struct StanceBone
     {
         RigBone Bone;
         // Its parent's place in StanceNodes; -1 when the parent is not one of them (it is then not rebuilt).
         int32_t Parent = -1;
-        // True for a skeleton bone (IsSkeletonBone) and every node above one, which are placed from their local transforms (MarkAnimatedStanceNodes).
+        // True for a skeleton bone (IsSkeletonBone), a weapon attach node and every node above one, which are placed from their local transforms (MarkAnimatedStanceNodes).
         // Any other node (a physics bone of a skirt, a cloak or a tail, a sheathed weapon) only moves along with its parent.
         bool Animated = true;
     };
-    // The bones the pose does not drive, below the upper body (the skeleton root, NPC COM, the waist, the pelvis, the legs), for RebuildStanceFromAnimation.
-    // Nodes in Body's order, each parent before its children.
+    // The body's nodes for RebuildStanceFromAnimation, in Body's order, each parent before its children.
     std::vector<StanceBone> StanceNodes;
-    // The flattened bones of the same part that have no node, each with its parent's flattened bone.
+    // The body's flattened bones that have no node, each with its parent's flattened bone.
     std::vector<std::pair<RigBone, uint8_t*>> StanceEntries;
     // The weapon attach nodes ("SHIELD" left, "WEAPON" right) and everything below them, for PlaceWeapons.
     // Empty on a side that has none.
@@ -935,8 +944,8 @@ bool IsSkeletonBone(void* apNode) noexcept
 
 /**
  * Whether the walk animation's rebuild understands a rig's skeleton.
- * The rebuild seats the upper body on NPC Spine1's parent, so Spine1 must hang below the skeleton root.
- * Without a flattened bone for Spine1, the upper body's helper bones cannot be told from the legs', and the rebuild would set them to the animation.
+ * The body is built from the skeleton root down, so NPC Spine1, which carries the upper body, must hang below that root.
+ * Without a flattened bone for Spine1, the flattened bones below it would be built from one that was not.
  * A rig it does not understand keeps the pose as it did before the rebuild existed, legs and all; logged once.
  *
  * @param acRig The rig, its Bones found.
@@ -967,20 +976,18 @@ bool StanceRebuildUnderstands(const Rig& acRig) noexcept
 }
 
 /**
- * Mark which of a rig's stance nodes are built again from their local transforms: the skeleton's bones and every node above one.
- * NPC Spine1 is not among them, so its parent is marked as having a bone below it.
+ * Mark which of a rig's stance nodes are built again from their local transforms: the skeleton's bones, the weapon attach nodes and every node above one.
  *
- * @param aRig The rig, its StanceNodes listed.
+ * @param aRig The rig, its StanceNodes listed and its Attach nodes found.
  */
 void MarkAnimatedStanceNodes(Rig& aRig) noexcept
 {
-    const void* pWaist = At<void*>(aRig.Bones[VRPose::kSpine1].pNode, kParentOffset);
     std::vector<int32_t> parents;
     std::vector<bool> bones;
     for (const Rig::StanceBone& cStance : aRig.StanceNodes)
     {
         parents.push_back(cStance.Parent);
-        bones.push_back(cStance.Bone.pNode == pWaist || IsSkeletonBone(cStance.Bone.pNode));
+        bones.push_back(IsSkeletonBone(cStance.Bone.pNode) || cStance.Bone.pNode == aRig.Attach[kLeftSide].pNode || cStance.Bone.pNode == aRig.Attach[kRightSide].pNode);
     }
     const std::vector<bool> cAnimated = StanceRule::WithEveryNodeAbove(parents, std::move(bones));
     for (size_t i = 0; i < aRig.StanceNodes.size(); ++i)
@@ -988,42 +995,31 @@ void MarkAnimatedStanceNodes(Rig& aRig) noexcept
 }
 
 /**
- * List the bones of a rig the pose does not drive: everything in Rig::Body outside NPC Spine1 and what hangs from it, particle systems left out.
- * Worked out once per 3D for RebuildStanceFromAnimation, which runs every frame end; left empty for a skeleton the rebuild does not understand.
+ * List the bones RebuildStanceFromAnimation builds again every frame end: everything in Rig::Body, particle systems left out.
+ * Worked out once per 3D; left empty for a skeleton the rebuild does not understand.
  *
- * @param aRig The rig, its Bones, Descendants and Body already found.
+ * @param aRig The rig, its Bones, Body and Attach nodes already found.
  * @param aParentField Where a flattened bone keeps its parent's index (BoneArrayInfo::ParentField).
  * @param aCount How many flattened bones the array holds.
  */
 void ListStanceBones(Rig& aRig, const int aParentField, const uint32_t aCount) noexcept
 {
-    const RigBone& cSpine = aRig.Bones[VRPose::kSpine1];
-    if (!cSpine.pNode || !StanceRebuildUnderstands(aRig))
+    if (!aRig.Bones[VRPose::kSpine1].pNode || !StanceRebuildUnderstands(aRig))
         return;
-    std::unordered_set<const void*> upperBody{cSpine.pNode};
-    if (cSpine.pEntry)
-        upperBody.insert(cSpine.pEntry);
-    for (const RigBone& below : aRig.Descendants[VRPose::kSpine1])
-    {
-        if (below.pNode)
-            upperBody.insert(below.pNode);
-        if (below.pEntry)
-            upperBody.insert(below.pEntry);
-    }
 
     std::unordered_map<const void*, int32_t> placeOf;
     for (const RigBone& bone : aRig.Body)
     {
         if (bone.pNode)
         {
-            if (upperBody.count(bone.pNode) || IsParticleSystem(bone.pNode))
+            if (IsParticleSystem(bone.pNode))
                 continue;
             const auto cParent = placeOf.find(At<void*>(bone.pNode, kParentOffset));
             placeOf.emplace(bone.pNode, static_cast<int32_t>(aRig.StanceNodes.size()));
             aRig.StanceNodes.push_back(Rig::StanceBone{bone, cParent != placeOf.end() ? cParent->second : -1});
             continue;
         }
-        if (!bone.pEntry || upperBody.count(bone.pEntry) || aParentField < 0 || !aRig.pBoneArray)
+        if (!bone.pEntry || aParentField < 0 || !aRig.pBoneArray)
             continue;
         const int16_t cParent = ReadEntryIndex(bone.pEntry, aParentField);
         if (cParent >= 0 && static_cast<uint32_t>(cParent) < aCount)
@@ -1612,20 +1608,23 @@ void MoveWithPiece(const RigBone& acBone, const NiTransform& acFrom, const NiTra
     const glm::mat3 cTurn = ToGlm(acTo.rotate) * glm::transpose(ToGlm(acFrom.rotate));
     const float cGrow = acFrom.scale > 0.0001f ? acTo.scale / acFrom.scale : 1.f;
     NiTransform world = acBone.World();
-    world.rotate = FromGlm(cTurn * ToGlm(world.rotate));
+    // The replay gives this node back as it is left here, so rounding would add up over the frames until the node is no longer drawn with the pose.
+    world.rotate = FromGlm(Rebase::Straighten(cTurn * ToGlm(world.rotate)));
     world.translate = FromGlm(ToGlm(acTo.translate) + cTurn * ((ToGlm(world.translate) - ToGlm(acFrom.translate)) * cGrow));
     world.scale *= cGrow;
     acBone.WriteWorld(world);
 }
 
 /**
- * Build the bones the pose does not drive again from their local transforms, which the animation writes each frame and the pose replay leaves alone.
+ * Build a living copy's body again from its local transforms, which the animation writes, before the hip offset and the pose are written, which then start from it.
+ * The pose replay writes every bone back after the game's update, so a frame end otherwise finds the last one's bones:
+ * the legs would stand still in one stride, and a finger or a twist bone that once came off its hand would stay off it, as the pose only turns it along.
  * Nodes go parents first: a node of the skeleton from its parent node and its own local; any other node moves along with its parent,
  * so a skirt's or a tail's physics keeps the shape it has. Flattened bones without a node go from their parent's flattened bone.
  *
  * @param acRig The copy's rig.
  */
-void RebuildLowerBody(const Rig& acRig) noexcept
+void RebuildStanceFromAnimation(const Rig& acRig) noexcept
 {
     // Where each node was before this rebuild, for the ones that move along with their parent; the frame end runs on one thread.
     static std::vector<NiTransform> s_before;
@@ -1645,40 +1644,6 @@ void RebuildLowerBody(const Rig& acRig) noexcept
     for (const auto& [bone, pParentEntry] : acRig.StanceEntries)
         bone.WriteWorld(WorldFromLocal(*reinterpret_cast<const NiTransform*>(pParentEntry + kBoneEntryWorld),
                                        *reinterpret_cast<const NiTransform*>(bone.pEntry + kBoneEntryLocal)));
-}
-
-/**
- * Seat the upper body, which the pose drives, on the waist as it is now: NPC Spine1 goes where its local transform puts it under the waist,
- * and everything below it moves with it as one piece.
- *
- * @param acRig The copy's rig.
- */
-void SeatUpperBodyOnWaist(const Rig& acRig) noexcept
-{
-    const RigBone& cSpine = acRig.Bones[VRPose::kSpine1];
-    void* pWaist = cSpine.pNode ? At<void*>(cSpine.pNode, kParentOffset) : nullptr;
-    if (!pWaist)
-        return;
-    const NiTransform cFrom = cSpine.World();
-    const NiTransform cTo = WorldFromLocal(At<NiTransform>(pWaist, kWorldOffset), At<NiTransform>(cSpine.pNode, kLocalOffset));
-    for (const RigBone& below : acRig.Descendants[VRPose::kSpine1])
-        MoveWithPiece(below, cFrom, cTo);
-    MoveWithPiece(cSpine, cFrom, cTo);
-}
-
-/**
- * Put the walk animation's stance back under a living copy's pose, before the hip offset and the pose are written, which then start from it.
- * The pose replay writes every bone back after the game's update, so a frame end otherwise finds the last one's bones, legs included.
- * The lower body is built again from the animation, then the upper body is seated on it, so the legs walk and the torso rides the hips.
- *
- * @param acRig The copy's rig.
- */
-void RebuildStanceFromAnimation(const Rig& acRig) noexcept
-{
-    if (acRig.StanceNodes.empty())
-        return;
-    RebuildLowerBody(acRig);
-    SeatUpperBodyOnWaist(acRig);
 }
 #endif
 
@@ -4917,10 +4882,9 @@ void OnFrameEnd() noexcept
         PosedCopyPlacement::GiveKeptPlace(pActor);
 
 #ifdef SKYRIMVR
-        // A living copy without leg trackers stands on its walk animation, which the pose replay would otherwise hold in one stride.
-        // A body its owner moves is placed whole below, and leg trackers pose the legs themselves.
-        // A copy knocked into its ragdoll is left to the ragdoll's physics.
-        if (!isBody && !pose.HasRootPosition && !pose.HasLegs && !pActor->actorState.IsInKnockRagdoll())
+        // A living copy's pose goes onto its animation, not onto the last frame's pose.
+        // A body its owner moves is placed whole below, and a copy knocked into its ragdoll is left to the ragdoll's physics.
+        if (!isBody && !pose.HasRootPosition && !pActor->actorState.IsInKnockRagdoll())
             RebuildStanceFromAnimation(rig);
 #endif
 

@@ -102,3 +102,31 @@ TEST_CASE("The kept root itself lands where the root is now", "[rebase]")
     CHECK(cMoved.Translate.z == Approx(70.f));
     CHECK(cMoved.Scale == Approx(1.08f));
 }
+
+TEST_CASE("A rotation turned a little every frame stays one the renderer takes", "[rebase]")
+{
+    // Each step's own rounding, made large enough to see: without Straighten the axes grow past what IsUsable takes.
+    const glm::mat3 cStep = Turn(1.f) * 1.0001f;
+    Rebase::Transform left;
+    Rebase::Transform straightened;
+    for (int frame = 0; frame < 720; ++frame)
+    {
+        left.Rotate = cStep * left.Rotate;
+        straightened.Rotate = Rebase::Straighten(cStep * straightened.Rotate);
+    }
+
+    CHECK_FALSE(Rebase::IsUsable(left));
+    CHECK(Rebase::IsUsable(straightened));
+    CHECK(straightened.Rotate[0][0] == Approx(1.f).margin(0.001));
+}
+
+TEST_CASE("Straightening keeps a mirrored matrix mirrored, and one without three axes as it is", "[rebase]")
+{
+    glm::mat3 mirrored = Turn(40.f);
+    mirrored[2] = -mirrored[2];
+    CHECK(glm::determinant(Rebase::Straighten(mirrored * 1.01f)) == Approx(-1.f));
+
+    glm::mat3 flat = Turn(40.f);
+    flat[2] = glm::vec3(0.f);
+    CHECK(Rebase::Straighten(flat) == flat);
+}

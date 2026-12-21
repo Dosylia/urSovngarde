@@ -45,6 +45,28 @@ inline bool IsUsable(const Transform& acTransform) noexcept
 }
 
 /**
+ * Take the rounding out of a rotation that is turned a little further every frame: its axes become one long and square to each other again.
+ *
+ * @param acRotation The rotation; a mirrored one stays mirrored.
+ * @return The clean rotation; the same matrix when an axis is too short to be told from the others.
+ */
+inline glm::mat3 Straighten(const glm::mat3& acRotation) noexcept
+{
+    constexpr float cShortest = 0.1f;
+    glm::mat3 clean = acRotation;
+    for (int i = 0; i < 3; ++i)
+    {
+        for (int before = 0; before < i; ++before)
+            clean[i] -= clean[before] * glm::dot(clean[before], clean[i]);
+        const float cLength = glm::length(clean[i]);
+        if (!(cLength > cShortest))
+            return acRotation;
+        clean[i] /= cLength;
+    }
+    return clean;
+}
+
+/**
  * Carry a transform taken while its root was at one place to the root's new place, keeping where it is relative to the root.
  *
  * @param acValue The transform as kept.
