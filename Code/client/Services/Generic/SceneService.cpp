@@ -24,7 +24,7 @@ namespace
 //! The type of a scene or phase event that says it begins; any other says it ends.
 constexpr uint32_t kBeginEvent = 0;
 constexpr auto kLookEvery = std::chrono::milliseconds(100);
-//! A phase that waits this long on a package is named in the log: a walk across a courtyard takes less.
+//! A phase that waits this long on a package or a line is named in the log: a walk across a courtyard takes less.
 constexpr auto kLongWait = std::chrono::seconds(45);
 
 /**
@@ -42,14 +42,26 @@ Actor* ActorOf(BGSScene* apScene, const BGSSceneAction* apAction) noexcept
 }
 
 /**
- * Check whether an action is a package that is complete here.
+ * Check whether only the game that runs an action's NPC completes it: a package and a line go on in the NPC's AI, which a copy does not run.
+ * A timer runs in every game's own scene.
  *
  * @param apAction The action; null is not.
- * @return True for a complete package action.
+ * @return True for a package or a line.
  */
-bool IsDonePackage(const BGSSceneAction* apAction) noexcept
+bool IsDoneByItsNpc(const BGSSceneAction* apAction) noexcept
 {
-    return apAction && apAction->GetType() == BGSSceneAction::Type::kPackage && apAction->IsComplete();
+    return apAction && apAction->GetType() != BGSSceneAction::Type::kTimer;
+}
+
+/**
+ * Name the kind of an action only its NPC completes, for a log line.
+ *
+ * @param aType The action's type.
+ * @return The kind in words.
+ */
+const char* KindOf(const BGSSceneAction::Type aType) noexcept
+{
+    return aType == BGSSceneAction::Type::kPackage ? "package" : "dialogue";
 }
 
 /**
@@ -106,10 +118,10 @@ BSTEventResult SceneService::OnEvent(const TESScenePhaseEvent* apEvent, const Ev
         return BSTEventResult::kOk;
     for (const BGSSceneAction* pAction : pScene->actions)
     {
-        if (!IsDonePackage(pAction) || !pAction->IsInPhase(apEvent->phaseIndex))
+        if (!IsDoneByItsNpc(pAction) || !pAction->IsComplete() || !pAction->IsInPhase(apEvent->phaseIndex))
             continue;
         if (const Actor* pActor = ActorOf(pScene, pAction))
-            Keep({SceneNote::Kind::kActionDone, pScene->formID, pAction->GetIndex(), pActor->formID});
+            Keep({SceneNote::Kind::kActionDone, pScene->formID, pAction->GetIndex(), pActor->formID, pAction->GetType()});
     }
     return BSTEventResult::kOk;
 }
@@ -186,7 +198,7 @@ void SceneService::TakeNotes() noexcept
             m_playing[cNote.SceneId] = Standing{};
             break;
         case SceneNote::Kind::kPhase: m_playing.try_emplace(cNote.SceneId); break;
-        case SceneNote::Kind::kActionDone: TellActionDone(cNote.SceneId, cNote.ActionIndex, cNote.ActorId); break;
+        case SceneNote::Kind::kActionDone: TellActionDone(cNote); break;
         case SceneNote::Kind::kEnd:
             m_book.End(cNote.SceneId);
             m_playing.erase(cNote.SceneId);
@@ -197,7 +209,7 @@ void SceneService::TakeNotes() noexcept
 }
 
 /**
- * Tell the party about each complete package action of a playing scene.
+ * Tell the party about each complete package or line of a playing scene.
  *
  * @param apScene The scene.
  */
@@ -205,41 +217,39 @@ void SceneService::TellDoneActions(BGSScene* apScene) noexcept
 {
     for (const BGSSceneAction* pAction : apScene->actions)
     {
-        if (!IsDonePackage(pAction))
+        if (!IsDoneByItsNpc(pAction) || !pAction->IsComplete())
             continue;
         if (const Actor* pActor = ActorOf(apScene, pAction))
-            TellActionDone(apScene->formID, pAction->GetIndex(), pActor->formID);
+            TellActionDone({SceneNote::Kind::kActionDone, apScene->formID, pAction->GetIndex(), pActor->formID, pAction->GetType()});
     }
 }
 
 /**
- * Tell the party that a package action is complete, if this game runs its NPC.
+ * Tell the party that a package or a line is complete, if this game runs its NPC.
  * It is told at once, and again every few seconds while the scene plays, for a player who was not there or has loaded a save since.
  *
- * @param aSceneId The scene.
- * @param aActionIndex The action's index in the scene.
- * @param aActorId The NPC whose package it is.
+ * @param acDone The action, its scene and its NPC.
  */
-void SceneService::TellActionDone(uint32_t aSceneId, uint32_t aActionIndex, uint32_t aActorId) noexcept
+void SceneService::TellActionDone(const SceneNote& acDone) noexcept
 {
-    if (!m_transport.IsOnline() || !m_world.GetPartyService().IsInParty() || !SharedScene(aSceneId) || !IsRunHere(aActorId))
+    if (!m_transport.IsOnline() || !m_world.GetPartyService().IsInParty() || !SharedScene(acDone.SceneId) || !IsRunHere(acDone.ActorId))
         return;
 
     RequestSceneActionDone request{};
-    if (!m_world.GetModSystem().GetServerModId(aSceneId, request.SceneId))
+    if (!m_world.GetModSystem().GetServerModId(acDone.SceneId, request.SceneId))
         return;
-    const SceneActionBook::Telling cTelling = m_book.NoteDoneHere(aSceneId, aActionIndex, std::chrono::steady_clock::now());
+    const SceneActionBook::Telling cTelling = m_book.NoteDoneHere(acDone.SceneId, acDone.ActionIndex, std::chrono::steady_clock::now());
     if (cTelling == SceneActionBook::Telling::kNotNow)
         return;
 
-    request.ActionIndex = aActionIndex;
+    request.ActionIndex = acDone.ActionIndex;
     m_transport.Send(request);
     if (cTelling == SceneActionBook::Telling::kFirstTime)
-        spdlog::info("SceneSync: package action {} of scene {:X} is complete for {:X}, run here; told the party", aActionIndex, aSceneId, aActorId);
+        spdlog::info("SceneSync: {} action {} of scene {:X} is complete for {:X}, run here; told the party", KindOf(acDone.ActionType), acDone.ActionIndex, acDone.SceneId, acDone.ActorId);
 }
 
 /**
- * Take another game's word that a scene's package action is complete.
+ * Take another game's word that a scene's package or line is complete.
  *
  * @param acMessage The scene and the action.
  */
@@ -273,15 +283,15 @@ bool SceneService::CarryOut(const SceneActionBook::Word& acWord) noexcept
 
         const Actor* pActor = ActorOf(pScene, pAction);
         pAction->MarkComplete();
-        spdlog::info("SceneSync: package action {} of scene {:X} set complete here in phase {}, as it is in the game that runs its NPC ({:X} here)", acWord.ActionIndex,
-                     acWord.SceneId, pScene->currentPhaseIndex, pActor ? pActor->formID : 0);
+        spdlog::info("SceneSync: {} action {} of scene {:X} set complete here in phase {}, as it is in the game that runs its NPC ({:X} here)", KindOf(pAction->GetType()),
+                     acWord.ActionIndex, acWord.SceneId, pScene->currentPhaseIndex, pActor ? pActor->formID : 0);
         return true;
     }
     return true;
 }
 
 /**
- * Log once when a scene stands in a phase for long on a package, with the NPC and who runs it.
+ * Log once when a scene stands in a phase for long on a package or a line, with the NPC and who runs it.
  *
  * @param apScene The scene.
  * @param aStanding Where it stood at the last look.
@@ -296,16 +306,16 @@ void SceneService::WatchStanding(BGSScene* apScene, Standing& aStanding) const n
         return;
 
     aStanding.Said = true;
-    // A phase with conditions waits for them, not for its packages.
+    // A phase with conditions waits for them, not for its actions.
     if (!apScene->phases[cPhase] || apScene->phases[cPhase]->HasCompletionConditions())
         return;
     for (const BGSSceneAction* pAction : apScene->actions)
     {
-        if (!pAction || pAction->GetType() != BGSSceneAction::Type::kPackage || !pAction->BlocksPhase(cPhase))
+        if (!IsDoneByItsNpc(pAction) || !pAction->BlocksPhase(cPhase))
             continue;
         const Actor* pActor = ActorOf(apScene, pAction);
-        spdlog::info("SceneSync: scene {:X} has stood in phase {} for {} s, waiting on package action {} of {:X}, run {}", apScene->formID, cPhase, kLongWait.count(),
-                     pAction->GetIndex(), pActor ? pActor->formID : 0, pActor && IsRunHere(pActor->formID) ? "here" : "by another game or by none");
+        spdlog::info("SceneSync: scene {:X} has stood in phase {} for {} s, waiting on {} action {} of {:X}, run {}", apScene->formID, cPhase, kLongWait.count(),
+                     KindOf(pAction->GetType()), pAction->GetIndex(), pActor ? pActor->formID : 0, pActor && IsRunHere(pActor->formID) ? "here" : "by another game or by none");
     }
 }
 

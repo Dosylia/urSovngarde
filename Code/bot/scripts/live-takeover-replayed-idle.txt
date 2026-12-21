@@ -8,6 +8,7 @@
 # Taken over like that, its AI was refused every action: it stood where it was for good, and the scenes it plays in never ended.
 # Here the bot's Tolfdir (1C1A1), 7500 units in front of the player, goes into the table idle as the server replays it, and then comes near.
 # This game leads, so it takes him over, and must take his graph out of the idle and tell the others.
+# A copy runs no AI, so it can also keep the seat the idle gave it; then this game's AI takes the seat away after the gain, and the seat watch takes the graph out.
 # A run counts only when (REQUIRE) he stands in the player's save: an NPC seated there sits for this game too, not by his graph alone (Ralof before the Helgen intro).
 # The game keeps a Tolfdir it took over, and then the bot's is only named, not owned: run this in a fresh game.
 log live takeover replayed idle
@@ -35,7 +36,7 @@ infront 5000
 npcmove here
 wait 8
 log REQUIRE logged Gained ownership of actor \w+ \(form 1C1A1\)
-log CHECK logged Takeover: NPC 1C1A1 sat in its furniture as a copy here by its graph alone; its graph took '\w+' to leave it
+log CHECK logged Takeover: NPC 1C1A1 (sat in its furniture as a copy here by its graph alone|lost its seat to this game's AI after the gain, its graph still in the furniture's idle); its graph took '\w+' to leave it
 log CHECK papyrus ObjectReference GetAnimationVariableBool npc s:bAnimationDriven is false
 log CHECK game alive
 wait 2

@@ -363,6 +363,8 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
         Inventory wornArmor{};
         if (pItem->formType == FormType::Armor)
         {
+            if (!NpcEquipmentCheck::GiveIfMissing(pActor, pItem))
+                spdlog::warn("Equipment sync: remote actor {:X} could not be given {:X}, which its owner put on", pActor->formID, pItem->formID);
             wornArmor = pActor->GetWornArmor();
             for (const auto& armor : wornArmor.Entries)
             {
@@ -643,15 +645,8 @@ void InventoryService::ApplyHandEquipment(Actor* apActor, const Inventory& acEqu
             NoteHandItem(apActor, item.pForm, item.Left, true);
             continue;
         }
-        auto* pObject = Cast<TESBoundObject>(item.pForm);
-        if (!pObject)
+        if (!NpcEquipmentCheck::GiveIfMissing(apActor, item.pForm))
             continue;
-        // The remote copy may not have the item yet (picked up after it was spawned).
-        if (apActor->GetItemCountInInventory(item.pForm) <= 0)
-        {
-            ScopedInventoryOverride _;
-            apActor->AddObjectToContainer(pObject, nullptr, 1, nullptr);
-        }
         // A bow or a two-handed weapon takes its own both-hands slot; anything else the hand it is held in.
         // Leaving the slot to the game would put a second one-handed weapon in whichever hand is free.
         TESForm* pSlot = item.Left ? defaultObjects.leftEquipSlot : defaultObjects.rightEquipSlot;

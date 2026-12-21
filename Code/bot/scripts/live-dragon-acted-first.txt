@@ -1,0 +1,54 @@
+# A dragon that did something by itself here before it became another game's copy still follows its owner's actions.
+#
+#   python Tools\VR\live-check.py live-dragon-acted-first
+#   python Tools\VR\live-check.py --expect-fail live-dragon-acted-first     on a build without the change: must be RED
+#
+# A script switches a dragon on in every game, and a member's game leaves it to the leader's to announce. Until that word comes, the dragon acts here by itself.
+# Perched by itself, its graph refused the flight its owner then started, and it slid through the air in its perch (Alduin at Helgen).
+# Here the bot leads. This game's script switches Alduin (32DB7) on beside the player and he perches; then the bot runs him and has him fly.
+# A run counts only when (REQUIRE) the bot leads, he did something by himself first, and the bot's action was replayed on him.
+party lead
+log live dragon acted first
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+
+log -- the game drops its connection (F6), so the party passes to the bot; then it connects again, as a member
+log DO f6
+wait 10
+log DO f6
+wait 15
+waitfor known other 60
+wait 5
+log REQUIRE bot logged info\] Leading the party
+ownership refuse
+infront 600
+wait 5
+log REQUIRE copy 3d
+log DO logmark
+wait 1
+
+log -- this game's script switches the dragon on, and he perches by himself
+log DO papyrus ObjectReference MoveTo 32DB7 14 f:1500 f:0 f:300 b:false
+log DO papyrus ObjectReference Enable 32DB7 b:false
+wait 2
+log DO papyrus Debug SendAnimationEvent global 32DB7 s:EnterPerchTowerInstant
+wait 1
+
+log -- the bot's game announces him and has him fly
+npc 32DB7 dragon
+waitfor owned == 1 20
+wait 3
+npcidle FlyStartCruise
+wait 4
+log REQUIRE logged Actor 32DB7 was switched on by this game's own script with the leader here
+log REQUIRE logged DragonActionDiag: 32DB7 performed '\w+' \(taken\)
+log REQUIRE logged DragonActionDiag: 32DB7 replayed 'FlyStartCruise'
+log CHECK logged DragonActionDiag: 32DB7 replayed 'FlyStartCruise' \(taken\)
+wait 2
+log CHECK game alive
+log DO papyrus ObjectReference Disable 32DB7 b:false
+wait 2
+log done
+stop

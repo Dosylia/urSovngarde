@@ -234,7 +234,7 @@ struct PendingLine
 TiltedPhoques::Map<uint32_t, PendingLine> s_pendingLines;
 
 // A scene line left to this game's own copy of the scene, played after all if that scene says nothing here.
-// A copy runs its own AI but cannot complete its owner's packages, so its scene can sit in a phase without voicing the line.
+// A copy runs no AI, so its scene can sit in a phase without voicing the line until its owner's game says the step before is complete.
 struct SceneLine
 {
     String File;
@@ -333,6 +333,20 @@ void RunPendingLines() noexcept
     }
 }
 
+/**
+ * Say a scene line from its speaker's game on the copy here, and leave the copy's own part in the scene as it is.
+ *
+ * @param apActor The copy.
+ * @param aServerId Its server id.
+ * @param acFile The voice file.
+ */
+void SayOnCopy(Actor* apActor, const uint32_t aServerId, const String& acFile) noexcept
+{
+    // No scene id for the wait: it would otherwise be left to this game's scene.
+    if (!StartLine(apActor, acFile.c_str()))
+        s_pendingLines[aServerId] = PendingLine{acFile, GameId{}, 0, std::chrono::steady_clock::now()};
+}
+
 // A scene line left to this game's scene: if the scene speaks here, it voices the line; if it stays silent, the sender's line plays.
 // Judged by any line of the scene rather than this file: a copy can say another variant, or say it a little before or after the sender.
 void RunSceneLines() noexcept
@@ -374,9 +388,7 @@ void RunSceneLines() noexcept
                 spdlog::info("Dialogue: {:X} says {}; this scene said nothing here for {} ms, so the sender's line plays", pActor->formID, cLine.File.c_str(),
                              std::chrono::duration_cast<std::chrono::milliseconds>(cWaited).count());
                 s_silentScenes[cLine.SceneId] = cNow;
-                // No scene id from here on: the pending path would otherwise leave it to the scene again.
-                if (!StartLine(pActor, cLine.File.c_str()))
-                    s_pendingLines[it->first] = PendingLine{cLine.File, GameId{}, 0, cNow};
+                SayOnCopy(pActor, it->first, cLine.File);
             }
         }
         it = s_sceneLines.erase(it);
@@ -628,6 +640,39 @@ void NoteSwitchedOn(const uint32_t aFormId, const bool aByLeadersGame) noexcept
     for (auto entry = s_switchedOn.begin(); entry != s_switchedOn.end();)
         entry = cNow - entry->second.At > 1min ? s_switchedOn.erase(entry) : std::next(entry);
     s_switchedOn[aFormId] = SwitchedOn{cNow, aByLeadersGame};
+}
+
+/**
+ * Check whether an actor did something here by itself within the last few seconds.
+ *
+ * @param aWorld The world.
+ * @param apActor The actor.
+ * @param aWithin How long ago at most.
+ * @return True when this game carried out an action of its own for it in that time.
+ */
+bool ActedHereWithin(const World& aWorld, Actor* apActor, const std::chrono::milliseconds aWithin) noexcept
+{
+    const ActorExtension* pExtension = apActor ? apActor->GetExtension() : nullptr;
+    if (!pExtension || pExtension->LatestAnimation.EventName.empty())
+        return false;
+    const uint64_t cNow = aWorld.GetTick();
+    return cNow >= pExtension->LatestAnimation.Tick && cNow - pExtension->LatestAnimation.Tick <= static_cast<uint64_t>(aWithin.count());
+}
+
+/**
+ * Give an actor that becomes another game's copy what its owner's actions are replayed with.
+ * A dragon switched on here a moment ago may have perched by itself before its owner's game announced it, and a perched one refuses its owner's flight.
+ * Only a dragon's graph stays stuck like that; a walking NPC's takes the next step, and a graph started anew would stand a seated one up.
+ *
+ * @param aWorld The world.
+ * @param aEntity Its entity.
+ * @param apActor The actor.
+ * @param aJustSwitchedOn Whether it was switched on here and waited for its owner's game since.
+ */
+void SetUpReplay(World& aWorld, const entt::entity aEntity, Actor* apActor, const bool aJustSwitchedOn) noexcept
+{
+    AnimationSystem::Setup(aWorld, aEntity);
+    aWorld.get<RemoteAnimationComponent>(aEntity).ResetBeforeFirstAction = aJustSwitchedOn && apActor->IsDragon() && ActedHereWithin(aWorld, apActor, cWaitForLeader);
 }
 
 /**
@@ -1677,7 +1722,12 @@ void CharacterService::OnActorAdded(const ActorAddedEvent& acEvent) noexcept
         entity = m_world.create();
 
     m_world.emplace_or_replace<FormIdComponent>(entity, acEvent.FormId);
-    m_world.emplace_or_replace<EarlyAnimationBufferComponent>(entity);
+    auto& earlyActions = m_world.emplace_or_replace<EarlyAnimationBufferComponent>(entity).Actions;
+    // Any NPC that appears can act before it is found here: that action is kept, and sent with the later ones if this game comes to run it.
+    // A dragon a script switches on takes off at once, and its copies never heard of it.
+    constexpr auto cJustBefore = 2s;
+    if (pActor && ActedHereWithin(m_world, pActor, cJustBefore))
+        earlyActions.push_back(pActor->GetExtension()->LatestAnimation);
 
     ProcessNewEntity(entity);
 }
@@ -2144,7 +2194,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
         m_world.remove<EarlyAnimationBufferComponent>(cEntity);
         // Where its owner has it, until its movement arrives: the leader's claim is judged by it (IsNearLocalPlayer).
         InterpolationSystem::Setup(m_world, cEntity).Position = acMessage.Position;
-        AnimationSystem::Setup(m_world, cEntity);
+        SetUpReplay(m_world, cEntity, pActor, s_switchedOn.contains(pActor->formID));
         AnimationSystem::AddActionsForReplay(m_world.get<RemoteAnimationComponent>(cEntity), acMessage.ActionsToReplay);
         // This path adopted a levelled reference without ever seeing the owner's base; the response carries it now.
         MarkForeignGraph(m_world, cEntity, pActor, acMessage.BaseId);
@@ -2526,7 +2576,7 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
     }
 
     // Its character came, so the wait for the leader's game is over.
-    s_switchedOn.erase(pActor->formID);
+    const bool cJustSwitchedOn = s_switchedOn.erase(pActor->formID) > 0;
 
     // The base name lets two players' logs be compared: a leveled creature can resolve to a different animal on each side.
     const auto* pSpawnedBase = Cast<TESNPC>(pActor->baseForm);
@@ -2579,7 +2629,7 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
     auto& interpolationComponent = InterpolationSystem::Setup(m_world, *entity);
     interpolationComponent.Position = acMessage.Position;
 
-    AnimationSystem::Setup(m_world, *entity);
+    SetUpReplay(m_world, *entity, pActor, cJustSwitchedOn);
     MarkForeignGraph(m_world, *entity, pActor, acMessage.BaseId);
 
     m_world.emplace_or_replace<WaitingFor3D>(*entity, acMessage);
@@ -2669,7 +2719,10 @@ void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noe
 
         if (cEarlyBufferEntity)
         {
-            view.get<EarlyAnimationBufferComponent>(*cEarlyBufferEntity).Actions.push_back(acActionEvent);
+            auto& earlyActions = view.get<EarlyAnimationBufferComponent>(*cEarlyBufferEntity).Actions;
+            // The one OnActorAdded took from the actor can still have been on its way here.
+            if (earlyActions.empty() || earlyActions.back() != acActionEvent)
+                earlyActions.push_back(acActionEvent);
         }
     }
 }
@@ -2800,7 +2853,7 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
 
         Takeover::NoteGainedMoving(pActor, m_world.try_get<InterpolationComponent>(cEntity));
         Takeover::LogGain(pActor, m_world.try_get<InterpolationComponent>(cEntity));
-        Takeover::NoteGainedInFurniture(pActor);
+        Takeover::NoteGainedInFurniture(pActor, m_world.try_get<InterpolationComponent>(cEntity));
 
         // Reconcile while hooks still treat the actor as remote/non-authoritative.
         pActor->GetExtension()->SetRemote(true);
@@ -3481,6 +3534,13 @@ void CharacterService::OnNotifyDialogue(const NotifyDialogue& acMessage) noexcep
     s_sceneLines.erase(acMessage.ServerId);
     if (IsLineVoicedByLocalScene(pActor, acMessage.SceneId, acMessage.ScenePhase))
     {
+        if (SceneLines::IsLaterSentence(acMessage.SoundFilename.c_str()))
+        {
+            spdlog::info("Dialogue: {:X} (server id {:X}) says {} in scene {:X} (sender's phase {}); a copy says only a line's first sentence by itself, so the sender's plays",
+                         pActor->formID, acMessage.ServerId, acMessage.SoundFilename.c_str(), pActor->GetCurrentScene()->formID, acMessage.ScenePhase);
+            SayOnCopy(pActor, acMessage.ServerId, acMessage.SoundFilename);
+            return;
+        }
         spdlog::info("Dialogue: {:X} (server id {:X}) says {} in scene {:X} (sender's phase {}), which plays here too; the local line is kept", pActor->formID,
                      acMessage.ServerId, acMessage.SoundFilename.c_str(), pActor->GetCurrentScene()->formID, acMessage.ScenePhase);
         s_sceneLines[acMessage.ServerId] = SceneLine{acMessage.SoundFilename, pActor->GetCurrentScene()->formID, std::chrono::steady_clock::now()};

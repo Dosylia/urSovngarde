@@ -6,8 +6,8 @@
 #include <map>
 #include <vector>
 
-//! Which package actions of the running scenes the party's games know are complete.
-//! A scene's package completes only in the game that runs its NPC, so that game tells the others, whose copies of the scene would wait for it for good.
+//! Which package and dialogue actions of the running scenes the party's games know are complete.
+//! Both complete only in the game that runs their NPC, so that game tells the others, whose copies of the scene would wait for it for good.
 //! Pure, so the unit tests check it (Code/tests/scene_action_book.cpp).
 class SceneActionBook
 {

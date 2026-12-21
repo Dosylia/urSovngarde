@@ -1,4 +1,4 @@
-// Which package actions of a scene the party's games know are complete (client/Copies/SceneActionBook.h), and the messages that say so.
+// Which actions of a scene the party's games know are complete (client/Copies/SceneActionBook.h), the messages that say so, and which sentences a copy says by itself (client/Copies/SceneLines.h).
 
 #include <TiltedCore/Stl.hpp>
 #include <TiltedCore/Allocator.hpp>
@@ -8,6 +8,7 @@
 #include <catch2/catch.hpp>
 
 #include <Copies/SceneActionBook.h>
+#include <Copies/SceneLines.h>
 #include <Messages/NotifySceneActionDone.h>
 #include <Messages/RequestSceneActionDone.h>
 
@@ -148,4 +149,20 @@ TEST_CASE("A scene's completed package goes over the connection unchanged", "[sc
     notify.SceneId = GameId(0, cCartScene);
     notify.ActionIndex = 113;
     REQUIRE(RoundTrip(notify) == notify);
+}
+
+TEST_CASE("Only a line's first sentence is left to a copy's own scene", "[scene-sync]")
+{
+    REQUIRE_FALSE(SceneLines::IsLaterSentence("Data\\Sound\\Voice\\Skyrim.esm\\MaleUniqueTullius\\MQ101__000D07EB_1.wav"));
+    REQUIRE(SceneLines::IsLaterSentence("Data\\Sound\\Voice\\Skyrim.esm\\MaleUniqueTullius\\MQ101__000D07EB_2.wav"));
+    REQUIRE(SceneLines::IsLaterSentence("MQ101__000D07EB_12.fuz"));
+
+    SECTION("and a file not named by topic and sentence counts as the first")
+    {
+        REQUIRE_FALSE(SceneLines::IsLaterSentence(""));
+        REQUIRE_FALSE(SceneLines::IsLaterSentence("shout.wav"));
+        REQUIRE_FALSE(SceneLines::IsLaterSentence("MQ101__000D07EB_"));
+        REQUIRE_FALSE(SceneLines::IsLaterSentence("MQ101__000D07EB_2"));
+        REQUIRE_FALSE(SceneLines::IsLaterSentence("a_3rd_voice.wav"));
+    }
 }

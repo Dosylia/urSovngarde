@@ -72,6 +72,7 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   The walk animation's rebuild switched itself off: XPMSE and other skeleton mods put helper bones between the bones, and the rebuild took them for something outside the skeleton.
   The legs were then left as the last pose was drawn while the body travelled. In play, 2026-12-19, both games logged `the walk animation's rebuild is off` at the start.
   Rig: `live-copy-walk-posed` on MGO red before (a drawn foot moved 1 to 3 units while the copy travelled 250), and it now checks the drawn legs, not the game's animation.
+  Since 859d1fd the rebuild covers the whole body (item "After a sleep, the other player's fingers..."); `live-copy-walk-posed` on MGO, 2026-12-21: ok in the second run (the chest at most 10 units off the hips); in the first, on the freshly started rig, the copy was never posed.
   Play check: walk and run beside each other; the other player's legs step. Log: no `rebuild is off` line.
 - [ ] **The other player's drawn sword sat wrong in their hand. Fixed, rig-tested, not seen in play since.**
   The pose moved the node that holds the weapon and left the weapon's model where the walk animation had it: on the rig's MGO, 22 units and about 30 degrees off the owner's grip.
@@ -88,9 +89,53 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   Rig, 2026-12-20 (MGO): `live-pose-kept-after-sleep` read clean before the wait, after it, for a copy made after it, and after a loading screen (0 to 2 frame ends lost in 10 s). It does not reproduce the flicker.
   Not reproduced on the rig: at the Helgen spot the test copy was never drawn. `live-pose-kept` now allows 2 such frame ends in 10 s, not 99; not run since the change.
   Play check: play around Helgen together, then send both logs, whether it flickered or not. Read `PoseKeepDiag: copy X, why it moved:`.
+- [ ] **After a sleep, the other player's fingers, and the sword or shield in their hands, hung loose by their hips (play 2026-12-19 and 2026-12-20, in every session after a sleep). Fixed, rig-tested on MGO, not seen in play.**
+  The pose is written onto a copy and written again after the game's own update of it. A bone that rounding had moved, or that the game updated at the same moment, was skipped and kept the walk animation's place, and the pose only turned it along with the hand, so it never came back.
+  Not caused by the sleep itself: a copy that stands still with its arms down shows it too, more often in a quiet room.
+  Now the whole body, not only the legs, is built again from the walk animation at every frame end before the pose goes on, and a node that only moves along with its parent is kept square.
+  Rig on MGO, `two-games-helgen.py` (two real games sleep in the inn): on the played build 87d5aa6 the fingers were 43 to 48 units from where the owner had them from 3 s after waking on; on 859d1fd 1 to 3 units. The script now checks it.
+  Play check: sleep together, then hold your hands up in front of each other; the fingers and a drawn weapon stay in the hands.
+  This rebuild now also runs for a player with leg trackers, whose legs the pose writes over it; the rig has no leg trackers, so only play can check that their copy's legs still follow the trackers.
+- [ ] **NPCs said only the first sentence of a line in the other player's game, or the rest came late (play 2026-12-20). Fixed (client, same protocol), seen working on the rig, not seen in play.**
+  Since T-343 a copy runs no AI: its scene starts a line, but only the AI goes on to the line's next sentence.
+  Now a later sentence (a voice file ending in `_2.wav` and on) from the speaker's game is played on the copy as it comes.
+  Rig on MGO, 2026-12-20, `two-games-helgen.py`: in the inn `Dialogue: AAF98 (server id ...) says ..._3.wav in scene 8A2000FA (sender's phase 3); a copy says only a line's first sentence by itself, so the sender's plays`.
+  Play check: a long line in a scene is heard whole in both games.
+- [ ] **Alduin slid through the air at the execution instead of flying (play 2026-12-20). Fixed (client, same protocol), rig-tested, not seen in play.**
+  A member's game leaves him to the leader's game to announce for 5 s (item below), and its own script had him perch meanwhile. As a copy he then refused the flight his owner started, as a perched dragon's graph does, and slid in his perch.
+  Now a dragon that did something by itself just before it became a copy starts its graph anew with its owner's first action, and an actor that appears passes on what it did just before.
+  Rig on MGO: `live-dragon-acted-first` red on the played build 87d5aa6 (2026-12-20), ok on 859d1fd (2026-12-21).
+  Two real games, 9fa38a4, 2026-12-21 (`two-games-helgen.py`): he landed on the tower in both games and flew in both, 3271 and 3496 units.
+  Play check: he lands on the tower and flies off in both games. Log of the game that does not run him: `Animation: copy 32DB7 had acted by itself here; its graph starts anew with its owner's '...'`.
+- [ ] **An NPC taken over while seated, or just out of a cart, froze for good, and the Helgen execution with it (play 2026-12-20; rig, two real games). Fixed (client, same protocol), rig-tested, not seen in play.**
+  Since T-343 a copy's AI does not run, so the game that takes an NPC over gets it with whatever idle its graph still plays.
+  Gained seated, this game's AI takes the seat away within about 3 s (sit state 3 to 0) while the graph stays in the furniture's idle (`bAnimationDriven` true); every action of the AI is then refused, and the NPC never moves again.
+  Seen in the play of 2026-12-20 (Ulfric and the riders at 16:38, AAF9A and AAF9B at 16:27) and on the rig: the officer 654F7 stood on her way to the block, and scene CD68E stood in phase 33 (859d1fd, two runs; her owner's game read sit state 0, animation-driven true).
+  Before T-343 she stayed seated as a copy and walked on (play 2026-12-19, rig 2026-12-20).
+  The same hold comes without a seat: Moava 8A075136 was gained walking by her owner's reports, just out of her cart, with her copy's graph still in the cart's idle; her AI did nothing after the gain and phase 14 of CD68E never ended (fce97ce, rig 2026-12-21 run 12; in three other runs her AI moved her on).
+  Now an NPC gained seated is watched for 6 s and sent the furniture's exit once its graph has held the idle alone for 1 s; one gained standing in an idle while its owner had it moving is watched for 8 s and sent the exit after 4 s.
+  Rig on MGO, fce97ce and 9fa38a4, 2026-12-21: `Takeover: NPC X lost its seat to this game's AI after the gain, its graph still in the furniture's idle; its graph took 'IdleFurnitureExit' to leave it` for 4 or 5 NPCs in each of three runs, the officer among them; she then walked toward the block by herself.
+  The watch of an NPC gained standing (9fa38a4) has not fired yet: in run 13 Moava was gained standing still, and her AI walked her on by itself.
+  Rig on MGO, efe0d21, 2026-12-21, `live-takeover-replayed-idle`: a copy now keeps the seat a replayed table idle gives it (sit state 3), and the seat watch took Tolfdir out of it at each of four gains; he walked off within 3 s. The test still counts invalid: on MGO this game never asks for him by nearness (no `Sending ownership claim for actor 1C1A1`), and he comes only when the bot leaves, after its checks. It was unreliable there before too (2026-12-19: invalid twice, failed, ok). Cause of the missing claim unknown.
+  Play check: the execution at Helgen goes on to the dragon; nobody stands frozen after the other player leaves. Log: the line above, or `Takeover: NPC X was gained walking by its owner's reports with its graph still in an idle here, and it stayed there; ...`.
+  In its 8 s the watch of an NPC gained standing cannot tell a held idle from one this game's AI has just started on it, so it could cut such an idle short. Watch for an NPC that stands up out of an idle right after a hand-over, with that log line.
+- [ ] **Ralof stood naked when the dragon came (play 2026-12-20, stage 100 of the intro). Fixed for the copy (client, same protocol), rig-tested, not seen in play.**
+  At stage 100 the game that runs him changes his outfit: the cuffs, his cuirass and boots come off, and a new Stormcloak cuirass and boots (Sentinel's, in MGO) go on. An outfit gives its items without an item change.
+  So the other game was told to put on a cuirass its copy did not have; the game ignores such an equip, and the copy stood in no cuirass.
+  Now a copy is first given an armour its owner put on, as hand items already were (`NpcEquipmentCheck::GiveIfMissing`).
+  Rig on MGO: `live-copy-outfit-change` red on the played build 87d5aa6 (twice), ok on 9fa38a4, 2026-12-21; `live-handoff-gear` ok. Two real games, 9fa38a4, run 13: his armour on in both games after stage 100, after the title, after the escape and in the keep.
+  Player 1 saw him naked in her own game too; her log has his new cuirass on him there (3 worn pieces a second after the change), and the rig did not show it. That part: cause unknown.
+  Play check: when the dragon comes, Ralof wears his cuirass in both games. If not, in the other game: `Equipment sync: remote actor 2BF9E could not be given X, which its owner put on`.
+- [ ] **At the execution in Helgen the officer stopped short of the chopping block, so the first prisoner never died (rig, two real games, 2026-12-21; not reached in play since T-343). Cause unknown.**
+  The block strikes once the headsman, the officer and the prisoner have each used it (its script `HeadChopBlockHookupScript`). In runs 11 and 13 (fce97ce, 9fa38a4) the headsman and the prisoner sat at it, and the officer 654F7 stood 188 units from it on her package `MQ101FortGuard1SitBlock`, sit state 0, her graph animation-driven, in both games. Scene CD68E stood in phase 41 and stage 90 never came.
+  She was not handed over then: the game that runs her had walked her there by itself from her marker, 878 units away.
+  Before T-343 she sat at the block within 3 s (rig 2026-12-20 run 6, play 2026-12-19).
+  `two-games-helgen.py` has her use the block after 45 s and logs it as OPEN ("captain at the block"); the axe then fell 19 s later and the rest of the intro ran.
+  Next: which idle holds her graph there, and whether a copy near her (whose AI no longer runs) stands in her way.
+  Play check: the officer pushes the first prisoner down and the axe falls.
 - [!] **From play on MGO, 2026-12-19: three things not fixed.**
   After sleeping, one player's copy stayed about 270 units from where its owner had it for 14 s (`broke hands: 261.02`); the walk fix above may or may not change it.
-  After waking, a body looked bent out of shape (screenshot); the referee read nothing wrong then. Not reproduced.
+  After waking, a body looked bent out of shape (screenshot); the referee read nothing wrong then. Most likely the loose hands of the item above, which the referee does not read.
   Parts of a held spell's effect were off the hand. Not reproduced.
   The other player's game crashed in RaceMenu's skee64.dll, called from OBody, on an Imperial soldier in the intro; nothing of ours is on that stack.
   Seen again on the rig, 2026-12-20, in the second game as a test loaded a save (`skee64.dll+0x16ec3b`, from OBody).
@@ -109,7 +154,7 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   The copy's arm was bent to the owner's hand only when the gap was 15 units or less in any direction.
   Now that much of any gap is closed: up to 30 units in height and 15 sideways, so a wider gap never makes the arm jump or move the wrong way.
   Rig: `live-hand-height` red on the build before (hands 19 units off), green with the fix (0.0).
-  Untested on MGO's XPMSE skeleton.
+  Rig on MGO's XPMSE skeleton, 859d1fd, 2026-12-21: ok, 18 hands at a median of 0.0 units.
   Play check: player 1 crouches or stands tall with a hand out; on the other screen the hand is at the same height.
 - [ ] **A copy left waiting to sheathe kept the next weapon on its hip. Fixed, rig-tested, not seen in play.**
   A forced sheathe starts no animation on a copy, so it could wait for good, and the owner's next draw was never applied.
@@ -122,7 +167,11 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   The game that runs the NPC says it again every 5 s while its scene plays, so a player who joins, comes back or loads a save in the middle hears it too; rig on MGO, 2026-12-19: `live-scene-sync-rejoin` ok, and red on the build before.
   Not covered: a scene that has already ended in the game that runs its NPC while it still plays in another, as nobody is left to say it.
   Rig on MGO, 2026-12-20, two real games (`two-games-helgen.py`): the whole of Helgen was played twice, from the inn into the keep, and every stage checked came in both games.
-  Play check: the whole of Helgen together. Read `SceneSync: package action N of scene X is complete for Y, run here; told the party` and, in the other log, `set complete here in phase N`. If a scene still stops: `SceneSync: scene X has stood in phase N for 45 s, waiting on package action ...` names the NPC and who runs it.
+  Since T-343 a copy does not finish its lines either, and a phase waits for those too: on the played build 87d5aa6 the execution scene CD68E stood in phase 0 in both games for good (play 2026-12-20; rig, two real games: stages 85, 90 and 100 never came).
+  Since 859d1fd the game that runs the NPC tells the party about its finished lines as well. Rig on MGO, 2026-12-20, `two-games-helgen.py`: the scene went on together from phase 0 to phase 33, where the officer's freeze held it (item "An NPC taken over while seated, or just out of a cart, froze for good").
+  Rig on MGO, 9fa38a4, 2026-12-21, two real games: the whole intro from the inn into the keep, every stage in both games, both players able to move 0.2 s after the title (in play 2026-12-20 player 2 could not move until player 1 left, because Ralof's line in scene D0594 never ended there). The execution needed the test's help at the block (item "At the execution in Helgen the officer stopped short").
+  Play check: the whole of Helgen together. Read `SceneSync: package action N of scene X is complete for Y, run here; told the party` (or `dialogue action`) and, in the other log, `set complete here in phase N`. If a scene still stops: `SceneSync: scene X has stood in phase N for 45 s, waiting on package action ...` names the NPC and who runs it.
+  A finished line from the game that runs the NPC moves the other game's scene on, even while its copy, which started the line a little later, still speaks; listen for the end of a line cut off by the next one.
 - [ ] **In the keep at Helgen, Ralof went to his friend's body and stayed there, saying nothing (play 2026-12-19 21:52). Fixed (client, same protocol), rig-tested with two real games, not seen in play.**
   Player 1's game, which ran Ralof, was still loading the keep when player 2's reached stages 220, 200 and 250 of the intro, and got all three in the same moment. A stage's scripts run a moment after it is set, and a later stage picks its scripts by what the earlier one set, so his scene never began there; player 2's waited for him (`scene 4E1E2 has stood in phase 1 for 45 s`).
   Now every game runs stages one after another: the next waits until the scripts of the one before are done, 2 s at most (`QuestService`).
@@ -159,6 +208,7 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   The wall (6CF54) is dragon furniture: it opens as the dragon using it bites. In player 2's game Alduin is a copy, which refused most of what it was sent and uses no furniture. `DragonActionDiag:` now logs in both games what a dragon performed, or its copy replayed, and whether it was taken: compare `PerchTowerAttackSmashBite` and what came before it.
   In play both games were offline when the tower scene began and connected in the middle of it (13:10:40 and 13:10:49). Two real games on the rig, f29fba0, 2026-12-19, stages of D0593 set by script: with both connected from the start the wall broke in both games. There player 2's Alduin had gone to the wall through his own AI (`EnterPerchTowerAttackInstant`, target 6CF54) 66 ms before he became a copy.
   In play 2026-12-19 21:50, both connected from the start, the wall broke in both games. On the rig on 2026-12-20 the bite was taken in both games too; the wall itself was not compared there. `two-games-helgen.py` compares it now, not run since.
+  Rig on MGO, 9fa38a4, 2026-12-21, `two-games-helgen.py`, both connected from the start: the wall broke in the first game only (its piece moved 383 and 0 units). The second game replayed the bite (`PerchTowerAttackSmashBite`, taken) on its copy of Alduin.
   Not tried to the end: player 2 connecting between the perch and the bite. `python Tools/VR/two-games-cutscene.py MQ101DragonAttack 10 15 20 22 25 30 35 40 --load --at 6CF54 --limit 40 --join-after 35` does that and compares the wall (its piece `Chunk06`, 383 units between whole and broken) in both games.
 - [ ] **A player who joins during a quest never gets the stage it has reached (rig, two real games, f29fba0, 2026-12-19). Not fixed, not seen in play as such.**
   Player 2 joined after stage 50 of D0593, set by script in the leader's game: two minutes later its quest was still at stage 0, though the 988 references the leader's scripts had switched arrived at once. The server sends a stage only when it changes (`QuestService::OnQuestChanges`); `Party::QuestStages` only drops doubles.
@@ -777,6 +827,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Since f997b6a MGO's bone array resolves, but every MGO session of 2026-11-22 logged `local finger bones not found` once and `finger bones not found by shape` for each copy, so fingers went neither way.
       MGO's skeleton (XPMSE, "XP32 True Ragdoll Physics") puts a helper bone with no offset (CME) above the hand's children and above each finger bone: hand, CME Hand, F0, CME F0, F1, CME F1, F2. The search wanted five chains of three bones right below the hand and found one.
       Change in build v1.9.83-10-g38e46247-dirty.e6041df (client on C:\Fus_new and C:\MGO): the search (`FingerChains`, unit tests `[fingerchains]` with FUS's and MGO's hands) looks through bones that sit on their parent, and posing a finger goes through those helpers' own transforms, their scale included.
+      The bend was then still written only to the flattened bone, and XPMSE draws each finger from a node of its own: on the played build 87d5aa6 the owner bent a finger 74 degrees and the copy showed the walk animation's 6 to 17.
+      Since 859d1fd both are written; read from the second rig game's memory on 2026-12-20, every finger bone of the copy is drawn as sent.
       New log lines: `VRBodySync: local finger bones found through helper bones; the fingers are sent; chains of three bones below the hands: left 5, right 5; helper bones looked through: 24`, the same for a copy, and the chain counts at the end of both failure lines.
       Rig on MGO: `live-fingers` RED on 9e6863a (both failure lines), ok on e6041df (`fingers posed (left true, right true)` on the bot's copy). On FUS this rig never poses the bot's copy, so only the sending side shows there (no failure line).
       Only a session's first script gets the replayed pose's fingers and hand check on this rig, as `live-hands` fails after another script: run `live-fingers` first.

@@ -66,8 +66,18 @@ void RunGainedMoving() noexcept
 // Its graph then holds the furniture's idle while the game has no sit state, so every action of its AI is refused and it stays where it is.
 // A moment after the gain, once this game runs it, its graph is sent the furniture's exit, and its AI acts again.
 // A copy can also be in such an idle without having used any furniture here: the server replays the owner's last idle on a copy sent late.
+// An NPC gained seated can lose its seat to this game's AI a moment later with its graph still in the idle, and is then held the same way.
+// So can one gained standing that its owner had already walked out of an idle its copy here still holds, as out of a cart.
 constexpr size_t kMaxCopyFurniture = 1024;
 constexpr auto kFurnitureResetAfter = std::chrono::milliseconds(250);
+// How long an NPC gained seated is watched, and how long its graph must hold the idle alone before it is sent the exit: a proper stand-up is over sooner.
+constexpr auto kSeatWatch = std::chrono::seconds(6);
+constexpr auto kHeldBeforeExit = std::chrono::seconds(1);
+// The same for an NPC gained standing in an idle: getting out of a cart is over sooner.
+constexpr auto kStandingWatch = std::chrono::seconds(8);
+constexpr auto kHeldStandingBeforeExit = std::chrono::seconds(4);
+// Slower than this by its owner's reports, an NPC stands.
+constexpr float kOwnerMovedSpeed = 5.f;
 std::mutex s_furnitureLock;
 TiltedPhoques::Map<uint32_t, uint32_t> s_copyFurniture;
 TiltedPhoques::Set<uint32_t> s_replayedIntoFurniture;
@@ -75,6 +85,13 @@ struct GainedInFurniture
 {
     uint32_t FormId{};
     std::chrono::steady_clock::time_point At{};
+    // A watched NPC is looked at again until Until, and sent the exit once its graph has held the idle alone for HeldFor; none is watched with HeldFor zero.
+    std::chrono::steady_clock::time_point Until{};
+    std::chrono::milliseconds HeldFor{};
+    // How it came to be held there, for the log line.
+    const char* How{};
+    // Since when its graph has held the idle alone; empty while it does not.
+    std::optional<std::chrono::steady_clock::time_point> HeldSince{};
 };
 TiltedPhoques::Vector<GainedInFurniture> s_gainedInFurniture;
 
@@ -152,7 +169,59 @@ void SendGraphEvent(Actor* apActor, const char* acpEvent) noexcept
 }
 
 /**
+ * Take an NPC this game runs out of the furniture's idle its graph holds alone, here and in the other games, and log it.
+ *
+ * @param apActor The NPC.
+ * @param acpHow How it came to be held there, for the log line.
+ */
+void TakeOutOfIdle(Actor* apActor, const char* acpHow) noexcept
+{
+    const char* cpTaken = LeaveFurnitureIdle(apActor);
+    if (cpTaken)
+        SendGraphEvent(apActor, cpTaken);
+    spdlog::info("Takeover: NPC {:X} {}; {}", apActor->formID, acpHow,
+                 cpTaken ? fmt::format("its graph took '{}' to leave it", cpTaken) : std::string("its graph took none of the furniture exits"));
+}
+
+/**
+ * Look again at a watched NPC, and take it out of the idle once its graph has held it alone for as long as its watch allows.
+ *
+ * @param aGained The NPC's watch; its next look is set here.
+ * @param apActor The NPC, still run by this game.
+ * @param aNow The time of this look.
+ * @return True when the watch is over.
+ */
+bool LookAtWatched(GainedInFurniture& aGained, Actor* apActor, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    aGained.At = aNow + kFurnitureResetAfter;
+    if (!SitsByGraphAlone(apActor))
+    {
+        aGained.HeldSince.reset();
+        return aNow >= aGained.Until;
+    }
+    if (!aGained.HeldSince)
+        aGained.HeldSince = aNow;
+    if (aNow - *aGained.HeldSince < aGained.HeldFor)
+        return false;
+    TakeOutOfIdle(apActor, aGained.How);
+    return true;
+}
+
+/**
+ * Check whether an NPC's owner last reported it moving.
+ *
+ * @param apActor The NPC.
+ * @param apInterpolation Its copy's movement; null when it has none.
+ * @return True when its owner's reports had it moving.
+ */
+bool OwnerMoved(const Actor* apActor, const InterpolationComponent* apInterpolation) noexcept
+{
+    return apInterpolation && InterpolationSystem::ReportedSpeed(apActor->formID, *apInterpolation) > kOwnerMovedSpeed;
+}
+
+/**
  * Take each NPC gained in its furniture out of the furniture's idle once it is due, if this game still runs it and it still sits by its graph alone.
+ * A watched one is looked at until its watch is over.
  */
 void RunGainedInFurniture() noexcept
 {
@@ -168,14 +237,13 @@ void RunGainedInFurniture() noexcept
         Actor* pActor = Cast<Actor>(TESForm::GetById(it->FormId));
         // Given away again by now, or killed: its graph is not this reset's to touch.
         const bool cStillOurs = pActor && pActor->GetNiNode() && !pActor->GetExtension()->IsRemote() && !pActor->actorState.IsDeadOrDying();
-        if (cStillOurs && SitsByGraphAlone(pActor))
+        if (cStillOurs && it->HeldFor.count() > 0)
         {
-            const char* cpTaken = LeaveFurnitureIdle(pActor);
-            if (cpTaken)
-                SendGraphEvent(pActor, cpTaken);
-            spdlog::info("Takeover: NPC {:X} sat in its furniture as a copy here by its graph alone; {}", pActor->formID,
-                         cpTaken ? fmt::format("its graph took '{}' to leave it", cpTaken) : std::string("its graph took none of the furniture exits"));
+            it = LookAtWatched(*it, pActor, cNow) ? s_gainedInFurniture.erase(it) : it + 1;
+            continue;
         }
+        if (cStillOurs && SitsByGraphAlone(pActor))
+            TakeOutOfIdle(pActor, "sat in its furniture as a copy here by its graph alone");
         it = s_gainedInFurniture.erase(it);
     }
 }
@@ -237,10 +305,13 @@ void NoteReplayedIdle(uint32_t aFormId, const char* acpEvent) noexcept
 /**
  * Note an NPC gained whose copy here used a piece of furniture, or was put into a furniture's idle by a replay, and sits in it by its graph alone.
  * Its graph is sent the furniture's exit a moment later, here and in the other games.
+ * An NPC gained while the game has it seated is watched for a few seconds, and sent the exit if this game's AI takes its seat and leaves its graph in the idle.
+ * So is one gained standing in an idle while its owner's reports had it moving, if its graph goes on holding the idle.
  *
  * @param apActor The NPC gained, still a copy here.
+ * @param apInterpolation Its copy's movement, for its owner's last speed; null when it has none.
  */
-void NoteGainedInFurniture(Actor* apActor) noexcept
+void NoteGainedInFurniture(Actor* apActor, const InterpolationComponent* apInterpolation) noexcept
 {
     bool inFurniture = false;
     {
@@ -249,8 +320,17 @@ void NoteGainedInFurniture(Actor* apActor) noexcept
         const bool cReplayedIntoIt = s_replayedIntoFurniture.erase(apActor->formID) > 0;
         inFurniture = cUsedFurniture || cReplayedIntoIt;
     }
-    if (inFurniture && !apActor->IsDead() && SitsByGraphAlone(apActor))
-        s_gainedInFurniture.push_back({apActor->formID, std::chrono::steady_clock::now() + kFurnitureResetAfter});
+    if (apActor->IsDead())
+        return;
+    const auto cNow = std::chrono::steady_clock::now();
+    if (inFurniture && SitsByGraphAlone(apActor))
+        s_gainedInFurniture.push_back({apActor->formID, cNow + kFurnitureResetAfter});
+    else if (apActor->actorState.SitSleepState() != 0)
+        s_gainedInFurniture.push_back({apActor->formID, cNow + kFurnitureResetAfter, cNow + kSeatWatch, kHeldBeforeExit,
+                                       "lost its seat to this game's AI after the gain, its graph still in the furniture's idle"});
+    else if (SitsByGraphAlone(apActor) && OwnerMoved(apActor, apInterpolation))
+        s_gainedInFurniture.push_back({apActor->formID, cNow + kFurnitureResetAfter, cNow + kStandingWatch, kHeldStandingBeforeExit,
+                                       "was gained walking by its owner's reports with its graph still in an idle here, and it stayed there"});
 }
 
 } // namespace Takeover

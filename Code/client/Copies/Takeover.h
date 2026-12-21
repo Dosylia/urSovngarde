@@ -62,10 +62,13 @@ void NoteReplayedIdle(uint32_t aFormId, const char* acpEvent) noexcept;
 /**
  * Note an NPC gained whose copy here used a piece of furniture, or was put into a furniture's idle by a replay, and sits in it by its graph alone.
  * Its graph is sent the furniture's exit a moment later, here and in the other games.
+ * An NPC gained while the game has it seated is watched for a few seconds, and sent the exit if this game's AI takes its seat and leaves its graph in the idle.
+ * So is one gained standing in an idle while its owner's reports had it moving, if its graph goes on holding the idle.
  *
  * @param apActor The NPC gained, still a copy here.
+ * @param apInterpolation Its copy's movement, for its owner's last speed; null when it has none.
  */
-void NoteGainedInFurniture(Actor* apActor) noexcept;
+void NoteGainedInFurniture(Actor* apActor, const InterpolationComponent* apInterpolation) noexcept;
 //! Each frame: the stops, resets and readings that are due.
 void Run(World& aWorld) noexcept;
 } // namespace Takeover

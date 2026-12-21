@@ -2,6 +2,7 @@
 
 #include <Copies/SceneActionBook.h>
 #include <Events/EventDispatcher.h>
+#include <Forms/TESQuest.h>
 #include <Games/Events.h>
 
 #include <mutex>
@@ -13,14 +14,13 @@ struct DisconnectedEvent;
 struct PartyLeftEvent;
 struct NotifySceneActionDone;
 struct BGSScene;
-struct BGSSceneAction;
 
 /**
  * @brief Keeps the party's copies of a quest scene moving.
  *
  * Every game plays the party's scenes itself.
- * A scene's phase without conditions ends once its actions are complete, and a package action completes only in the game that runs its NPC.
- * So each game tells the others when a package of an NPC it runs is complete, and they mark that action complete in their own scene.
+ * A scene's phase without conditions ends once its actions are complete, and a package or a line completes only in the game that runs its NPC.
+ * So each game tells the others when a package or a line of an NPC it runs is complete, and they mark that action complete in their own scene.
  * Without it their scene stays in that phase for good, and its NPCs hold up every later scene that needs them.
  */
 class SceneService final : public BSTEventSink<TESSceneEvent>, BSTEventSink<TESScenePhaseEvent>, BSTEventSink<TESLoadGameEvent>
@@ -54,7 +54,8 @@ private:
         Kind What{};
         uint32_t SceneId{};
         uint32_t ActionIndex{}; // kActionDone only
-        uint32_t ActorId{}; // kActionDone only: the NPC whose package it is
+        uint32_t ActorId{}; // kActionDone only: the NPC whose package or line it is
+        BGSSceneAction::Type ActionType{}; // kActionDone only: which of the two
     };
 
     //! Where a playing scene stands, to say once when it waits long.
@@ -76,7 +77,7 @@ private:
      */
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
     /**
-     * Take another game's word that a scene's package action is complete.
+     * Take another game's word that a scene's package or line is complete.
      *
      * @param acMessage The scene and the action.
      */
@@ -105,20 +106,18 @@ private:
      */
     void TakeNotes() noexcept;
     /**
-     * Tell the party about each complete package action of a playing scene.
+     * Tell the party about each complete package or line of a playing scene.
      *
      * @param apScene The scene.
      */
     void TellDoneActions(BGSScene* apScene) noexcept;
     /**
-     * Tell the party that a package action is complete, if this game runs its NPC.
+     * Tell the party that a package or a line is complete, if this game runs its NPC.
      * It is told at once, and again every few seconds while the scene plays, for a player who was not there or has loaded a save since.
      *
-     * @param aSceneId The scene.
-     * @param aActionIndex The action's index in the scene.
-     * @param aActorId The NPC whose package it is.
+     * @param acDone The action, its scene and its NPC.
      */
-    void TellActionDone(uint32_t aSceneId, uint32_t aActionIndex, uint32_t aActorId) noexcept;
+    void TellActionDone(const SceneNote& acDone) noexcept;
     /**
      * Mark an action complete on another game's word.
      *
@@ -127,7 +126,7 @@ private:
      */
     bool CarryOut(const SceneActionBook::Word& acWord) noexcept;
     /**
-     * Log once when a scene stands in a phase for long on a package, with the NPC and who runs it.
+     * Log once when a scene stands in a phase for long on a package or a line, with the NPC and who runs it.
      *
      * @param apScene The scene.
      * @param aStanding Where it stood at the last look.

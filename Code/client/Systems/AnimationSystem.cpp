@@ -68,9 +68,12 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
             return;
         }
 
-        if (aAnimationComponent.ReplayCount > 0 && aAnimationComponent.ResetAnimationGraphForReplay)
+        if (aAnimationComponent.ResetBeforeFirstAction || (aAnimationComponent.ReplayCount > 0 && aAnimationComponent.ResetAnimationGraphForReplay))
         {
+            if (aAnimationComponent.ResetBeforeFirstAction)
+                spdlog::info("Animation: copy {:X} had acted by itself here; its graph starts anew with its owner's '{}'", apActor->formID, it->EventName.c_str());
             apActor->animationGraphHolder.RevertAnimationGraphManager();
+            aAnimationComponent.ResetBeforeFirstAction = false;
             aAnimationComponent.ResetAnimationGraphForReplay = false;
         }
 
