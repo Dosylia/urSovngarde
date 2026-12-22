@@ -188,6 +188,15 @@ bool IsRigParked(const PlayerCharacter* apPlayer) noexcept;
  */
 bool HasWeaponInSheath(Actor* apActor) noexcept;
 
+/**
+ * Whether a weapon hangs below an attach node, found by the form id its 3D is named with ("Weapon  (00012EB7)").
+ *
+ * @param apAttach The attach node, or null.
+ * @param aFormId The weapon's form id.
+ * @return True when one of the node's children carries that form id in its name.
+ */
+bool AttachHolds(void* apAttach, uint32_t aFormId) noexcept;
+
 //! TEMPORARY: one line about an actor's 3D for the invisible-copy diagnosis.
 //! It lists the root, its children, and the skeleton root's world scale and position.
 std::string DescribeBody(Actor* apActor) noexcept;

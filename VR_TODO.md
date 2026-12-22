@@ -20,6 +20,17 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
+- [ ] **A sword equipped with the fists out stayed in the copy's sheath for about 7 s (play 2026-12-20 16:51). Fixed, rig-tested, not seen in play.**
+  The step that moves a drawn copy's weapon from its sheath to its hand after a second (`PlayerCopyWeapon`) watched only players whose draw or sheathe had been relayed since their copy was made; a copy that arrived with its hands out was never watched, and the step never ran in that session's logs.
+  Now a player's copy is watched from its arrival with the state the spawn carries (VR only); the entry waits for the copy's actor, and a re-sent spawn with the same state keeps the tries already made.
+  Rig: `live-sword-copy-arrived-drawn` (the bot draws, leaves and comes back so its copy is made with its hands out, then equips a sword): red before (the sword in the copy's sheath for over 20 s), green now (in its hand 1.3 to 1.4 s after the equip, three runs, no re-sent spawn before the equip).
+  Play check: fists out, wait until the other player sees you, then equip a sword; it shows in your copy's hand within about 2 s. Log on the other side: `PlayerCopyWeapon: copy X showed Y in its sheath for a second`.
+- [ ] **The sword also showed late in the player's own hand (same moment). Not explained; a log line added.**
+  On the rig a sword equipped with the fists out reaches the player's own hand 33 to 98 ms after the equip (`live-own-sword-wait`, eight equips), so neither the mod nor the game holds it back there.
+  In play the player was punching (three swings while it waited) at about 21 frames a second; the rig's scripted controller swing does not count as a punch, so that case could not be tried.
+  `OwnWeaponWait` lines now say how long each equip with the hands out took to reach the seen hand, and every draw slower than 1.5 s, with the swings and put-aways meanwhile (`[own-weapon-wait]` unit tests).
+  Play check: equip a sword with the fists out, once standing and once while punching; read `OwnWeaponWait:` in your own log.
+
 - [ ] **Measure how far the two games drift apart** (sync plan step 0). Each game's 2 s presence report now carries every character's place and health, on the server's clock; the server's DriftService compares each copy with its owner's game and logs `Drift:` lines (a difference that opens, how long it lasted, a summary each minute). Only measures: nothing is sent back or put right.
       A protocol change: every client and the server need this build together. Built, 12 unit tests (`[drift]`), reviewed; not in any deployed folder.
       Rig, two real games on one PC: a quiet minute gave 254 comparisons of 20 characters, none differing; a copy's health lowered in the second game alone (10 against 50) opened a `Drift:` line within 4 s. A copy moved 600 units snapped back to its owner's place, so nothing to report there.

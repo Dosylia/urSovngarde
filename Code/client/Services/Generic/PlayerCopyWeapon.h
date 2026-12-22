@@ -8,10 +8,21 @@ struct CharacterSpawnRequest;
 // The copy draws by replaying its owner's draw, and a paused game refuses replays: a sword drawn while this game was paused never showed.
 namespace PlayerCopyWeapon
 {
-// The owner's weapon state, relayed by the server at each change.
+/**
+ * The owner drew or sheathed: its new state is kept, with fresh timers and counts.
+ *
+ * @param acMessage The owner's state, relayed by the server.
+ */
 void OnNotify(const NotifyDrawWeapon& acMessage) noexcept;
 
-// A copy sent again (its owner back in range) comes with the server's current state, so an older one kept here is dropped.
+/**
+ * A copy made, or sent again: on VR a player's copy is watched from its arrival with the owner's state the server sent.
+ * A player whose copy arrived with the hands out may never draw again, and a weapon then equipped hangs in the copy's sheath until something moves it.
+ * A state kept here that matches the spawn's is left as it is, so the server's routine re-sends do not start the limited tries again.
+ * Otherwise, and on flat, an older state kept here is dropped.
+ *
+ * @param acMessage The spawn, with the owner's weapon state as the server has it.
+ */
 void OnSpawn(const CharacterSpawnRequest& acMessage) noexcept;
 
 /**

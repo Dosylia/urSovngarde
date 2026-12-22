@@ -5,6 +5,7 @@
 #include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
 #include <Games/Skyrim/VR/GripDiag.h>
+#include <Games/Skyrim/VR/OwnWeaponWatch.h>
 #include <Games/Skyrim/VR/LegLocalDiag.h>
 #include <Games/Skyrim/VR/PosedCopyPlacement.h>
 #include <Games/Skyrim/VR/PoseReplay.h>
@@ -6379,6 +6380,26 @@ bool PlayClashSound(const glm::vec3& acPoint) noexcept
     return GameSound::Play(kBladeBlockSound, &position);
 }
 
+/**
+ * Whether a weapon hangs below an attach node, found by the form id its 3D is named with ("Weapon  (00012EB7)").
+ *
+ * @param apAttach The attach node, or null.
+ * @param aFormId The weapon's form id.
+ * @return True when one of the node's children carries that form id in its name.
+ */
+bool AttachHolds(void* apAttach, const uint32_t aFormId) noexcept
+{
+    void* pNode = apAttach ? AsNode(apAttach) : nullptr;
+    if (!pNode)
+        return false;
+    char id[16];
+    std::snprintf(id, sizeof(id), "(%08X)", aFormId);
+    return !ForEachChild(pNode, [&id](void* pChild) {
+        const char* pName = GetName(pChild);
+        return !(pName && std::strstr(pName, id));
+    });
+}
+
 // The pose's kept fields (weapons, fingers, scale) are sent when they change and again this often.
 // Movement and the pose travel unreliable, so a change lost on the way is made good within a quarter second.
 // The resend also gives them to a player who arrives later.
@@ -6431,6 +6452,10 @@ void CaptureWeapons(PlayerCharacter* apPlayer, void* apRoot, const BoneNodes& ac
             }
         }
     }
+
+    // The right slot's attach node (WEAPON) is on the left hand when left-handed (SlotHeldBy).
+    const Side& rightSlot = s_sides[cLeftHanded ? 0 : 1];
+    OwnWeaponWatch::Note(apPlayer, HasSameVTable(rightSlot.pAttach, rightSlot.pAttachVTable) ? rightSlot.pAttach : nullptr, aNow);
 
     std::array<bool, 2> held{};
     std::array<Quaternion_NetQuantize, 2> rotation{};

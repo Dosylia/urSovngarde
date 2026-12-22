@@ -1,0 +1,48 @@
+# A VR player's copy that arrived with its hands out holds the sword its owner equips next, not in its sheath.
+#
+#   python Tools\VR\live-check.py live-sword-copy-arrived-drawn
+#   python Tools\VR\live-check.py --expect-fail live-sword-copy-arrived-drawn     on a build without the fix: must be RED
+#
+# In play, player 1 had her fists out when player 2's game made her copy, then equipped a sword: it hung in the copy's sheath for about 7 s.
+# A sword equipped on a drawn copy is hung in its sheath, and only its owner's draw moved it to the hand when that came.
+# The step that moves it after a second watched only players whose draw or sheathe it had been told of since their copy was made.
+# Here the bot draws its fists, goes away and comes back so the player's game makes its copy again with its hands out, then equips a sword.
+# PhysicsProbe and WeaponNodeDiag say, every 5 s, what hangs below the copy's weapon and sheath nodes.
+log live sword copy arrived drawn
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the bot's fists out, then its copy made again with them out
+draw on
+wait 1
+teleport away
+wait 6
+teleport back
+wait 8
+log REQUIRE logged Player copy \w+ came with its weapon drawn
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+additem 12EB7 1
+log -- the hands placed as live-sword-from-spell places them, so the copy's hands can follow its owner's
+handtargets -2 -18 38 8 -16 40
+replay me 1
+log -- the sword in the right hand, the fists still out
+equip 12EB7
+wait 3
+log DO logmark
+replay me 2
+log CHECK logged PhysicsProbe: actor [0-9A-F]+ right weapon drawn at .*from the right hand, below it now: .*12EB7
+log CHECK absent WeaponNodeDiag: copy [0-9A-F]+ weapon state drawn, left 0, right 12EB7; .*WeaponSword: 'Weapon  \(00012EB7\)'
+log SHOT the copy's sword in its right hand
+wait 4
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop

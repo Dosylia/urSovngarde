@@ -1,0 +1,46 @@
+# How long this player's own sword takes to reach the hand they see, equipped with the fists out.
+# A measurement: it reads OwnWeaponWait's lines and says how long each wait was.
+#
+#   python Tools\VR\live-check.py live-own-sword-wait
+#
+# In play, a sword equipped with the fists out showed in player 1's own hand only after seconds, and her copy followed.
+# Three rounds: fists out, the sword equipped, its wait read, the sword taken off again.
+log live own sword wait
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+
+log DO console player.additem 12EB7 1
+log DO papyrus Actor UnequipItem 14 12EB7 b:false b:true
+wait 1
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO logmark
+
+log -- round 1: the sword equipped with the fists out
+log DO papyrus Actor EquipItem 14 12EB7 b:false b:true
+wait 12
+log CHECK logged OwnWeaponWait: weapon 12EB7 in this player's hand \d+ ms after it was equipped with the hands out
+log DO papyrus Actor UnequipItem 14 12EB7 b:false b:true
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+
+log -- round 2
+log DO papyrus Actor EquipItem 14 12EB7 b:false b:true
+wait 12
+log DO papyrus Actor UnequipItem 14 12EB7 b:false b:true
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+
+log -- round 3
+log DO papyrus Actor EquipItem 14 12EB7 b:false b:true
+wait 12
+log CHECK absent OwnWeaponWait: weapon 12EB7 still not in this player's hand
+log CHECK game alive
+log DO papyrus Actor UnequipItem 14 12EB7 b:false b:true
+wait 2
+log done
+stop

@@ -106,14 +106,36 @@ void MoveWeaponOutOfSheath(Actor* apActor, Wanted& aWanted, const ActorState::We
 
 namespace PlayerCopyWeapon
 {
+/**
+ * The owner drew or sheathed: its new state is kept, with fresh timers and counts.
+ *
+ * @param acMessage The owner's state, relayed by the server.
+ */
 void OnNotify(const NotifyDrawWeapon& acMessage) noexcept
 {
     const bool cPausedLately = IsPaused() || std::chrono::steady_clock::now() - s_lastPaused < std::chrono::seconds(2);
     s_wanted[acMessage.Id] = Wanted{acMessage.IsWeaponDrawn, {}, 0, acMessage.IsWeaponDrawn && cPausedLately, {}};
 }
 
+/**
+ * A copy made, or sent again: on VR a player's copy is watched from its arrival with the owner's state the server sent.
+ * A player whose copy arrived with the hands out may never draw again, and a weapon then equipped hangs in the copy's sheath until something moves it.
+ * A state kept here that matches the spawn's is left as it is, so the server's routine re-sends do not start the limited tries again.
+ * Otherwise, and on flat, an older state kept here is dropped.
+ *
+ * @param acMessage The spawn, with the owner's weapon state as the server has it.
+ */
 void OnSpawn(const CharacterSpawnRequest& acMessage) noexcept
 {
+#ifdef SKYRIMVR
+    if (acMessage.IsPlayer)
+    {
+        const auto cKept = s_wanted.find(acMessage.ServerId);
+        if (cKept == s_wanted.end() || cKept->second.Drawn != acMessage.IsWeaponDrawn)
+            s_wanted[acMessage.ServerId] = Wanted{acMessage.IsWeaponDrawn};
+        return;
+    }
+#endif
     s_wanted.erase(acMessage.ServerId);
 }
 
@@ -153,15 +175,22 @@ void Run(World& aWorld, const bool aConnected) noexcept
     }
 
     auto& characterService = aWorld.GetCharacterService();
+    auto remoteView = aWorld.view<RemoteComponent>();
     auto view = aWorld.view<RemoteComponent, FormIdComponent>();
     for (auto it = s_wanted.begin(); it != s_wanted.end();)
     {
         const uint32_t cServerId = it->first;
         const auto cEntity = Utils::FindById<RemoteComponent>(view, cServerId);
         // No copy here (out of range): one made later takes its owner's state from the server.
-        if (!cEntity)
+        if (!cEntity && !Utils::FindById<RemoteComponent>(remoteView, cServerId))
         {
             it = s_wanted.erase(it);
+            continue;
+        }
+        // A copy just made gets its actor with its 3D, a moment after its spawn: what is kept for it waits until then.
+        if (!cEntity)
+        {
+            ++it;
             continue;
         }
 
