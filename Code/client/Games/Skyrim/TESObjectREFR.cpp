@@ -1513,7 +1513,7 @@ bool TESObjectREFR::IsItemInInventory(uint32_t aFormID) const noexcept
     return !inventory.Entries.empty();
 }
 
-void TESObjectREFR::SetInventory(const Inventory& aInventory) noexcept
+void TESObjectREFR::SetInventory(const Inventory& aInventory, const bool aAsOwner) noexcept
 {
     spdlog::debug("Setting inventory for {:X}", formID);
 
@@ -1524,7 +1524,7 @@ void TESObjectREFR::SetInventory(const Inventory& aInventory) noexcept
     for (const Inventory::Entry& entry : aInventory.Entries)
     {
         if (entry.Count != 0)
-            AddOrRemoveItem(entry, true);
+            AddOrRemoveItem(entry, true, false, aAsOwner);
     }
 
     // Once for the whole set: RemoveAllItems freed every entry an open container menu's list shows.
@@ -1558,7 +1558,7 @@ Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory
     return questEntries;
 }
 
-void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory) noexcept
+void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, const bool aAsOwner) noexcept
 {
     spdlog::debug("Setting inventory for {:X}", formID);
 
@@ -1576,7 +1576,7 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
         if (std::find(questItemIds.begin(), questItemIds.end(), gameId) == questItemIds.end())
         {
             if (entry.Count != 0)
-                AddOrRemoveItem(entry, true);
+                AddOrRemoveItem(entry, true, false, aAsOwner);
         }
     }
 
@@ -1584,7 +1584,7 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
     ContainerMenuRefresh::RefreshIfShowing(this);
 }
 
-void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory, bool aPickedUp) noexcept
+void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory, bool aPickedUp, const bool aAsOwner) noexcept
 {
     // A brew already in this game is handed back by the game, so adding and removing it reach the same item.
     const BrewedItem cBrew(arEntry.BrewedPotion);
@@ -1603,7 +1603,17 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
     // A whole inventory set again is noted once, by Actor::SetActorInventory.
     if (!aIsSettingInventory)
         NoteActorChange(this, RecentModelChanges::Kind::ItemsChanged);
-    ExtraDataList* pExtraDataList = GetExtraDataFromItem(arEntry);
+    // An actor this game takes over gets its worn items as the game equips them: added unworn, then marked worn by the equip below (live-equip-while-away).
+    // Added already marked worn, that equip takes them off again: clothes at once, a weapon out of its hand a frame later.
+    std::optional<Inventory::Entry> unworn;
+    if (aAsOwner)
+    {
+        unworn = arEntry;
+        unworn->ExtraWorn = false;
+        unworn->ExtraWornLeft = false;
+    }
+    const Inventory::Entry& cAdded = unworn ? *unworn : arEntry;
+    ExtraDataList* pExtraDataList = GetExtraDataFromItem(cAdded);
 
     // A quest object another player picked up from the world already reached their copy here, through the replayed pick-up.
     // Only that pick-up's own change is skipped: a quest item taken from a container or given by a script is added as usual.
@@ -1616,14 +1626,6 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
 
     if (arEntry.Count > 0 && !cAlreadyOnCopy)
     {
-        bool isWorn = false;
-        bool isWornLeft = false;
-        if (pExtraDataList)
-        {
-            isWorn = pExtraDataList->Contains(ExtraDataType::Worn);
-            isWornLeft = pExtraDataList->Contains(ExtraDataType::WornLeft);
-        }
-
         spdlog::debug("Adding item {:X}, count {}", pObject->formID, arEntry.Count);
         AddObjectToContainer(pObject, pExtraDataList, arEntry.Count, nullptr);
         cBrew.CountAsHeld(arEntry.Count);
@@ -1631,10 +1633,18 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
         // The game's equip code reads the actor's AI process, and an actor not loaded here has none.
         if (Actor* pWearer = Cast<Actor>(this); pWearer && pWearer->HasLoadedProcess())
         {
-            if (isWorn)
-                EquipManager::Get()->Equip(pWearer, pObject, nullptr, arEntry.Count, DefaultObjectManager::Get().rightEquipSlot, false, true, false, false);
-            else if (isWornLeft)
-                EquipManager::Get()->Equip(pWearer, pObject, nullptr, arEntry.Count, DefaultObjectManager::Get().leftEquipSlot, false, true, false, false);
+            TESForm* pRightSlot = aAsOwner ? EquipManager::HandSlot(pObject, false) : DefaultObjectManager::Get().rightEquipSlot;
+            // Added unworn, the item's own stack is named, or the game may equip a plain twin of a tempered or enchanted copy; null names the loose copies.
+            ExtraDataList* pWornList = nullptr;
+            if (unworn && arEntry.IsWorn())
+            {
+                if (const std::optional<MatchingStack> cStack = FindMatchingStack(this, pObject, cAdded))
+                    pWornList = cStack->pList;
+            }
+            if (arEntry.ExtraWorn)
+                EquipManager::Get()->Equip(pWearer, pObject, pWornList, arEntry.Count, pRightSlot, false, true, false, false);
+            else if (arEntry.ExtraWornLeft)
+                EquipManager::Get()->Equip(pWearer, pObject, pWornList, arEntry.Count, DefaultObjectManager::Get().leftEquipSlot, false, true, false, false);
         }
     }
     else if (arEntry.Count < 0)

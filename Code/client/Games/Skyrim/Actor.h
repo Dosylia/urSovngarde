@@ -243,7 +243,8 @@ struct Actor : TESObjectREFR
      */
     void SetWeaponDrawnEx(bool aDraw) noexcept;
     void SetPackage(TESPackage* apPackage) noexcept;
-    void SetActorInventory(const Inventory& aInventory) noexcept;
+    //! aAsOwner: the actor is this game's own from now on, and its worn items are equipped as the game equips them (TESObjectREFR::AddOrRemoveItem).
+    void SetActorInventory(const Inventory& aInventory, bool aAsOwner = false) noexcept;
     void SetMagicEquipment(const MagicEquipment& acEquipment) noexcept;
     void SetEssentialEx(bool aSet) noexcept;
     void SetNoBleedoutRecovery(bool aSet) noexcept;

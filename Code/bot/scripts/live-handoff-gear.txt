@@ -1,6 +1,7 @@
 # An NPC that changes hands keeps the gear its last owner had on it.
 #
 #   python Tools\VR\live-check.py live-handoff-gear
+# ticket: T-297
 #
 # The bot runs an Anoriath of its own next to the player, dressed as his own outfit dresses him, gives him an iron sword and puts it in his hand.
 # The outfit is given as a game reports its NPC's whole inventory: without it the copy here is bare, and this game's AI dresses him once it runs him.
@@ -8,7 +9,7 @@
 # In play the game that took an NPC over sent equipment changes for it within a second of most gains, and floods of unequips after one in five.
 # This game's copy was left wanting to sheathe: the sheathe forced on an already sheathed copy never played.
 # Running him, this game asked to sheathe over a hundred times a second, refused each time.
-# Once he is this game's own, the game's GetEquippedWeapon names no weapon although his right hand holds a sword and he draws it, so the hand is not checked after the gain.
+# Once he is this game's own, his right hand must still hold the sword (T-297: the take-over's inventory set emptied it).
 # A temporary NPC, so that this game, the party's leader, does not claim him before the bot lets him go.
 # A run counts only when (REQUIRE): his copy here held the sword before the hand-off, and this game took him over.
 log live handoff gear
@@ -47,6 +48,7 @@ release any
 wait 8
 log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
 log CHECK npc equipped 12EB7
+log CHECK npc righthand 12EB7
 log CHECK fewer 3 Sending equipment request, item: \w+, count: \d+, target object: FF
 log CHECK absent ActionFlood: actor FF[0-9A-F]+ performed action \w+ \(Unequip\)
 wait 3

@@ -351,6 +351,7 @@ private:
         const Actor* pActor = nullptr;
         uint32_t ServerId = 0;
         uint32_t OwnershipEpoch = 0;
+        bool AsOwner = false; // it came with this game's take-over of the actor (SetActorInventory's aAsOwner)
     };
     // Actor form ID -> its waiting inventory.
     Map<uint32_t, PendingInventory> m_pendingInventories{};

@@ -948,7 +948,7 @@ int32_t Actor::GetGoldAmount() const noexcept
     return TiltedPhoques::ThisCall(s_getGoldAmount, this);
 }
 
-void Actor::SetActorInventory(const Inventory& acInventory) noexcept
+void Actor::SetActorInventory(const Inventory& acInventory, const bool aAsOwner) noexcept
 {
     PerfCounterScope perfScope(PerfCounter::kInventoryApply);
     spdlog::debug("Setting inventory for actor {:X}", formID);
@@ -979,9 +979,9 @@ void Actor::SetActorInventory(const Inventory& acInventory) noexcept
         RecentModelChanges::Note(this, RecentModelChanges::Kind::ItemsChanged);
         const ActorExtension* pSelfExtension = this->GetExtension();
         if (pSelfExtension && !pSelfExtension->IsPlayer() && currentInventory.ContainsQuestItems())
-            SetInventoryRetainingQuestItems(currentInventory, acInventory);
+            SetInventoryRetainingQuestItems(currentInventory, acInventory, aAsOwner);
         else
-            SetInventory(acInventory);
+            SetInventory(acInventory, aAsOwner);
     }
 
     SetMagicEquipment(acInventory.CurrentMagicEquipment);

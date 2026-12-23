@@ -13,6 +13,7 @@
 #include <AI/AIProcess.h>
 #include <Games/Skyrim/Misc/MiddleProcess.h>
 #include <DefaultObjectManager.h>
+#include <Components/BGSEquipType.h>
 
 struct BGSEquipSlot : TESForm
 {
@@ -80,6 +81,23 @@ EquipManager* EquipManager::Get() noexcept
     POINTER_SKYRIMSE(EquipManager*, s_singleton, 400636, 514494);
 
     return *s_singleton.Get();
+}
+
+TESForm* EquipManager::HandSlot(TESForm* apItem, const bool aLeft) noexcept
+{
+    const DefaultObjectManager& defaultObjects = DefaultObjectManager::Get();
+    if (aLeft)
+        return defaultObjects.leftEquipSlot;
+    // Only a weapon takes its own slot: a shield or a torch keeps the hand's slot a take-over always gave it.
+    if (!apItem || apItem->formType != FormType::Weapon)
+        return defaultObjects.rightEquipSlot;
+    if (const auto* pEquipType = Cast<BGSEquipType>(apItem))
+    {
+        auto* pOwnSlot = reinterpret_cast<TESForm*>(pEquipType->unk4); // BGSEquipType::equipSlot
+        if (pOwnSlot && pOwnSlot != defaultObjects.eitherEquipSlot && pOwnSlot != defaultObjects.leftEquipSlot && pOwnSlot != defaultObjects.rightEquipSlot)
+            return pOwnSlot;
+    }
+    return defaultObjects.rightEquipSlot;
 }
 
 void* EquipManager::Equip(Actor* apActor, TESForm* apItem, ExtraDataList* apExtraDataList, int aCount, TESForm* apSlot, bool abQueueEquip, bool abForceEquip, bool abPlaySound, bool abApplyNow)

@@ -25,7 +25,6 @@
 #include <PlayerCharacter.h>
 #include <Forms/TESObjectCELL.h>
 #include <Actor.h>
-#include <Components/BGSEquipType.h>
 #include <Structs/ObjectData.h>
 #include <Forms/TESWorldSpace.h>
 #include <Games/TES.h>
@@ -647,15 +646,7 @@ void InventoryService::ApplyHandEquipment(Actor* apActor, const Inventory& acEqu
         }
         if (!NpcEquipmentCheck::GiveIfMissing(apActor, item.pForm))
             continue;
-        // A bow or a two-handed weapon takes its own both-hands slot; anything else the hand it is held in.
-        // Leaving the slot to the game would put a second one-handed weapon in whichever hand is free.
-        TESForm* pSlot = item.Left ? defaultObjects.leftEquipSlot : defaultObjects.rightEquipSlot;
-        if (const auto* pEquipType = item.Left ? nullptr : Cast<BGSEquipType>(item.pForm))
-        {
-            auto* pOwnSlot = reinterpret_cast<TESForm*>(pEquipType->unk4); // BGSEquipType::equipSlot
-            if (pOwnSlot && pOwnSlot != defaultObjects.eitherEquipSlot && pOwnSlot != defaultObjects.leftEquipSlot && pOwnSlot != defaultObjects.rightEquipSlot)
-                pSlot = pOwnSlot;
-        }
+        TESForm* pSlot = EquipManager::HandSlot(item.pForm, item.Left);
         spdlog::info("Equipment sync: remote actor {:X} equips {:X} ({} hand{})", apActor->formID, item.pForm->formID, item.Left ? "left" : "right",
                      pSlot != defaultObjects.leftEquipSlot && pSlot != defaultObjects.rightEquipSlot ? ", both hands" : "");
         pEquipManager->Equip(apActor, item.pForm, nullptr, 1, pSlot, false, true, false, false);

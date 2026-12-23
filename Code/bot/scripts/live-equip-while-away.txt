@@ -1,13 +1,13 @@
 # An NPC's equipment changed while the other player is away shows when that player comes back, and stays when that player's game takes the NPC over.
 #
 #   python Tools\VR\live-check.py live-equip-while-away
-# ticket: T-296
-# known red: T-297
+# ticket: T-296, T-297
 #
 # The player goes to Windhelm's docks; meanwhile the bot's Anoriath is given an iron sword and equips it.
 # When the player comes back, this game makes the copy: it must hold the sword its owner gave it.
 # The same equip on a copy that already exists syncs at once (live-handoff-gear); here the copy is made after the change.
-# Then the bot lets the NPC go and this game takes it over, as when its owner leaves: the sword must still be in hand (T-297: its right hand is empty).
+# Then the bot lets the NPC go and this game takes it over, as when its owner leaves: the sword must still be in hand, and its clothes still on.
+# Red while the take-over added the worn items already marked worn: the game's equip then took them off again, and the hand was empty a frame later (T-297).
 # The checks of the copy run while the bot still owns the NPC: the bot waits for them before it lets go.
 # The bot's NPC is dressed in Anoriath's own clothes first, as a real owner's game reports an NPC.
 # Without them its copy is naked, and the naked-NPC check gives the copy its default outfit back, dropping the sword.
@@ -60,6 +60,7 @@ log REQUIRE logged Gained ownership of actor \w+ \(form FF\w+\)
 log CHECK npc count 12EB7 1
 log CHECK npc righthand 12EB7
 log CHECK npc equipped 12EB7
+log CHECK npc equipped 261C0
 log CHECK game alive
 wait 15
 log DO god off

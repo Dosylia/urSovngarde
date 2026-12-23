@@ -1365,7 +1365,7 @@ void CharacterService::ReconcileActorData(
         // Equipping and unequipping read the actor's AI process: an actor not loaded here has none, and the game crashes on it.
         if (!apActor->HasLoadedProcess())
         {
-            PendingInventory pending{acActorData.InitialInventory, apActor, 0, aOwnershipEpoch};
+            PendingInventory pending{acActorData.InitialInventory, apActor, 0, aOwnershipEpoch, aIsLocalOwner};
             if (const auto* pRemote = m_world.try_get<RemoteComponent>(aEntity))
                 pending.ServerId = pRemote->Id;
             else if (const auto* pLocal = m_world.try_get<LocalComponent>(aEntity))
@@ -1378,7 +1378,7 @@ void CharacterService::ReconcileActorData(
             m_pendingInventories.erase(apActor->formID);
             const Inventory currentInventory = apActor->GetActorInventory();
             if (currentInventory.Entries != acActorData.InitialInventory.Entries || currentInventory.CurrentMagicEquipment != acActorData.InitialInventory.CurrentMagicEquipment)
-                apActor->SetActorInventory(acActorData.InitialInventory);
+                apActor->SetActorInventory(acActorData.InitialInventory, aIsLocalOwner);
         }
     }
 
@@ -5814,7 +5814,7 @@ void CharacterService::ApplyPendingInventories() noexcept
         const Inventory& cContent = it->second.Content;
         const Inventory current = pActor->GetActorInventory();
         if (current.Entries != cContent.Entries || current.CurrentMagicEquipment != cContent.CurrentMagicEquipment)
-            pActor->SetActorInventory(cContent);
+            pActor->SetActorInventory(cContent, it->second.AsOwner);
         spdlog::info("Inventory of {:X} applied now that the actor is loaded here", it->first);
         it = m_pendingInventories.erase(it);
     }

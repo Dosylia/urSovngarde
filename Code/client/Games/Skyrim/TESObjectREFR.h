@@ -291,10 +291,12 @@ struct TESObjectREFR : TESForm
 
     bool IsItemInInventory(uint32_t aFormID) const noexcept;
 
-    void SetInventory(const Inventory& acContainer) noexcept;
-    void SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory) noexcept;
+    //! aAsOwner: the actor is this game's own from now on, and its worn items are equipped as the game equips them (AddOrRemoveItem).
+    void SetInventory(const Inventory& acContainer, bool aAsOwner = false) noexcept;
+    void SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, bool aAsOwner = false) noexcept;
     //! aPickedUp: the change came from its owner's pick-up of a reference in the world, which reached the copy already when replayed.
-    void AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory = false, bool aPickedUp = false) noexcept;
+    //! aAsOwner: the actor is this game's own from now on: a worn item is added unworn and then equipped, a bow or a two-handed weapon in both hands.
+    void AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory = false, bool aPickedUp = false, bool aAsOwner = false) noexcept;
     void UpdateItemList(TESForm* pUnkForm) noexcept;
 
     BSHandleRefObject handleRefObject;

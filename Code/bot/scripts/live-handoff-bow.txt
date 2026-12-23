@@ -1,0 +1,58 @@
+# An NPC that changes hands with a bow keeps it in both hands, and its arrows, when this game takes it over.
+#
+#   python Tools\VR\live-check.py live-handoff-bow
+# ticket: T-297
+#
+# As live-handoff-gear, with a hunting bow and iron arrows in place of the sword.
+# The take-over equips the NPC's worn items as the game does; a bow takes its own both-hands slot there (EquipManager::HandSlot).
+# The bot's Anoriath is dressed in his own clothes first, as a real owner's game reports an NPC.
+# A temporary NPC, so that this game, the party's leader, does not claim him before the bot lets him go.
+# A run counts only when (REQUIRE): his copy here held the bow before the hand-off, and this game took him over.
+log live handoff bow
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO god on
+wait 2
+
+log -- the bot runs an Anoriath next to the player, with a hunting bow in his hands and iron arrows
+npc temp 13B97
+waitfor owned == 1 20
+wait 6
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 13985 1 npc
+additem 1397D 20 npc
+wait 3
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 13985 npc
+equip 1397D npc
+wait 6
+log REQUIRE npc equipped 13985
+log REQUIRE npc righthand 13985
+wait 2
+
+log -- the bot lets him go; this game takes him over
+log DO logmark
+release any
+wait 8
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc equipped 13985
+log CHECK npc righthand 13985
+log CHECK npc equipped 1397D
+log CHECK fewer 3 Sending equipment request, item: \w+, count: \d+, target object: FF
+log CHECK absent ActionFlood: actor FF[0-9A-F]+ performed action \w+ \(Unequip\)
+wait 3
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop
