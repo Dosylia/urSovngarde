@@ -189,6 +189,24 @@ from cross_games import flat_game  # noqa: E402
 
 RELEASE = os.path.join(ROOT, 'build', 'windows', 'x64', 'release')
 
+
+def test_server_address():
+    """
+    The local test server's address, with the port the release folder's server listens on (its STServer.ini), as headless.ps1 gives the game.
+    When another server holds 10578, the port is moved in that ini, and the bot goes where the game goes.
+
+    @return "127.0.0.1:<port>", 10578 when the ini names none.
+    """
+    try:
+        with open(os.path.join(RELEASE, 'config', 'STServer.ini'), encoding='utf-8-sig', errors='replace') as f:
+            for line in f:
+                m = re.match(r'\s*uPort\s*=\s*(\d+)', line)
+                if m:
+                    return '127.0.0.1:' + m.group(1)
+    except OSError:
+        pass
+    return '127.0.0.1:10578'
+
 # Finds the first shown element a CSS selector matches that holds a text, and clicks it when asked; true when there is one.
 # The rig's page is hidden, so a closed popup never ends its closing animation: one Angular marks as being removed does not count.
 PAGE_FIND = """(() => {
@@ -2279,7 +2297,7 @@ class Run:
 
     def run(self):
         exe = os.path.join(RELEASE, 'STBot.exe')
-        cmd = [exe, os.path.join('scripts', self.script + '.txt'), '--server', '127.0.0.1:10578', '--name', 'Bot']
+        cmd = [exe, os.path.join('scripts', self.script + '.txt'), '--server', test_server_address(), '--name', 'Bot']
         # Where the player stands, asked of the game. Left to itself the bot looks for a position line near the end
         # of the client log, and after a busy script there is none there: it then waits at the world origin for
         # five minutes and the script never starts (second run of live-temp-reuse, 2026-10-02).
