@@ -184,3 +184,21 @@ struct BGSLoadFormBufferReal : BGSLoadGameBuffer, BGSLoadFormData
 // static_assert(sizeof(BGSLoadFormBufferReal) == 0x50);
 
 #pragma pack(pop)
+
+/** The save loads the game was asked for, as this client sees them. */
+namespace SaveLoad
+{
+/**
+ * Check whether a save load was asked for and has not finished.
+ * Once the game has built its load request, it carries out a reference's switch-off only inside the load, after the load has deleted every temporary actor.
+ * A request with no loading screen 5 s later counts as not gone ahead.
+ *
+ * @return True from the game's load request until the load has finished.
+ */
+bool IsLoadAsked() noexcept;
+
+/**
+ * Note that a save has finished loading.
+ */
+void NoteLoadFinished() noexcept;
+} // namespace SaveLoad

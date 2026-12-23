@@ -1,0 +1,199 @@
+# A save loaded from the journal just as the server removes the other player's copy does not crash.
+#
+#   python Tools\VR\live-check.py live-load-copy-removed
+#
+# ticket: T-351
+# max runtime: 900
+#
+# In play a player loaded a save from the Journal Menu while connected, the server removed the other player's copy in the same moment, and the game crashed during the load in its movement code (SkyrimVR.exe+0x714EB2).
+# The journal pauses the game; here this bot leaves the player's range while the journal is open, and the load is asked for at about the same moment.
+# The crash needs the copy's switch-off asked for after the load request: the removal handled less than a frame before the request, or just after it.
+# This bot's timing varies by tens of milliseconds, so twelve attempts are made in three orders: leave then load, load then leave, leave and load 5 ms later.
+# Red without the fix (2026-12-23): the removal handled 7 ms before the request, the switch-off 1 ms after it, the crash about 440 ms later.
+# A run counts only when (REQUIRE) at least one switch-off was left to a load.
+# The load puts the player where the save lies, far from this bot at the rig's start, so after each load the player goes back beside it.
+log live load copy removed
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 6
+log CHECK game inworld
+log REQUIRE logged SpawnReveal: copy FF[0-9A-F]+ shown
+
+log -- the journal open, this bot leaves the player's range and the load is asked for at once
+log DO menu open Journal Menu
+wait 1
+teleport away
+log DO load last
+wait until 90 atleast 1 Finished loading, triggering visit cell
+log CHECK atleast 1 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- the load is asked for and this bot leaves at once
+log DO menu open Journal Menu
+wait 1
+log DO load last
+teleport away
+wait until 90 atleast 2 Finished loading, triggering visit cell
+log CHECK atleast 2 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- this bot leaves, and the load is asked for 5 ms later
+log DO menu open Journal Menu
+wait 1
+teleport away
+wait 0.005
+log DO load last
+wait until 90 atleast 3 Finished loading, triggering visit cell
+log CHECK atleast 3 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- this bot leaves the player's range and the load is asked for at once
+log DO menu open Journal Menu
+wait 1
+teleport away
+log DO load last
+wait until 90 atleast 4 Finished loading, triggering visit cell
+log CHECK atleast 4 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- the load is asked for and this bot leaves at once
+log DO menu open Journal Menu
+wait 1
+log DO load last
+teleport away
+wait until 90 atleast 5 Finished loading, triggering visit cell
+log CHECK atleast 5 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- this bot leaves, and the load is asked for 5 ms later
+log DO menu open Journal Menu
+wait 1
+teleport away
+wait 0.005
+log DO load last
+wait until 90 atleast 6 Finished loading, triggering visit cell
+log CHECK atleast 6 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- this bot leaves the player's range and the load is asked for at once
+log DO menu open Journal Menu
+wait 1
+teleport away
+log DO load last
+wait until 90 atleast 7 Finished loading, triggering visit cell
+log CHECK atleast 7 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- the load is asked for and this bot leaves at once
+log DO menu open Journal Menu
+wait 1
+log DO load last
+teleport away
+wait until 90 atleast 8 Finished loading, triggering visit cell
+log CHECK atleast 8 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- this bot leaves, and the load is asked for 5 ms later
+log DO menu open Journal Menu
+wait 1
+teleport away
+wait 0.005
+log DO load last
+wait until 90 atleast 9 Finished loading, triggering visit cell
+log CHECK atleast 9 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- this bot leaves the player's range and the load is asked for at once
+log DO menu open Journal Menu
+wait 1
+teleport away
+log DO load last
+wait until 90 atleast 10 Finished loading, triggering visit cell
+log CHECK atleast 10 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- the load is asked for and this bot leaves at once
+log DO menu open Journal Menu
+wait 1
+log DO load last
+teleport away
+wait until 90 atleast 11 Finished loading, triggering visit cell
+log CHECK atleast 11 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log -- this bot leaves, and the load is asked for 5 ms later
+log DO menu open Journal Menu
+wait 1
+teleport away
+wait 0.005
+log DO load last
+wait until 90 atleast 12 Finished loading, triggering visit cell
+log CHECK atleast 12 Finished loading, triggering visit cell
+wait 8
+log CHECK game alive
+teleport back
+log DO waitfor inworld 60
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 30
+
+log CHECK game alive
+log REQUIRE logged CopyOff: \w+ left as it is: a save load was asked for, and the load deletes it
+log done
+stop

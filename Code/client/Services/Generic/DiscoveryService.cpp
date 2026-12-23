@@ -20,6 +20,7 @@
 #include <Events/ConnectedEvent.h>
 #include <Events/ConnectionErrorEvent.h>
 
+#include <SaveLoad.h>
 #include <World.h>
 
 namespace
@@ -409,6 +410,7 @@ BSTEventResult DiscoveryService::OnEvent(const TESLoadGameEvent*, const EventDis
 {
     spdlog::info("Finished loading, triggering visit cell");
 
+    SaveLoad::NoteLoadFinished();
     m_world.GetCharacterService().OnGameLoaded();
 
 #ifndef SKYRIMVR

@@ -192,6 +192,7 @@ struct CharacterService
 #endif
     /**
      * Switch off the copies queued since the last frame (FrameStartSwitchOff): removed copies, and copies whose ragdoll falls away under the ground (FallStop).
+     * While a save load is asked for they wait for it, as the load deletes them.
      * Called on the main thread at the start of a frame.
      */
     static void DisableQueuedCopies() noexcept;

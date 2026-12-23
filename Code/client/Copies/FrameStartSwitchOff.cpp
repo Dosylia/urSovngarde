@@ -37,4 +37,15 @@ std::vector<uint32_t> TakeQueued() noexcept
     handles.swap(s_handles);
     return handles;
 }
+
+/**
+ * Queue taken handles again, for the next frame.
+ *
+ * @param acHandles Handles from TakeQueued.
+ */
+void PutBack(const std::vector<uint32_t>& acHandles) noexcept
+{
+    std::scoped_lock lock(s_lock);
+    s_handles.insert(s_handles.end(), acHandles.begin(), acHandles.end());
+}
 } // namespace FrameStartSwitchOff

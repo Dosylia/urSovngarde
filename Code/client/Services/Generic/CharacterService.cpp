@@ -23,6 +23,7 @@
 #include <Copies/SceneLines.h>
 #include <Copies/FrameStartSwitchOff.h>
 #include <Copies/CopyRemovalDiag.h>
+#include <SaveLoad.h>
 #include <CrashHandler.h>
 #include <unordered_set>
 #include <Copies/CopyRemovalPolicy.h>
@@ -447,6 +448,28 @@ void QueueWaitingCopy(const Actor* apActor, const uint32_t aFormId, const CopyRe
 {
     FrameStartSwitchOff::Queue(apActor);
     s_waitingCopies.push_back(WaitingCopy{aFormId, apActor->GetHandle().handle.iBits, std::chrono::steady_clock::now(), aQueuedBy});
+}
+
+// The copies whose switch-off already waits for the save load asked for, so each is logged once.
+std::vector<uint32_t> s_leftToLoad;
+
+/**
+ * Leave queued switch-offs to the save load asked for, which deletes every copy itself.
+ * They go back to the queue: after the load their handles find nothing, and a load that does not go ahead lets them be switched off then.
+ *
+ * @param acHandles The queued handles, each once.
+ */
+void LeaveSwitchOffsToLoad(const std::vector<uint32_t>& acHandles) noexcept
+{
+    for (const uint32_t cHandle : acHandles)
+    {
+        if (std::find(s_leftToLoad.begin(), s_leftToLoad.end(), cHandle) != s_leftToLoad.end())
+            continue;
+        s_leftToLoad.push_back(cHandle);
+        if (const Actor* pActor = Cast<Actor>(TESObjectREFR::GetByHandle(cHandle)))
+            spdlog::info("CopyOff: {:X} left as it is: a save load was asked for, and the load deletes it", pActor->formID);
+    }
+    FrameStartSwitchOff::PutBack(acHandles);
 }
 
 /**
@@ -1537,10 +1560,16 @@ void CharacterService::OnGameLoaded() noexcept
 
 /**
  * Switch off the copies queued since the last frame (FrameStartSwitchOff): removed copies, and copies whose ragdoll falls away under the ground (FallStop).
+ * While a save load is asked for they wait for it, as the load deletes them.
  * Called on the main thread at the start of a frame.
  */
 void CharacterService::DisableQueuedCopies() noexcept
 {
+    // Once the game has built a save load request, it carries out a switch-off only inside the load, after the load has deleted the copy, and crashes on it (SkyrimVR.exe+0x714EB2).
+    const bool cLoadAsked = SaveLoad::IsLoadAsked();
+    if (!cLoadAsked)
+        s_leftToLoad.clear();
+
     std::vector<uint32_t> handles = FrameStartSwitchOff::TakeQueued();
     if (handles.empty() || IsProcessExiting())
         return;
@@ -1548,6 +1577,12 @@ void CharacterService::DisableQueuedCopies() noexcept
     // A copy can be queued twice in a frame (removed by discovery, then by the server); its disable has not landed yet the second time.
     std::sort(handles.begin(), handles.end());
     handles.erase(std::unique(handles.begin(), handles.end()), handles.end());
+
+    if (cLoadAsked)
+    {
+        LeaveSwitchOffsToLoad(handles);
+        return;
+    }
 
     for (const uint32_t cHandle : handles)
     {
