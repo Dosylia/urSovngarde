@@ -790,11 +790,20 @@ void PlayerService::RunSafePointUpdates() noexcept
     RecordSafePoint();
 }
 
+/**
+ * Note a loaded save, and give the player back what the connection set and the save took away.
+ * A save keeps the player's essential flag as it was when it was made, so a load while connected makes the player essential again (live-essential-after-load).
+ * Without it the player dies at zero health instead of going down for a revive.
+ *
+ * @return kOk, so the other listeners get the event too.
+ */
 BSTEventResult PlayerService::OnEvent(const TESLoadGameEvent*, const EventDispatcher<TESLoadGameEvent>*)
 {
     m_saveLoaded = true;
     // The player is in the save now, up or down as it has it.
     DownedHold::Set(false);
+    if (m_transport.IsConnected() && m_isDeathSystemEnabled)
+        PlayerCharacter::Get()->SetPlayerRespawnMode(true);
     return BSTEventResult::kOk;
 }
 

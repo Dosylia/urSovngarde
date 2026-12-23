@@ -1129,12 +1129,13 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       So the NPC sync overhaul did not bring it. Since `live-load` last passed (11-05, 070635b) both the code (the copy items and hand changes) and the rig's mod list (FUS 5.1.0 since 11-12) changed; which one brought it is not known.
       The bot's player copy was in the cell, its items just set (168 worn entries). In play, the host loaded a save while connected on 11-14 at 15:37 and it went through.
       Next: `live-load` on the 11-05 build against FUS 5.1.0 tells code from mod list; a full dump of the freeze (`freeze.small.dmp` holds stacks only) would show which actor's inventory the game walks.
-- [ ] **After saves loaded while connected, the player dies at zero health instead of going down for a revive** (rig, `live-load`, 2026-12-23). Not fixed, cause unknown, not reported in play.
-      After two loads from the journal and the move back beside the bot, a party member within 50 m, `player.damageav 100000` killed the player (`Death sync: local actor 14 is now dead`), with no `PlayerService: player is down` line, and the game loaded the last save by itself.
-      The same on f35d197 (before T-351) and on the T-351 build, twice each, so `live-load` ends INVALID; its down part, added 2026-12-07, has had no valid run yet.
-      `live-down-disconnect` failed the same way right after the twelve loads of `live-load-copy-removed` (e66d12f), and passed in a fresh rig game: run it before any script that loads a save.
-      The death system makes the player essential only when the server's settings arrive at connect (`PlayerService::ToggleDeathSystem`); whether a load takes that back is not known.
-      Next: one line after `Finished loading` while connected with the player's essential flag and bleedout setting tells it.
+- [!] **After saves loaded while connected, the player dies at zero health instead of going down for a revive** (rig, `live-load`, 2026-12-23). Fixed 2026-12-23 (build 975dd900-dirty.5844949), green on the rig, not seen in play.
+      A save keeps the player's essential flag as it was when it was made, and the death system set it only when the server's settings arrived at connect (`PlayerService::ToggleDeathSystem`).
+      `live-essential-after-load` showed it on 975dd900: `Actor.IsEssential` on the player true while connected, false after `DO load last`; true after it with the fix.
+      `PlayerService` now sets it again on every load while connected with the death system on; offline loads are left alone.
+      The symptom: `player.damageav 100000` killed the player (`Death sync: local actor 14 is now dead`) with no `PlayerService: player is down` line, and the game loaded the last save by itself.
+      It is why `live-load` ended INVALID: with the fix, after two loads while connected, the player went down and waited for a revive (`live-load` ok, 16 checks, its first valid run with the down part).
+      Next: in play, a player who loaded a save in a session goes down at zero health (`PlayerService: player is down, waiting for a revive`).
 - [!] **A frozen copy of the other player in a building, and a nameless Imperial soldier in the other game** (2026-11-15 09:08 and 09:13, each time the players went into a building one after the other). Fixed in build 89a8563, rig could not reproduce it, not seen in play.
       Player 2's game had player 1's copy in the shop (09:08, Riverwood Trader) and in Gerdur's house (09:13), a cell it had not loaded, so the copy had no 3D. The server then removed it there.
       The game still held the copy, so it waited to be freed for up to a minute, and stayed switched on: since build d6c5b2c6 a removed copy with no 3D is not switched off, as that can crash.

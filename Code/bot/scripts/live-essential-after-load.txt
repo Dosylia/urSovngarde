@@ -1,0 +1,32 @@
+# The player stays essential after a save is loaded while connected, so a party member goes down for a revive instead of dying.
+#
+#   python Tools\VR\live-check.py live-essential-after-load
+#
+# The death system makes the player essential, with no bleedout recovery, once, when the server's settings arrive at connect.
+# A save keeps both flags as they were when it was made: the rig's start save was made outside a session.
+# Red without PlayerService setting them again on a load while connected: IsEssential is true before the load, false after it.
+log live essential after load
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 6
+log DO papyrus Actor IsEssential 14
+log CHECK papyrus Actor IsEssential 14 is true
+log DO papyrus Actor GetNoBleedoutRecovery 14
+log CHECK papyrus Actor GetNoBleedoutRecovery 14 is true
+
+log -- loading the last save while connected
+log DO load last
+wait until 90 logged Finished loading, triggering visit cell
+wait 10
+log DO papyrus Actor IsEssential 14
+log CHECK papyrus Actor IsEssential 14 is true
+log DO papyrus Actor GetNoBleedoutRecovery 14
+log CHECK papyrus Actor GetNoBleedoutRecovery 14 is true
+
+log -- back to the rig's start
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
+log CHECK game alive
+log done
+stop
