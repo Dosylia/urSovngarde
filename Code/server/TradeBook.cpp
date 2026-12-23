@@ -599,9 +599,9 @@ TradeBook::Notices TradeBook::Decide(const uint32_t aTradeId, Trade& aTrade, con
     for (std::size_t i = 0; i < kSideCount; ++i)
     {
         Side& side = aTrade.Sides[i];
-        // A game that reported failing, or offered nothing, has nothing to give back; a silent one gives back whatever it took.
-        const bool cNothingToGiveBack = side.Step == SideStep::kFailedToTakeOut || side.Offer.IsEmpty();
-        if (aOutcome == Decision::kVoided && cNothingToGiveBack)
+        // A game that reported failing gave back what it took itself; a silent one gives back whatever it took.
+        // One that offered nothing is asked to give back too: its game holds the exchange from its take-out until a step lets it go.
+        if (aOutcome == Decision::kVoided && side.Step == SideStep::kFailedToTakeOut)
         {
             side.Step = SideStep::kApplied;
             continue;

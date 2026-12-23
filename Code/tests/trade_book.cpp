@@ -359,6 +359,24 @@ TEST_CASE("a game that could not take its offer out voids the exchange, and the 
     REQUIRE(Require(cVoided, Kind::kEnd, kPlayer2).Reason == TradeEnd::kFailed);
 }
 
+TEST_CASE("a voided exchange asks a game that offered nothing to give back too, so its game lets go of the exchange", "[trade]")
+{
+    TradeBook book = CountingBook();
+    const Notices cTakeOut = StartExchange(book, OfferOf(kGold, kHundredGold), TradeOffer{});
+    const uint64_t cToken2 = Require(cTakeOut, Kind::kHandOver, kPlayer2).Token;
+
+    const Notices cVoided = book.Report(kPlayer1, Require(cTakeOut, Kind::kHandOver, kPlayer1).Token, HandOverReport::kTakeOutFailed, kStartMs);
+
+    const Notice& cGiveBack = Require(cVoided, Kind::kHandOver, kPlayer2);
+    REQUIRE(cGiveBack.Step == HandOverStep::kGiveBack);
+    REQUIRE(cGiveBack.Token == cToken2);
+    REQUIRE(cGiveBack.OwnOffer.IsEmpty());
+    REQUIRE_FALSE(Find(cVoided, Kind::kHandOver, kPlayer1));
+
+    // Until that game reports it applied, a reconnect gets the step again.
+    REQUIRE(Require(book.Resume(cToken2, kPlayer2AfterReconnect), Kind::kHandOver, kPlayer2AfterReconnect).Step == HandOverStep::kGiveBack);
+}
+
 TEST_CASE("a game that never reports taking out counts as failed after the timeout, and a late report changes nothing", "[trade]")
 {
     TradeBook book = CountingBook();

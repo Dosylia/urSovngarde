@@ -284,7 +284,7 @@ SYNC = ['live-death-copy', 'live-death-protected', 'live-death-replay', 'live-lo
 
 # The trading set (--trade): every trade between the player and the bot, through the client's calls and through the trade window.
 # Not in the default suite until each is shown red on a build without trading. live-trade-loading leaves the player in an inn, so it is last.
-TRADE = ['live-trade-basic', 'live-trade-decline', 'live-trade-stale', 'live-trade-missing', 'live-trade-partner-fails',
+TRADE = ['live-trade-basic', 'live-trade-decline', 'live-trade-stale', 'live-trade-missing', 'live-trade-partner-fails', 'live-trade-gift-fails',
          'live-trade-equipped', 'live-trade-extra', 'live-trade-activate', 'live-trade-ask', 'live-trade-window', 'live-trade-window-close',
          'live-trade-expire', 'live-trade-server-restart', 'live-trade-loading']
 

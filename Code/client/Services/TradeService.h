@@ -86,7 +86,7 @@ struct TradeService
     void OfferFromPage(const std::string& acPicks) noexcept;
 
     /**
-     * Accept both offers as they stand now, or take the acceptance back; refused in combat.
+     * Accept both offers as they stand now, or take the acceptance back; refused in combat, and while the escrow still holds an earlier exchange.
      *
      * @param aConfirmed True to accept.
      */

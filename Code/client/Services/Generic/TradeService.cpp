@@ -197,7 +197,9 @@ void TradeService::OfferFromPage(const std::string& acPicks) noexcept
 }
 
 /**
- * Accept both offers as they stand now, or take the acceptance back; refused in combat.
+ * Accept both offers as they stand now, or take the acceptance back; refused in combat, and while the escrow still holds an earlier exchange.
+ * A held escrow refuses the new exchange's take-out, which voids a trade with an offer but not one without: the server counts an empty offer taken out at once.
+ * That player would then acknowledge the partner's items without adding them, so they are lost.
  *
  * @param aConfirmed True to accept.
  */
@@ -207,6 +209,12 @@ void TradeService::Confirm(const bool aConfirmed) noexcept
     if (aConfirmed && pPlayer && pPlayer->IsInCombat())
     {
         Utils::ShowModHudMessage("You cannot accept a trade in combat");
+        return;
+    }
+    if (aConfirmed && m_escrow.IsHolding())
+    {
+        spdlog::warn("Trade: accepting trade {} refused: the items of exchange {:X} are still held until its server says what became of them", m_tradeId, m_escrow.GetToken());
+        Utils::ShowModHudMessage("You cannot accept a trade until your last exchange is settled");
         return;
     }
 
@@ -437,6 +445,8 @@ void TradeService::AddSettledItems(const NotifyTradeHandOver& acStep) noexcept
         TradeItems::Give(*PlayerCharacter::Get(), *cSettled);
         spdlog::info("Trade: added {} entries for trade {}", cSettled->Entries.size(), acStep.TradeId);
     }
+    else if (acStep.Step == HandOverStep::kUnknown && m_escrow.IsHolding() && acStep.Token == m_escrow.GetToken())
+        spdlog::warn("Trade: exchange {:X} is unknown to this server, and it ran on another; its items stay held until that server answers", acStep.Token);
     if (acStep.Step != HandOverStep::kUnknown)
         SendStepReport(acStep.Token, HandOverReport::kApplied);
 }
