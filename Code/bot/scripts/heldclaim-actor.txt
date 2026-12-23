@@ -1,0 +1,26 @@
+# A member's game takes over a living NPC its player holds in a hand, from the leader's game; a plain claim on a living NPC stays the leader's.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Pair heldclaim
+#
+# The other side leads the party and owns a living NPC, Tolfdir's reference: pairs share a server, where one reference is one actor, and no other pair registers this one.
+# This side, a plain member, asks for it twice: plainly, which the server refuses to a member, and as held in its player's hand (RequestOwnershipClaim::Held), which it grants.
+# The game sends such a claim when HIGGS holds the NPC (live-npc-held), so that the other players see the hold from its bones.
+log heldclaim actor
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+ownership accept
+waitfor known ref:1C1A1 40
+wait 2
+log asking for the leader's living NPC plainly: refused to a member
+claim ref:1C1A1
+wait 3
+expect owned == 0
+wait 14
+log asking for it as held in this player's hand: granted
+claim ref:1C1A1 held
+waitfor owned == 1 10
+expect owned == 1
+wait 4
+log done
+stop

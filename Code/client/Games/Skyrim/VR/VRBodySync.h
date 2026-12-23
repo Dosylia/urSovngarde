@@ -2,6 +2,8 @@
 
 #include <Structs/VRPose.h>
 
+#include <chrono>
+
 struct Actor;
 struct PlayerCharacter;
 
@@ -127,6 +129,33 @@ bool LastLocalPose(PlayerCharacter* apPlayer, VRPose& aOutPose) noexcept;
 //! Upper body, and the legs when the skeleton has them.
 //! Returns false, leaving the pose empty, when the body has not moved since the last send.
 bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept;
+/**
+ * Read the pose of a living NPC this machine owns while one of this player's HIGGS hands holds it, so the other players see what the hand does to it.
+ * Upper body, and the legs when the skeleton has them; not where it stands, which its movement sends.
+ *
+ * @param apActor The NPC.
+ * @param aOutPose Set to its bones, relative to its 3D root.
+ * @return False, leaving the pose empty, when it has no humanoid skeleton.
+ */
+bool CaptureHeldPose(Actor* apActor, VRPose& aOutPose) noexcept;
+//! How long after a hand lets go of a living NPC its owner still sends its bones, while the body goes back to its animation.
+constexpr std::chrono::milliseconds cHeldPoseAfter{1000};
+/**
+ * Tell how long one of this player's HIGGS hands has held a living actor without letting go.
+ * Holds are read right before Havok's step, where HIGGS's grab can be read safely, and noted at the frame end, about every 30 ms.
+ *
+ * @param aFormId The actor.
+ * @return The time since the hand closed on it; zero when no hand of this player's holds it now.
+ */
+std::chrono::milliseconds HeldByThisPlayerFor(uint32_t aFormId) noexcept;
+/**
+ * Check whether one of this player's HIGGS hands holds a living actor now, or let go of it a short time ago.
+ *
+ * @param aFormId The actor.
+ * @param aAfter How long after the hand let go it still counts.
+ * @return True while held, and for aAfter after the hand let go.
+ */
+bool WasHeldByThisPlayerWithin(uint32_t aFormId, std::chrono::milliseconds aAfter) noexcept;
 //! Watch a dead body this client does not own for signs of being handled here.
 //! True once per grab, after a third of a second of motion; the caller then asks for the body so that this side sends it.
 //! acOwnerPosition is where the owner's updates put it: motion that follows those is the owner's, not a hand here.

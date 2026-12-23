@@ -1,0 +1,20 @@
+# The leading half of the heldclaim pair (see heldclaim-actor.txt).
+# It leads the party and owns a living NPC, which a plain claim from the member must not take and a held one must.
+log heldclaim watcher
+party lead
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+ownership accept
+log bringing a living NPC of mine
+npc 1C1A1
+waitfor owned == 1 30
+log the member asks for it plainly: still mine
+wait 14
+expect owned == 1
+log the member asks for it as held in its player's hand: now theirs
+waitfor owned == 0 20
+expect owned == 0
+wait 3
+log done
+stop

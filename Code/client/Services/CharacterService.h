@@ -49,6 +49,8 @@ struct PartyLeadChangedEvent;
 struct Actor;
 struct World;
 struct TransportService;
+struct RemoteComponent;
+struct InterpolationComponent;
 
 /**
  * @brief Handles actors and players.
@@ -62,7 +64,19 @@ struct CharacterService
 
     static void DeleteTempActor(const uint32_t aFormId) noexcept;
 
-    bool RequestOwnership(uint32_t aFormId, uint32_t aServerId, entt::entity aEntity, bool aKillingBlow = false) const noexcept;
+    // Why this game asks for an actor another game runs: the server has its own rule for each.
+    enum class ClaimReason : uint8_t
+    {
+        // The party leader's claim, the player's own follower, or a body a hand moves.
+        Ordinary,
+        // This player's killing blow on a protected NPC.
+        KillingBlow,
+        // A hand of this player holds the living NPC.
+        Held
+    };
+
+    // Asks the server for an actor another game runs; false when no request went out.
+    bool RequestOwnership(uint32_t aFormId, uint32_t aServerId, entt::entity aEntity, ClaimReason aReason = ClaimReason::Ordinary) const noexcept;
     // This player's killing blow on another player's protected NPC: asks for it, and kills it once it is this game's.
     void ClaimForKillingBlow(uint32_t aFormId) noexcept;
     // Revives a dead actor for every game: a copy here is asked for first, and revived once this game owns it.
@@ -250,6 +264,15 @@ private:
      * None is asked for right after an arrival: the server would grant it 10 s later, when the NPC may have got on a ride.
      */
     void RunLeaderClaims() const noexcept;
+    /**
+     * Ask for a living NPC another game runs once one of this player's HIGGS hands has held it for a moment, so that this game sends what the hand does to it.
+     *
+     * @param aEntity The NPC's entity.
+     * @param apActor The NPC.
+     * @param acRemote Its remote component.
+     * @param acInterpolation Its playback of its owner's reports, with the bones its owner sends.
+     */
+    void AskForHeldNpc(entt::entity aEntity, Actor* apActor, const RemoteComponent& acRemote, const InterpolationComponent& acInterpolation) const noexcept;
     // Tells the server who became, or stopped being, this player's follower.
     void RunFollowerReports() const noexcept;
     // Announces references that a stand-in stopped hiding, which discovery may not find again.

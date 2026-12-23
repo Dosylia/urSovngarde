@@ -69,6 +69,15 @@ void NoteReplayedIdle(uint32_t aFormId, const char* acpEvent) noexcept;
  * @param apInterpolation Its copy's movement, for its owner's last speed; null when it has none.
  */
 void NoteGainedInFurniture(Actor* apActor, const InterpolationComponent* apInterpolation) noexcept;
+
+/**
+ * Check whether an NPC sits in its furniture by its graph alone: its graph is animation-driven while the game has no sit state.
+ * A copy sent to a game late sits so, put straight into the idle its owner last reported.
+ *
+ * @param apActor The NPC.
+ * @return True when its graph holds a furniture's idle the game does not know of.
+ */
+bool SitsByGraphAlone(Actor* apActor) noexcept;
 //! Each frame: the stops, resets and readings that are due.
 void Run(World& aWorld) noexcept;
 } // namespace Takeover

@@ -3980,8 +3980,9 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
 
     // Stop going where the host goes. A bot follows the host through every load door, which is what most tests
     // want; the ones about what is left behind when a player walks away need somebody to stay behind.
-    // "claim ref:<hex> [follower]": ask the server for the actor of that reference, as a game asks for an actor it has
-    // loaded (a party leader's claim) or for its own follower (RequestOwnershipClaim::Follower).
+    // "claim ref:<hex> [follower|held]": ask the server for the actor of that reference, as a game asks for an actor it has
+    // loaded (a party leader's claim), for its own follower (RequestOwnershipClaim::Follower), or for a living NPC its player
+    // holds in a hand (RequestOwnershipClaim::Held).
     // "claim captured": ask for the actor the last "capture" recorded, so "replay npc" can play the recording onto the game's copy.
     if (name == "claim" && !args.empty() && args[0] == "captured")
     {
@@ -4014,9 +4015,10 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.ServerId = pFound->ServerId;
         request.ExpectedOwnershipEpoch = pFound->OwnershipEpoch;
         request.Follower = args.size() > 1 && args[1] == "follower";
+        request.Held = args.size() > 1 && args[1] == "held";
         SendMsg(request);
         spdlog::info("[script] claimed actor {:X} (reference {:X}) at epoch {}{}", request.ServerId, pFound->Ref.BaseId & 0x00FFFFFF, request.ExpectedOwnershipEpoch,
-                     request.Follower ? " as our follower" : "");
+                     request.Follower ? " as our follower" : request.Held ? " as held in our player's hand" : "");
         return true;
     }
 

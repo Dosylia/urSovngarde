@@ -60,6 +60,16 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
 
+- [ ] **A living NPC held with HIGGS is now seen by the other player (T-164). New, rig-tested, not seen in play. A protocol change: every player and the server need the new build.**
+  Player 2 grabs a living NPC that stands near player 1 by an arm or the head, holds it for a few seconds and moves the hand; on player 1's screen the arm or the head follows that hand. Then player 1 grabs one.
+  In the holder's log: `HeldActor: <form> (<name>) is in this player's right hand`, `HeldActor: NPC <form> (server id <id>) is held here; asking for it`, `Gained ownership of actor <id> (form <form>)`, `VRBodySync: NPC <form> is held here, sending its bones to the other players`.
+  In the other player's log: `VRBodySync: posing NPC <form> from its owner's bones (a hand holds it over there)`.
+  Not handed over: the holder's log says why (`left to its owner`), or the server's log says `Rejected claim of an NPC in a player's hand`.
+  How long HIGGS holds a standing NPC is not known yet: `HeldActor: <form> is out of this player's hands after <ms> ms` says.
+  Then player 2 grabs an enemy in a fight: it is handed over the same way, and fights on in both games after the hand lets go.
+  Then player 2 grabs an NPC sitting on a bench or chair: it stays seated in both games, and the holder's log says `it sits or lies in furniture, which a takeover could make it leave; left to its owner`.
+  The rig held only knocked-down NPCs, and its HIGGS let go of them after about a second.
+  Two TEMPORARY lines in the holder's and the other player's log: `HeldActor: TEMPORARY the slowest of <n> looks with actors near took <ms> ms` should stay well under 1 ms in towns and inns, and `HeldActor: TEMPORARY this game gave back the last reference to <n> bodies (the last of <form>), <m> of them still in a world` must never show an m above 0.
 - [ ] **A left-handed player's sword jumped to their copy's right hand once they stood still. Fixed, rig-tested, not seen in play.**
   Whether a weapon's grip could be reached was measured from the skeleton's attach node, which a left-handed sword shares with the shield, and the game's animation can move it far from the hand (52 units on the rig).
   It is measured from the hand now.
@@ -1670,21 +1680,28 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 - [!] **A flying dragon whose owner goes silent is kept with that owner and hangs in the air** instead of being handed over and falling (server, `HandOffAbandonedActors`, 2026-12-10).
       Bot pair `dragonquiet` green, red without the change; not yet seen in play. Server log: `Handoff: dragon X flying in silent player Y's game stays theirs until they are back`.
       Still open: an owner whose game unloads a flying dragon (gone far away) gives it up, and it falls in the next owner's game; keeping it flying there needs flight carried with the hand-over.
-- [!] **Handling a living NPC the other game runs: send the pull** (decided 2026-10-10: the grabber's game sends the
-      pull to the game that runs the NPC, which applies it). Needs a safe way to tell when a HIGGS hand holds a copy:
-      the `HandHold` diagnostic read Havok constraints under the world lock from a game thread, corrupted contacts
-      (rig crash at `SkyrimVR+0xa10860`) and was removed. A redo should read them inside the physics step. The rig
-      cannot make a HIGGS grab: DevBench answers the controller state itself, so its buttons never reach HIGGS.
+- [!] **A living NPC in a HIGGS hand, seen by the other players** (T-164; the owner chose on 2026-12-22 that the holding game takes the NPC over, instead of sending the pull).
+      The holding game picks the actors near the player and their bodies at the frame end (`FindHeldActors`), reads HIGGS's constraints on them right before the physics step (`ReadHoldsBeforeStep`), and asks for an NPC another game runs once a hand has held it for 300 ms.
+      The claim carries the new `Held` flag of `RequestOwnershipClaim` (protocol `8e297a1c`): the server gives the NPC to the holder at once, leader or not, as it gives a dragged body.
+      The holder's game then sends the NPC's bones while the hand holds it and 1 s after; the other games pose their copy from them.
+      Left with its owner, so only the holder sees the hold: a temporary NPC (the server keeps a living one with its owner), a mount, another player's follower, a flying dragon.
+      Also an NPC seated or in bed, or on a ride (a cart's seat, a moving horse), as the leader's claim waits for those: taken over there, it would lose its seat, or the cart would stop.
+      After the hold the NPC stays with the holder's game, as a body a hand moved does; the leader's game takes it back only when it finds the NPC anew (a load, the leader coming back).
+      Any player in reach can take a living NPC so, in a party or not, as with bodies.
+      Rig on MGO: bot pair `heldclaim` red on the build before and green; `live-npc-held` ok (a knocked-down NPC, as HIGGS's script grab takes no standing one).
+      Rig on FUS, build 0a00c23 (2026-12-23): `live-npc-held`, `live-protected-kill` and `live-leader-claim-near` ok.
+      After a review, build dcc02b7 (2026-12-23, rig on FUS): `live-npc-held` and `live-leader-claim-near` ok; `live-takeover-replayed-idle` invalid as on 2026-12-21 (no nearness claim; the seat watch freed Tolfdir at the late gain).
+      After a second review, build f35d197 (2026-12-23, rig on FUS): the look keeps each body's node too, reads the Havok body from its wrapper in the step, and keeps the bhkWorld it found. `live-npc-held` ok (now with Tolfdir disabled while his bodies are kept), `live-leader-claim-near` ok.
+      TEMPORARY in that build, to remove once a play session answers them: the slowest look of every 30 s (rig: at most 0.135 ms), and whether this game ever gives back the last reference to a body still in a world (rig: the line never came, the game still held the bodies); a body kept in its world after its NPC's 3D went could lead contact code to a freed node.
+      A rig run with Tolfdir kept 60 units from the player through two loading screens (a travel and back): the game lived, each look under 0.2 ms.
+      `live-follower` fails on `C:\Fus_new`: Lydia (A2C94) is disabled in that testing save, so the client never sees her; not this change.
+      The two-game test `two-games-bugs.py held` could not run: the second game's HIGGS lets go at once (it runs as an overlay), so no game showed the other's hold yet.
+      Not seen in play; an NPC held standing only play can show (the play check is in the next-session list).
 - [!] **Grabbing the other player: a buzz on the grabbed hand** (decided 2026-10-10, no stagger). A `GrabRequest` from
       the grabber's game, passed on by the server as `NotifyGrab`, pulses that hand (`VRHaptics::Pulse`, like
-      `PulseClashHaptics`); a protocol change. Waits on the same grab detection.
-- Checked 2026-10-24 for both items: Cydaphex's port does not detect a HIGGS hold either. Its NPC "hand claim" takes
-  the NPC over when a hand comes into reach, a flag in the ownership claim's epoch with a server rule, so PLANCK and
-  HIGGS grab it on the grabbing PC. That is the "hand claim" route under "Interesting things to add".
-  A detection with no Havok read, for the owner to decide on: a grip held (the controllers' state, as
-  `VRHaptics::GripsHeld` reads it) with that hand within a few units of the copy's body (`NearestHandToBody`, nodes on
-  the main thread). It reads the player's intent rather than HIGGS's hold: a copy without physics bodies here could
-  never be held by HIGGS anyway. The rig's controllers can do both (`DO hold`, `DO grip both`).
+      `PulseClashHaptics`); a protocol change. The hold detection of T-164 (`FindHeldActors`) could tell it; it skips player copies today.
+- Checked 2026-10-24: another VR port detects no HIGGS hold either; its NPC "hand claim" takes the NPC over when a hand
+  comes into reach, so PLANCK and HIGGS act on it in the grabbing game. That is the route under "Interesting things to add".
 - [ ] **Your body pushing loose items** (decided 2026-10-12: the walker's game owns a pushed item). Since 2026-10-12 the
       other game no longer sends a move that starts next to a player's copy, so a walked-into item stays put on both
       sides. To do: collision bodies on the local player's legs and torso (as the weapon bodies are made) so the
@@ -1694,9 +1711,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
         teleporting it. Aims at our slow corpse placement (20-47 ms a move) and flung corpses. 1-2 days.
       - Held objects: drawn from the carrier's hand, and the server gives the object one owner. Aims at "held objects
         flicker". 2-3 days, protocol change.
-      - NPC "hand claim": reach a living NPC and your game takes it over, to grab and shove it. Another route to the
-        NPC pull and the grab buzz above; it replaces the design decided on 10-10, so it is the owner's choice.
-        Protocol change, risky around ownership changes.
+      - NPC "hand claim": reach a living NPC and your game takes it over, before any grab. Since T-164 a hold takes it
+        over; a claim on reach would add PLANCK's shoves and touches. Protocol change, risky around ownership changes.
       - Holsters shown on the other player: we have none. 3-5 days, protocol change.
       - Cheap: mouth movement from the voice audio we already receive; skin colour on player copies, which we never
         set (maybe the "white skin" half of the orc report).

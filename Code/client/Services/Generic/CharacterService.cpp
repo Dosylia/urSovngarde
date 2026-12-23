@@ -1392,7 +1392,11 @@ void CharacterService::ReconcileActorData(
         m_weaponDrawUpdates[apActor->formID] = {acActorData.IsWeaponDrawn};
 }
 
-bool CharacterService::RequestOwnership(const uint32_t aFormId, const uint32_t aServerId, const entt::entity aEntity, const bool aKillingBlow) const noexcept
+/**
+ * Ask the server for an actor another game runs, at the ownership epoch this game knows; the reason picks the server's rule.
+ * False when no request went out: the actor is not loaded, is a player or a player's summon, or is not a copy here.
+ */
+bool CharacterService::RequestOwnership(const uint32_t aFormId, const uint32_t aServerId, const entt::entity aEntity, const ClaimReason aReason) const noexcept
 {
     Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId));
     if (!pActor)
@@ -1424,7 +1428,8 @@ bool CharacterService::RequestOwnership(const uint32_t aFormId, const uint32_t a
     // The server lets a player claim their own follower whoever leads the party (see CanClaimOwnership).
     // A body is nobody's follower: it goes by the rules for bodies, flag or no flag.
     request.Follower = pActor->IsPlayerFollower() && !pActor->IsDead();
-    request.KillingBlow = aKillingBlow;
+    request.KillingBlow = aReason == ClaimReason::KillingBlow;
+    request.Held = aReason == ClaimReason::Held;
 
     if (!m_transport.Send(request))
         return false;
@@ -1446,7 +1451,7 @@ void CharacterService::ClaimForKillingBlow(const uint32_t aFormId) noexcept
     if (const auto pending = m_killingBlows.find(cServerId); pending != m_killingBlows.end() && cNow < pending->second)
         return;
 
-    if (!RequestOwnership(aFormId, cServerId, *cActorEntity, true))
+    if (!RequestOwnership(aFormId, cServerId, *cActorEntity, ClaimReason::KillingBlow))
         return;
     m_killingBlows[cServerId] = cNow + cKillWithin;
     spdlog::info("KillingBlow: {:X} (server id {:X}) is protected, so its owner's game cannot let this player kill it; asked for it, to kill it here", aFormId, cServerId);
@@ -4967,7 +4972,8 @@ void CharacterService::RunLocalUpdates() const noexcept
     // They go first: the movement after them can then come in any order.
     RequestActionEvents actionsMessage;
 
-    // Who moves this time: the player, mounts and actors in combat at each send, the others ten times a second.
+    // Who moves this time: the player, mounts, actors in combat and an NPC in this player's hands at each send, the others ten times a second.
+    // A held NPC goes at each send so that the others see the hand's pull as smoothly as the hand itself.
     struct Mover
     {
         uint32_t ServerId;
@@ -4989,7 +4995,8 @@ void CharacterService::RunLocalUpdates() const noexcept
 
         AnimationSystem::SerializeActions(actionsMessage, localComponent, animationComponent);
 
-        if (!fullSnapshot && formIdComponent.Id != 0x14 && !pActor->IsMount() && !pActor->IsInCombat())
+        if (!fullSnapshot && formIdComponent.Id != 0x14 && !pActor->IsMount() && !pActor->IsInCombat() &&
+            !VRBodySync::WasHeldByThisPlayerWithin(formIdComponent.Id, VRBodySync::cHeldPoseAfter))
             continue;
 
         // The player first: the first message of a frame starts a packet, and each one after may fall across two.
@@ -5369,6 +5376,67 @@ void CharacterService::LayDownStandingBodies() noexcept
 #endif
 
 /**
+ * Find why a living NPC in this player's hand stays with the game that runs it, so that only this player sees the hold.
+ *
+ * @param apActor The NPC, another game's.
+ * @param acInterpolation Its playback of its owner's reports, with the bones its owner sends.
+ * @return The reason, for the log line; null when it may be asked for.
+ */
+static const char* WhyHeldNpcStaysWithOwner(Actor* apActor, const InterpolationComponent& acInterpolation) noexcept
+{
+    if (acInterpolation.InterpolatedVRPose.HasData)
+        return "its owner sends its bones, as a hand moves it there too";
+    if (apActor->IsTemporary())
+        return "the server leaves a temporary actor with its owner while it lives";
+    if (apActor->IsMount())
+        return "a mount goes with its rider";
+    // Taken over on a ride, it loses its seat and a cart horse stops, as for the leader's claim.
+    if (RideAtOwner(apActor, &acInterpolation, false) != RiderClaimRule::Ride::None)
+        return "it rides, or draws a cart, in its owner's game, which a takeover would end";
+    // Taken over in its seat or bed, an NPC can lose it to this game's AI, or be sent the furniture's exit (Takeover::NoteGainedInFurniture).
+    if (apActor->actorState.SitSleepState() != RiderClaimRule::kOnItsFeet || Takeover::SitsByGraphAlone(apActor))
+        return "it sits or lies in furniture, which a takeover could make it leave";
+    return nullptr;
+}
+
+/**
+ * Ask for a living NPC another game runs once one of this player's HIGGS hands has held it for a moment, as a body in a hand is asked for.
+ * Only the game that runs an NPC sends its bones, so the others see what the hand does to it once this game runs it.
+ * Once per hold, and not when it stays with its owner (WhyHeldNpcStaysWithOwner).
+ *
+ * @param aEntity The NPC's entity.
+ * @param apActor The NPC.
+ * @param acRemote Its remote component.
+ * @param acInterpolation Its playback of its owner's reports, with the bones its owner sends.
+ */
+void CharacterService::AskForHeldNpc(const entt::entity aEntity, Actor* apActor, const RemoteComponent& acRemote, const InterpolationComponent& acInterpolation) const noexcept
+{
+    // Held a third of a second, as for a body, so that a hand passing through does not ask.
+    constexpr auto cHeldBeforeAsking = 300ms;
+    // The NPCs asked about in the hold going on now; a hold that ended is forgotten, so the next one asks again.
+    static std::unordered_set<uint32_t> s_askedThisHold;
+
+    const auto cHeldFor = VRBodySync::HeldByThisPlayerFor(apActor->formID);
+    if (cHeldFor == 0ms)
+    {
+        s_askedThisHold.erase(apActor->formID);
+        return;
+    }
+    if (cHeldFor < cHeldBeforeAsking || apActor->IsDead() || !s_askedThisHold.insert(apActor->formID).second)
+        return;
+
+    if (const char* pStaysBecause = WhyHeldNpcStaysWithOwner(apActor, acInterpolation))
+    {
+        spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here, but {}; left to its owner, and only this player sees the hold", apActor->formID, acRemote.Id,
+                     pStaysBecause);
+        return;
+    }
+    spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here; asking for it, so that this side sends its bones", apActor->formID, acRemote.Id);
+    if (!RequestOwnership(apActor->formID, acRemote.Id, aEntity, ClaimReason::Held))
+        spdlog::info("HeldActor: NPC {:X}: not asked after all (ownership epoch {} known here)", apActor->formID, acRemote.OwnershipEpoch);
+}
+
+/**
  * Run the copies of other games' characters: their places, actions and faces, and the 3D step of the ones whose 3D just came.
  * The 3D step gives a copy its inventory, factions and life as in its owner's game, and clears its wait for that step (ActorExtension::AwaitingFirst3D).
  */
@@ -5410,6 +5478,9 @@ void CharacterService::RunRemoteUpdates() noexcept
             if (!RequestOwnership(pFormIdComponent->Id, remoteComponent.Id, entity))
                 spdlog::info("Body {:X}: not asked after all (ownership epoch {} known here)", pFormIdComponent->Id, remoteComponent.OwnershipEpoch);
         }
+        // A living NPC in one of this player's hands is asked for too, for the same reason.
+        if (pActor && pFormIdComponent)
+            AskForHeldNpc(entity, pActor, interpolatedEntities.get<RemoteComponent>(entity), interpolationComponent);
 #endif
     }
 

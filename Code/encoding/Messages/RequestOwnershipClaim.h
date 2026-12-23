@@ -19,7 +19,7 @@ struct RequestOwnershipClaim final : ClientMessage
     bool operator==(const RequestOwnershipClaim& achRhs) const noexcept
     {
         return ServerId == achRhs.ServerId && ExpectedOwnershipEpoch == achRhs.ExpectedOwnershipEpoch && Follower == achRhs.Follower && KillingBlow == achRhs.KillingBlow &&
-               GetOpcode() == achRhs.GetOpcode();
+               Held == achRhs.Held && GetOpcode() == achRhs.GetOpcode();
     }
 
     uint32_t ServerId{};
@@ -29,4 +29,6 @@ struct RequestOwnershipClaim final : ClientMessage
     //! The claimant's player landed a killing blow on this protected NPC: it goes to the claimant, leader or not, whose game kills it.
     //! The game lets only its own player kill a protected NPC, so only the killer's game can.
     bool KillingBlow{};
+    //! The claimant's player holds this living NPC in a hand: it goes to the claimant, leader or not, whose game then sends its bones.
+    bool Held{};
 };

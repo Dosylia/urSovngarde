@@ -35,6 +35,8 @@ ANCHOR_LOG = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
 OLD_ORC, BANDIT_MELEE, BANDIT_TANK, MAGE = '62128', 'F62D7', 'F62D9', '753CB'
 # Ralof, a reference of the save (not a base to place): a game keeps the same actor for him across a reconnect.
 RALOF = '0x0002BF9E'
+# Tolfdir, another such reference, who stands in the College when not moved.
+TOLFDIR = '0x0001C1A1'
 ITEM = '12EB7'
 FIREBOLT, SPARKS = '12FD0', '2DD2A'
 MISTWATCH, WINDHELM = 'Tamriel 34 -9', 'Tamriel 33 6'
@@ -1174,6 +1176,79 @@ def t_rejoin_walk(r, n):
     r.a.set_ai(True)
 
 
+def head_of(game, form):
+    """Where that actor's head is drawn in this game, or None when the game cannot say."""
+    try:
+        at = [game.papyrus('NetImmerse', 'GetNodeWorldPosition' + axis, None, [{'form': form}, 'NPC Head [Head]', False]) for axis in 'XYZ']
+    except Exception:
+        return None
+    return at if all(isinstance(v, (int, float)) for v in at) else None
+
+
+def heads_apart(r, form):
+    """How far apart the two games draw that actor's head, in units, or None."""
+    one, two = head_of(r.a, form), head_of(r.b, form)
+    return round(math.dist(one, two)) if one and two else None
+
+
+def t_held(r, n):
+    """T-164: a living NPC the first game runs, held in the second player's HIGGS hand, as the first player sees it.
+    The first game leads and runs Tolfdir, a reference of the save: the server leaves a placed (temporary) NPC with its owner while it lives.
+    The second knocks him over in its own game and takes him with the right hand, as HIGGS's script grab takes no standing NPC.
+    Its game must ask for him with the hold, get him although it does not lead, and send his bones, so that both games draw his head in one place.
+    The note says PASS or FAIL for each step."""
+    form = TOLFDIR
+    for g in (r.a, r.b):
+        g.tough()
+    r.both_at(gap=150)
+    offsets = {g.label: g.log_size() for g in (r.a, r.b)}
+    r.a.papyrus('ObjectReference', 'MoveTo', form, [{'form': play.PLAYER_FORM}, 75.0, 120.0, 0.0, False])
+    time.sleep(10)
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in r.a.sids.items() if f == form), None)
+    copied = r.b.lines_since(offsets['second'], r'New entity remotely managed, form id: %X,' % int(form, 16))
+    if not sid or not copied:
+        n.append('NOT RUN: the first game does not run Tolfdir (server id %s), or the second has no copy of him (%s)' % (sid, copied[-1:]))
+        return
+    n.append('Tolfdir (server id %s) run by the first game; heads apart before: %s' % (sid, heads_apart(r, form)))
+    r.b.papyrus('ObjectReference', 'PushActorAway', play.PLAYER_FORM, [{'form': form}, 2.0])
+    time.sleep(1)
+    r.b.papyrus('HiggsVR', 'GrabObject', None, [{'form': form}, False])
+    held = None
+    for _ in range(20):
+        time.sleep(0.25)
+        held = r.b.papyrus('HiggsVR', 'GetGrabbedObject', None, [False])
+        if isinstance(held, dict) and int(held.get('formId', '0'), 16) == int(form, 16):
+            break
+    if not (isinstance(held, dict) and int(held.get('formId', '0'), 16) == int(form, 16)):
+        n.append("NOT RUN: the second player's hand does not hold him (%s)" % held)
+        return
+    samples = []
+    for _ in range(6):
+        time.sleep(1)
+        still = r.b.papyrus('HiggsVR', 'GetGrabbedObject', None, [False])
+        samples.append((heads_apart(r, form), isinstance(still, dict)))
+    n.append('while held, each second: heads apart, still held: %s' % samples)
+    steps = (('second', 'its hand holds him', r"HeldActor: 1C1A1 \(.*\) is in this player's (left|right) hand"),
+             ('second', 'it asks for him', r'HeldActor: NPC 1C1A1 \(server id %s\) is held here; asking for it' % sid),
+             ('second', 'it gets him', r'Gained ownership of actor %s \(form 1C1A1\)' % sid),
+             ('second', 'it sends his bones', r'VRBodySync: (NPC|body) 1C1A1 is (held|being moved) here, sending its bones'),
+             ('first', 'it gives him up', r'Actor %s is now owned by player' % sid))
+    for label, what, pattern in steps:
+        game = r.a if label == 'first' else r.b
+        found = game.lines_since(offsets[label], pattern)
+        n.append('%s: the %s game: %s%s' % ('PASS' if found else 'FAIL', label, what, (': ' + found[0][-160:]) if found else ''))
+    held_apart = [apart for apart, still in samples[2:] if still and apart is not None]
+    n.append('%s: while held after the hand-over, his head is drawn at most %s units apart (wanted 40 or less)' % ('PASS' if held_apart and max(held_apart) <= 40 else 'FAIL', max(held_apart) if held_apart else None))
+    r.b.papyrus('HiggsVR', 'DisableHand', None, [False])
+    time.sleep(0.5)
+    r.b.papyrus('HiggsVR', 'EnableHand', None, [False])
+    time.sleep(6)
+    n.append('6 s after letting go: heads apart %s; the second game: %s' % (heads_apart(r, form), [x[-120:] for x in r.b.lines_since(offsets['second'], r'HeldActor: 1C1A1 is out of')][-1:]))
+    r.picture(r.a, 'held-after', r.a.p.position())
+
+
 def t_sword_pause(r, n):
     """2026-11-15 Companions: one game sat paused in its journal while the other player drew a sword, and the paused game never showed it.
     The watcher pauses, the drawer draws, the watcher runs again: its copy of the drawer should hold the sword out."""
@@ -1211,7 +1286,7 @@ def t_sword_pause(r, n):
     call(drawer, 'SheatheWeapon')
 
 
-TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'rejoin-walk': t_rejoin_walk}
+TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
 
 
 def game_ids():

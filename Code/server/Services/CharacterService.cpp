@@ -641,6 +641,14 @@ void CharacterService::OnOwnershipClaimRequest(const PacketEvent<RequestOwnershi
         return;
     }
 
+    // A living NPC in a player's hand goes at once to that player's game, leader or not, so that its bones come from the hand that moves it.
+    if (message.Held)
+    {
+        if (CanClaimOwnership(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch, OwnershipTransferReason::HeldInHand))
+            TransferOwnership(acMessage.pPlayer, cEntity, OwnershipTransferReason::HeldInHand);
+        return;
+    }
+
     if (!CanClaimOwnership(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch, OwnershipTransferReason::LeaderClaim))
         return;
 
@@ -1334,6 +1342,8 @@ const char* CharacterService::GetOwnershipTransferReasonName(const OwnershipTran
         return "owner became unavailable";
     case OwnershipTransferReason::KillingBlow:
         return "killing blow on a protected NPC";
+    case OwnershipTransferReason::HeldInHand:
+        return "claim of an NPC in a player's hand";
     }
 
     return "unknown reason";
@@ -1404,6 +1414,11 @@ bool CharacterService::CanClaimOwnership(Player* apPlayer, const entt::entity aE
     // A dead body goes to whoever grabs it, party or not, since only the owner sends its bones.
     // The epoch check above settles two players grabbing at once.
     if (characterComponent.IsDead())
+        return true;
+
+    // A living NPC in a player's hand goes to that player's game, party or not, as a body does.
+    // The epoch check above settles two hands taking it at once.
+    if (aReason == OwnershipTransferReason::HeldInHand)
         return true;
 
     auto& partyService = m_world.GetPartyService();

@@ -33,6 +33,7 @@
 #include <Components/BGSBipedObjectForm.h>
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESObjectARMO.h>
+#include <Forms/TESNPC.h>
 #include <NetImmerse/NiNode.h>
 #include <NetImmerse/NiTransform.h>
 #include <NetImmerse/NiGlm.h>
@@ -44,6 +45,7 @@
 #include <Helpers/PerfScope.h>
 #include <Helpers/ReadableMemory.h>
 #include <Helpers/FiniteVector.h>
+#include <Helpers/Throttle.h>
 #ifndef SKYRIMVR
 #include <Camera/CameraView.h>
 #endif
@@ -2190,13 +2192,19 @@ uint8_t* HavokBodyOf(void* apNode) noexcept
     return pHavok;
 }
 
-// The same for a node known to be alive (a rig node checked by vtable every frame, or a referenced weapon node).
+// The bhkRigidBody of a node known to be alive (a rig node checked by vtable every frame, or a referenced weapon node).
 // It skips IsReadable, a VirtualQuery that costs milliseconds per call here and is far too slow for these per-frame paths.
 // A live node holds its collision object, which holds its body.
-uint8_t* HavokBodyOfLive(void* apNode) noexcept
+void* BhkBodyOfLive(void* apNode) noexcept
 {
     void* pCollision = apNode ? At<void*>(apNode, kCollisionObjectOffset) : nullptr;
-    void* pBody = pCollision ? At<void*>(pCollision, kCollisionBodyOffset) : nullptr;
+    return pCollision ? At<void*>(pCollision, kCollisionBodyOffset) : nullptr;
+}
+
+// The Havok body of such a node, through its bhkRigidBody.
+uint8_t* HavokBodyOfLive(void* apNode) noexcept
+{
+    void* pBody = BhkBodyOfLive(apNode);
     return pBody ? At<uint8_t*>(pBody, kHavokBodyOffset) : nullptr;
 }
 
@@ -2336,7 +2344,7 @@ bool IsHiggsBody(const uint8_t* apBody) noexcept
 }
 
 // The HIGGS body holding a dynamic body through a constraint between the two (HIGGS's physics grab), or null.
-// Called inside Havok's step, where constraints are not added or removed.
+// Called inside Havok's step, or under the world's lock: constraints are not added or removed then.
 // Layouts from CommonLibVR-NG (hkpEntity, hkpConstraintInstance, hkConstraintInternal).
 const uint8_t* HiggsBodyHolding(const uint8_t* apBody) noexcept
 {
@@ -3019,10 +3027,358 @@ void DriveWeaponBodiesBeforeStep(void* apHkpWorld, const float aSeconds) noexcep
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Living actors in this player's HIGGS hands, so that the others see what a hand does to them.
+// HIGGS holds what it grabs with a constraint between one of its hand bodies and the grabbed body (HiggsBodyHolding).
+// The constraints are read right before Havok's step, under the world lock, as the weapon bodies are driven there.
+// Read from a game thread instead, they once corrupted Havok's contacts and crashed the game.
+// The actors near the player and their bodies are picked at the frame end on the game's main thread, and a reference keeps each body alive for the step.
+
+// When one of this player's hands closed on an actor, and when one was last seen holding it.
+struct ActorHold
+{
+    std::chrono::steady_clock::time_point Since{};
+    std::chrono::steady_clock::time_point SeenAt{};
+    bool LetGoSaid = false;
+};
+// Written at the frame end and read by the game's services on other threads, so behind a lock of its own.
+std::mutex s_holdsLock;
+std::unordered_map<uint32_t, ActorHold> s_holds;
+// Holds are looked for this often.
+constexpr auto cHoldLookEvery = std::chrono::milliseconds(30);
+// A hold not seen again within this has ended; a look is skipped while another thread has the world.
+constexpr auto cHoldGap = std::chrono::milliseconds(250);
+// No hand of the player's reaches the body of an actor farther than this from the player.
+constexpr float cHoldReach = 300.f;
+// The most actors near the player looked at in one look.
+constexpr size_t cHoldCandidates = 16;
+// The most of their bodies looked at in one look: a humanoid's ragdoll has about twenty.
+constexpr size_t cHoldBodies = 512;
+
+// An actor a hand of this player's was seen holding at a look.
+struct SeenHold
+{
+    uint32_t FormId = 0;
+    glm::vec3 HandBody{}; // where the HIGGS body holding it is, in game units
+};
+
+// One body of an actor near the player, kept alive with its node by a reference on each until the next look's bodies replace it.
+// The node too, as for the weapon bodies: Havok's contact code goes from a body still in its world to its node.
+struct HoldBody
+{
+    uint32_t FormId = 0;
+    void* pNode = nullptr;
+    void* pWrapper = nullptr; // the node's bhkRigidBody, which holds the Havok body
+};
+
+// What the frame end gives Havok's step to look at, and what the step saw there.
+// The step takes it only under the world's lock; the frame end never holds it while it waits for that lock.
+struct HoldLook
+{
+    std::vector<HoldBody> Bodies;
+    void* pHkpWorld = nullptr; // the world the bodies are in
+    void* pBhkWorld = nullptr; // its bhkWorld, checked by its class at the frame end (CachedBhkWorldOf)
+    std::array<SeenHold, cHoldCandidates> Seen{};
+    size_t SeenCount = 0;
+    bool Answered = false; // the step has looked at these bodies, or there were none to look at
+};
+std::mutex s_holdLookLock;
+HoldLook s_holdLook;
+
+/**
+ * Find which of this player's hands is nearer a point, as every HIGGS body belongs to one of the two.
+ *
+ * @param acAt The point, in game units.
+ * @param aDistance Set to how far that hand is from it; left as it was when neither hand is found.
+ * @return 0 left, 1 right, 2 when neither hand can be found.
+ */
+uint8_t NearerLocalHand(const glm::vec3& acAt, float& aDistance) noexcept
+{
+    uint8_t nearer = 2;
+    float nearest = std::numeric_limits<float>::max();
+    for (uint8_t side = 0; side < 2; ++side)
+    {
+        glm::vec3 hand{};
+        if (!VRBodySync::LocalHandPosition(side, hand))
+            continue;
+        const float cDistance = glm::length(hand - acAt);
+        if (cDistance < nearest)
+        {
+            nearest = cDistance;
+            nearer = side;
+        }
+    }
+    if (nearer != 2)
+        aDistance = nearest;
+    return nearer;
+}
+
+/**
+ * Check whether an actor could be in one of this player's HIGGS hands, so that its bodies are worth reading.
+ *
+ * @param apActor The actor, or null.
+ * @param apPlayer The local player.
+ * @return True for a living actor with 3D within cHoldReach of the player, neither the player nor another player's copy.
+ */
+bool CouldBeHeld(Actor* apActor, PlayerCharacter* apPlayer) noexcept
+{
+    // Its own state, not Actor::IsDead: that goes through a Papyrus native, which the first frames can reach before the game has recorded any.
+    if (!apActor || apActor == apPlayer || apActor->actorState.IsDeadOrDying() || !apActor->GetNiNode())
+        return false;
+    const ActorExtension* pExtension = apActor->GetExtension();
+    if (!pExtension || pExtension->IsRemotePlayer())
+        return false;
+    return glm::distance(glm::vec3(apActor->position), glm::vec3(apPlayer->position)) <= cHoldReach;
+}
+
+/**
+ * Collect the Havok bodies of an actor near the player that are in a world, each kept alive with its node by a reference on both.
+ * On the game's main thread, where the actor's 3D is changed.
+ *
+ * @param apActor The actor, with 3D.
+ * @param aBodies Where its bodies are added, up to cHoldBodies in all.
+ * @param apHkpWorld Set to the world of the first body added, when still null.
+ */
+void CollectHoldBodies(Actor* apActor, std::vector<HoldBody>& aBodies, void*& apHkpWorld) noexcept
+{
+    // A live tree: only null checks, as PlaceCorpse walks it.
+    VisitTree(apActor->GetNiNode(), 1024,
+              [&](void*, void* apNode)
+              {
+                  void* pWrapper = apNode ? BhkBodyOfLive(apNode) : nullptr;
+                  uint8_t* pHavok = pWrapper ? At<uint8_t*>(pWrapper, kHavokBodyOffset) : nullptr;
+                  void* pWorld = pHavok ? At<void*>(pHavok, kHkWorldOffset) : nullptr;
+                  if (!pWorld)
+                      return true;
+                  if (!apHkpWorld)
+                      apHkpWorld = pWorld;
+                  static_cast<NiRefObject*>(apNode)->IncRef();
+                  static_cast<NiRefObject*>(pWrapper)->IncRef();
+                  aBodies.push_back({apActor->formID, apNode, pWrapper});
+                  return aBodies.size() < cHoldBodies;
+              });
+}
+
+/**
+ * Give back the references CollectHoldBodies took, and empty the list.
+ * Never under s_holdLookLock: a body freed here leaves its world, which takes the world's lock.
+ *
+ * @param aBodies The bodies.
+ */
+void ReleaseHoldBodies(std::vector<HoldBody>& aBodies) noexcept
+{
+    // TEMPORARY: whether the game takes an actor's bodies out of their world when its 3D goes, or leaves that to the last reference, which can be this one.
+    size_t lastReferences = 0;
+    size_t stillInWorld = 0;
+    uint32_t lastFormId = 0;
+    for (const HoldBody& body : aBodies)
+    {
+        auto* pNode = static_cast<NiRefObject*>(body.pNode);
+        auto* pWrapper = static_cast<NiRefObject*>(body.pWrapper);
+        if (pNode->refCount == 1 || pWrapper->refCount == 1)
+        {
+            ++lastReferences;
+            lastFormId = body.FormId;
+            uint8_t* pHavok = At<uint8_t*>(body.pWrapper, kHavokBodyOffset);
+            stillInWorld += pHavok && At<void*>(pHavok, kHkWorldOffset) ? 1 : 0;
+        }
+        pWrapper->DecRef();
+        pNode->DecRef();
+    }
+    if (lastReferences > 0)
+        spdlog::info("HeldActor: TEMPORARY this game gave back the last reference to {} bodies (the last of {:X}), {} of them still in a world", lastReferences, lastFormId,
+                     stillInWorld);
+    aBodies.clear();
+}
+
+/**
+ * Keep which actors this player's hands held at a look, and log a hand closing on one and letting it go.
+ *
+ * @param acSeen The actors held at the look.
+ * @param aCount How many of acSeen are filled.
+ * @param aNow The time of the look.
+ */
+void NoteHolds(const std::array<SeenHold, cHoldCandidates>& acSeen, const size_t aCount, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    std::lock_guard lock(s_holdsLock);
+    for (size_t i = 0; i < aCount; ++i)
+    {
+        const uint32_t cFormId = acSeen[i].FormId;
+        ActorHold& hold = s_holds[cFormId];
+        if (aNow - hold.SeenAt > cHoldGap)
+        {
+            hold.Since = aNow;
+            float handDistance = 0.f;
+            const uint8_t cSide = NearerLocalHand(acSeen[i].HandBody, handDistance);
+            const Actor* pActor = Cast<Actor>(TESForm::GetById(cFormId));
+            const auto* pNpc = pActor ? Cast<TESNPC>(pActor->baseForm) : nullptr;
+            spdlog::info("HeldActor: {:X} ({}) is in this player's {} hand", cFormId, pNpc ? pNpc->fullName.value.AsAscii() : "?",
+                         cSide == 0 ? "left" : cSide == 1 ? "right" : "unknown");
+        }
+        hold.SeenAt = aNow;
+        hold.LetGoSaid = false;
+    }
+
+    for (auto it = s_holds.begin(); it != s_holds.end();)
+    {
+        ActorHold& hold = it->second;
+        const auto cUnseenFor = aNow - hold.SeenAt;
+        if (cUnseenFor > cHoldGap && !hold.LetGoSaid)
+        {
+            hold.LetGoSaid = true;
+            spdlog::info("HeldActor: {:X} is out of this player's hands after {} ms", it->first,
+                         std::chrono::duration_cast<std::chrono::milliseconds>(hold.SeenAt - hold.Since).count());
+        }
+        it = cUnseenFor > std::chrono::seconds(30) ? s_holds.erase(it) : std::next(it);
+    }
+}
+
+#ifdef SKYRIMVR
+/**
+ * Find the bhkWorld of a Havok world, kept from the last time: BhkWorldOf asks whether memory is readable, far too slow for every look.
+ * Main thread only.
+ *
+ * @param apHkpWorld The Havok world, alive: one of the bodies just collected is in it.
+ * @return Its bhkWorld (BhkWorldOf), or null when it has none.
+ */
+void* CachedBhkWorldOf(void* apHkpWorld) noexcept
+{
+    static void* s_hkpWorld = nullptr;
+    static void* s_link = nullptr;
+    static void* s_bhkWorld = nullptr;
+    // A world freed and another made at its address links to another bhkWorld, so the link is compared too; none found is looked for again.
+    void* pLink = At<void*>(apHkpWorld, kBhkWorldOfHkpWorldOffset);
+    if (apHkpWorld != s_hkpWorld || pLink != s_link || !s_bhkWorld)
+    {
+        s_hkpWorld = apHkpWorld;
+        s_link = pLink;
+        s_bhkWorld = BhkWorldOf(apHkpWorld);
+    }
+    return s_bhkWorld;
+}
+
+/**
+ * At the frame end, note the actors this player's HIGGS hands held at the last look, and give Havok's step the bodies of the actors near the player for the next.
+ * At most every cHoldLookEvery, and only on the game's main thread, where cells load and unload: the actors and their 3D are read here, HIGGS's constraints in the step.
+ */
+void FindHeldActors() noexcept
+{
+    static std::chrono::steady_clock::time_point s_nextLook{};
+    const auto cNow = std::chrono::steady_clock::now();
+    // A loading screen's frames can end on another thread (AnswerLandHeightAsks); nothing is held then.
+    if (cNow < s_nextLook || GameMainThreadId() == 0 || GetCurrentThreadId() != GameMainThreadId())
+        return;
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    ProcessLists* pLists = ProcessLists::Get();
+    if (!pPlayer || !pLists)
+        return;
+    s_nextLook = cNow + cHoldLookEvery;
+
+    // The bodies of the loaded actors near the player: usually none, and then the step reads nothing.
+    static std::vector<HoldBody> s_bodies;
+    void* pHkpWorld = nullptr;
+    size_t candidateCount = 0;
+    for (uint32_t i = 0; i < pLists->highActorHandleArray.length && candidateCount < cHoldCandidates; ++i)
+    {
+        Actor* pActor = Cast<Actor>(TESObjectREFR::GetByHandle(pLists->highActorHandleArray[i]));
+        if (!CouldBeHeld(pActor, pPlayer))
+            continue;
+        ++candidateCount;
+        CollectHoldBodies(pActor, s_bodies, pHkpWorld);
+    }
+    // The actors this near the player are in the player's world; bodies in no bhkWorld are held by no hand.
+    void* pBhkWorld = pHkpWorld ? CachedBhkWorldOf(pHkpWorld) : nullptr;
+    if (!pBhkWorld)
+        ReleaseHoldBodies(s_bodies);
+
+    std::array<SeenHold, cHoldCandidates> seen{};
+    size_t seenCount = 0;
+    bool answered = false;
+    {
+        std::lock_guard lock(s_holdLookLock);
+        answered = s_holdLook.Answered;
+        seen = s_holdLook.Seen;
+        seenCount = s_holdLook.SeenCount;
+        std::swap(s_holdLook.Bodies, s_bodies);
+        s_holdLook.pHkpWorld = pHkpWorld;
+        s_holdLook.pBhkWorld = pBhkWorld;
+        s_holdLook.SeenCount = 0;
+        s_holdLook.Answered = s_holdLook.Bodies.empty();
+    }
+    // The last look's bodies, which the step no longer reads.
+    ReleaseHoldBodies(s_bodies);
+    // A look no step answered, as while the game is paused, says nothing of the holds.
+    if (answered)
+        NoteHolds(seen, seenCount, cNow);
+
+    // TEMPORARY: what a look with actors near costs the main thread, the slowest of every 30 s.
+    static double s_slowestMs = 0.0;
+    static size_t s_looksNear = 0;
+    static std::chrono::steady_clock::time_point s_windowStart = cNow;
+    if (candidateCount > 0)
+    {
+        s_slowestMs = std::max(s_slowestMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cNow).count());
+        ++s_looksNear;
+    }
+    if (cNow - s_windowStart >= std::chrono::seconds(30))
+    {
+        if (s_looksNear > 0)
+            spdlog::info("HeldActor: TEMPORARY the slowest of {} looks with actors near took {:.3f} ms", s_looksNear, s_slowestMs);
+        s_slowestMs = 0.0;
+        s_looksNear = 0;
+        s_windowStart = cNow;
+    }
+}
+#endif
+
+/**
+ * Read, right before Havok steps a world, which of the bodies the frame end gave (FindHeldActors) one of this player's HIGGS hands holds.
+ * Only while no other thread has the world, whose lock is held while the constraints are read; the bodies' references keep them alive meanwhile.
+ *
+ * @param apHkpWorld The Havok world about to be stepped.
+ */
+void ReadHoldsBeforeStep(void* apHkpWorld) noexcept
+{
+    void* pBhkWorld = nullptr;
+    {
+        std::lock_guard lock(s_holdLookLock);
+        if (s_holdLook.Answered || s_holdLook.pHkpWorld != apHkpWorld)
+            return;
+        pBhkWorld = s_holdLook.pBhkWorld;
+    }
+    // The world being stepped is alive; the bhkWorld found for it at the frame end is trusted while the world still links to it.
+    const float cHavokScale = HavokCalls::WorldScale();
+    if (!(cHavokScale > 0.f) || At<void*>(apHkpWorld, kBhkWorldOfHkpWorldOffset) != pBhkWorld || IsHeldByAnotherThread(*WorldLockOf(pBhkWorld)))
+        return;
+    WorldWriteLock worldLock(pBhkWorld);
+    std::lock_guard lock(s_holdLookLock);
+    // The frame end may have given other bodies meanwhile.
+    if (s_holdLook.Answered || s_holdLook.pHkpWorld != apHkpWorld)
+        return;
+    for (const HoldBody& body : s_holdLook.Bodies)
+    {
+        // An actor's bodies come one after the other: once a hand holds one, the rest are not read.
+        const bool cSeenAlready = s_holdLook.SeenCount > 0 && s_holdLook.Seen[s_holdLook.SeenCount - 1].FormId == body.FormId;
+        // Read from the wrapper, which holds it, rather than kept from the frame end.
+        uint8_t* pHavok = At<uint8_t*>(body.pWrapper, kHavokBodyOffset);
+        if (cSeenAlready || !pHavok || At<void*>(pHavok, kHkWorldOffset) != apHkpWorld)
+            continue;
+        if (const uint8_t* pHand = HiggsBodyHolding(pHavok))
+        {
+            const float* pAt = reinterpret_cast<const float*>(pHand + kBodyTranslationOffset);
+            s_holdLook.Seen[s_holdLook.SeenCount++] = SeenHold{body.FormId, glm::vec3{pAt[0], pAt[1], pAt[2]} / cHavokScale};
+            if (s_holdLook.SeenCount == s_holdLook.Seen.size())
+                break;
+        }
+    }
+    s_holdLook.Answered = true;
+}
+
 // Replaces the call to hkpWorld::stepDeltaTime in bhkWorld::Update, VR 0xDFB722, only if that instruction is a call.
 // HIGGS hooks the same call (src/hooks.cpp, prePhysicsStepHookLoc); whichever patches second calls the other.
 int HookStepDeltaTime(void* apHkpWorld, float aSeconds)
 {
+    ReadHoldsBeforeStep(apHkpWorld);
     DriveWeaponBodiesBeforeStep(apHkpWorld, aSeconds);
     return s_stepDeltaTime(apHkpWorld, aSeconds);
 }
@@ -4548,6 +4904,7 @@ void OnFrameEnd() noexcept
 #ifdef SKYRIMVR
     // PlaceCorpse's asks for the land under a corpse, read here on the main thread, where cells load and unload.
     AnswerLandHeightAsks();
+    FindHeldActors();
 #endif
 
     /**
@@ -4738,6 +5095,13 @@ void OnFrameEnd() noexcept
                 next = now + std::chrono::seconds(5);
                 spdlog::info("VRBodySync: posing body {:X} from its owner's bones (someone is moving it over there)", formId);
             }
+        }
+        else if (pBodyExtension && !pBodyExtension->IsRemotePlayer() && !pBodyExtension->IsLocalPlayer())
+        {
+            // A living NPC whose owner sends its bones is in a hand in that game (CaptureHeldPose); the other half of the sender's line.
+            static std::unordered_map<uint32_t, Throttle> s_heldSaid;
+            if (s_heldSaid.try_emplace(formId, std::chrono::seconds(5)).first->second.TakeTurn(now))
+                spdlog::info("VRBodySync: posing NPC {:X} from its owner's bones (a hand holds it over there)", formId);
         }
 
         Rig& rig = s_rigs[formId];
@@ -5837,20 +6201,7 @@ bool TakeClash(Clash& aOut) noexcept
 
     // Which local hand it was: the one nearer the HIGGS body (the hand, or what the hand holds).
     // Every HIGGS body belongs to one of the two hands, so there is no distance limit: a fast hand can leave its body 40+ units away.
-    aOut.OwnSide = 2;
-    float nearest = std::numeric_limits<float>::max();
-    if (PlayerCharacter* pPlayer = PlayerCharacter::Get())
-        for (uint8_t side = 0; side < 2; ++side)
-            if (void* pHand = FirstPersonHand(pPlayer, side))
-            {
-                const float distance = glm::length(ToGlm(At<NiTransform>(pHand, kWorldOffset).translate) - pending.Hand);
-                if (distance < nearest)
-                {
-                    nearest = distance;
-                    aOut.OwnSide = side;
-                    aOut.HandDistance = distance;
-                }
-            }
+    aOut.OwnSide = NearerLocalHand(pending.Hand, aOut.HandDistance);
     // Only a weapon or a shield parries: a hand is a body part, so his blade on an empty hand is a hit.
     // Something held up with HIGGS's grab counts as held.
     aOut.Parries = pending.Held || HandParries(aOut.OwnSide);
@@ -7261,7 +7612,16 @@ bool IsRemoteBodyGrabbedHere(Actor* apActor, const glm::vec3& acOwnerPosition) n
     return cGrabbed;
 }
 
-bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
+/**
+ * Read the pose of an actor this game runs that a hand moves: a dead or knocked-down body, or a living actor in one of this player's hands.
+ * A body is sent while it moves and for two seconds after; a held actor while the caller says it is held.
+ *
+ * @param apActor The actor.
+ * @param aOutPose Set to its bones relative to its 3D root, and for a body to where that root is.
+ * @param aHeldAlive True for a living actor in one of this player's hands: its place goes with its movement, and one with no humanoid skeleton sends nothing here.
+ * @return False, leaving the pose empty, when there is nothing to send.
+ */
+bool CaptureOwnedPose(Actor* apActor, VRPose& aOutPose, const bool aHeldAlive) noexcept
 {
     aOutPose.HasData = false;
 
@@ -7344,6 +7704,9 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
     }
     capture.LastPosition = rootPosition;
     capture.Placed = true;
+    // A hand holding a living actor moves it however still its root stands, also one lying knocked down in that hand.
+    if (aHeldAlive || HeldByThisPlayerFor(apActor->formID) > std::chrono::milliseconds::zero())
+        capture.MovedAt = now;
 
     // A body hanging still from one of this player's hands has not come to rest: the others would drop it under that hand.
     // The hand is looked for only when the body would stop being sent, so a held body costs one search every two seconds.
@@ -7365,6 +7728,9 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
     // It is sent every time rather than on change, because the change test below compares bones.
     if (capture.Boneless)
     {
+        // A living actor's place goes with its movement, and without bones there is nothing more to send.
+        if (aHeldAlive)
+            return false;
         if (!capture.Sent)
             spdlog::info("VRBodySync: body {:X} is being moved here and has no humanoid skeleton; sending where it is, not how it is bent", apActor->formID);
         capture.Sent = true;
@@ -7398,10 +7764,16 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
     {
         // One line each time a body starts moving again, so the log shows whether a grab was ever sent.
         if (!capture.Sent || now - capture.LastChangeAt >= std::chrono::seconds(2))
-            spdlog::info("VRBodySync: body {:X} is being moved here, sending its bones to the other players", apActor->formID);
+        {
+            if (aHeldAlive)
+                spdlog::info("VRBodySync: NPC {:X} is held here, sending its bones to the other players", apActor->formID);
+            else
+                spdlog::info("VRBodySync: body {:X} is being moved here, sending its bones to the other players", apActor->formID);
+        }
         capture.LastChangeAt = now;
     }
-    else if (now - capture.LastChangeAt >= std::chrono::seconds(2))
+    // A held actor goes on while it is held: a hand holding it still is part of what the others see.
+    else if (!aHeldAlive && now - capture.LastChangeAt >= std::chrono::seconds(2))
         return false;
 
     capture.LastSent = quantized;
@@ -7426,13 +7798,45 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
 
     // Where the body is, not just how it is bent.
     // The receiver cannot use the reference position: a corpse moves with its ragdoll, not with its reference.
-    aOutPose.HasRootPosition = true;
-    aOutPose.RootPosition[0] = rootPosition.x;
-    aOutPose.RootPosition[1] = rootPosition.y;
-    aOutPose.RootPosition[2] = rootPosition.z;
+    // A living actor stands on its reference, which its movement sends, and its copy puts these bones onto its own animation.
+    aOutPose.HasRootPosition = !aHeldAlive;
+    if (aOutPose.HasRootPosition)
+    {
+        aOutPose.RootPosition[0] = rootPosition.x;
+        aOutPose.RootPosition[1] = rootPosition.y;
+        aOutPose.RootPosition[2] = rootPosition.z;
+    }
 
     aOutPose.HasData = true;
     return true;
+}
+
+bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
+{
+    return CaptureOwnedPose(apActor, aOutPose, false);
+}
+
+bool CaptureHeldPose(Actor* apActor, VRPose& aOutPose) noexcept
+{
+    return CaptureOwnedPose(apActor, aOutPose, true);
+}
+
+std::chrono::milliseconds HeldByThisPlayerFor(const uint32_t aFormId) noexcept
+{
+    const auto cNow = std::chrono::steady_clock::now();
+    std::lock_guard lock(s_holdsLock);
+    const auto it = s_holds.find(aFormId);
+    if (it == s_holds.end() || cNow - it->second.SeenAt > cHoldGap)
+        return std::chrono::milliseconds{0};
+    return std::chrono::duration_cast<std::chrono::milliseconds>(cNow - it->second.Since);
+}
+
+bool WasHeldByThisPlayerWithin(const uint32_t aFormId, const std::chrono::milliseconds aAfter) noexcept
+{
+    const auto cNow = std::chrono::steady_clock::now();
+    std::lock_guard lock(s_holdsLock);
+    const auto it = s_holds.find(aFormId);
+    return it != s_holds.end() && cNow - it->second.SeenAt <= cHoldGap + aAfter;
 }
 
 void NoteReceivedPose(const uint32_t aFormId, const uint64_t aTick, const VRPose& acPose) noexcept

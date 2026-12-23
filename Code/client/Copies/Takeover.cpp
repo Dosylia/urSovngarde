@@ -110,8 +110,13 @@ std::optional<bool> GraphAnimationDriven(Actor* apActor) noexcept
     return driven;
 }
 
+} // namespace
+
+namespace Takeover
+{
 /**
  * Check whether an NPC sits in its furniture by its graph alone: its graph is animation-driven while the game has no sit state.
+ * A copy sent to a game late sits so, put straight into the idle its owner last reported.
  *
  * @param apActor The NPC.
  * @return True when its graph holds a furniture's idle the game does not know of.
@@ -120,6 +125,10 @@ bool SitsByGraphAlone(Actor* apActor) noexcept
 {
     return apActor->actorState.SitSleepState() == 0 && GraphAnimationDriven(apActor).value_or(false);
 }
+} // namespace Takeover
+
+namespace
+{
 
 // The events that take a graph out of a furniture's idle, from Skyrim.esm's exit idles: furniture in general, a frostbite spider's three ceiling holes, a draugr's coffin, an ice wraith's or a wisp's ambush, a spriggan's tree.
 // A graph takes only the events of its own behaviour, so they are tried in turn until one is taken; the reset to standing, which only human graphs have, comes last.
@@ -194,7 +203,7 @@ void TakeOutOfIdle(Actor* apActor, const char* acpHow) noexcept
 bool LookAtWatched(GainedInFurniture& aGained, Actor* apActor, const std::chrono::steady_clock::time_point aNow) noexcept
 {
     aGained.At = aNow + kFurnitureResetAfter;
-    if (!SitsByGraphAlone(apActor))
+    if (!Takeover::SitsByGraphAlone(apActor))
     {
         aGained.HeldSince.reset();
         return aNow >= aGained.Until;
@@ -242,7 +251,7 @@ void RunGainedInFurniture() noexcept
             it = LookAtWatched(*it, pActor, cNow) ? s_gainedInFurniture.erase(it) : it + 1;
             continue;
         }
-        if (cStillOurs && SitsByGraphAlone(pActor))
+        if (cStillOurs && Takeover::SitsByGraphAlone(pActor))
             TakeOutOfIdle(pActor, "sat in its furniture as a copy here by its graph alone");
         it = s_gainedInFurniture.erase(it);
     }

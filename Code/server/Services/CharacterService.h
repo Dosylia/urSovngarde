@@ -54,7 +54,8 @@ protected:
         Mount,
         Relinquish,
         OwnerUnavailable,
-        KillingBlow
+        KillingBlow,
+        HeldInHand
     };
 
     void OnUpdate(const UpdateEvent& acEvent) const noexcept;

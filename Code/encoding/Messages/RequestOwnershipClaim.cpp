@@ -6,6 +6,7 @@ void RequestOwnershipClaim::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter)
     Serialization::WriteVarInt(aWriter, ExpectedOwnershipEpoch);
     Serialization::WriteBool(aWriter, Follower);
     Serialization::WriteBool(aWriter, KillingBlow);
+    Serialization::WriteBool(aWriter, Held);
 }
 
 void RequestOwnershipClaim::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -16,4 +17,5 @@ void RequestOwnershipClaim::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReade
     ExpectedOwnershipEpoch = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
     Follower = Serialization::ReadBool(aReader);
     KillingBlow = Serialization::ReadBool(aReader);
+    Held = Serialization::ReadBool(aReader);
 }

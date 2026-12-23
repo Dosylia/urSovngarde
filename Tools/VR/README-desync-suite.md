@@ -71,7 +71,7 @@ What differs from play: the second game has no compositor pacing, so it runs at 
 Both games load the same save, so both players are the same character.
 It does not cover the relay (see `VR_TODO.md`).
 
-`two-games-bugs.py [--until HH:MM] [test ...]` plays reported bugs on the two clients: `spells-baseline`, `spells`, `respawn`, `corpse`, `drops`, `reconnect-body`, `door`, `npc-animation`, `brawl`, `copy-health` (a copy's health lowered in its own game comes back to its owner's; the note says PASS or FAIL).
+`two-games-bugs.py [--until HH:MM] [test ...]` plays reported bugs on the two clients: `spells-baseline`, `spells`, `respawn`, `corpse`, `drops`, `reconnect-body`, `door`, `npc-animation`, `brawl`, `copy-health` (a copy's health lowered in its own game comes back to its owner's; the note says PASS or FAIL), `held` (an NPC the first game runs, knocked down and held in the second player's HIGGS hand: the second game takes it over, and both games draw its head in one place; PASS or FAIL for each step).
 Results are in `build\desync\two-games-bugs`: `results.json`, `findings.txt` and pictures.
 F6 reaches both games, so the game that should stay connected is suspended for a moment while the key is pressed.
 

@@ -462,6 +462,14 @@ void AnimationSystem::SerializeMovement(World& aWorld, Actor* apActor, Reference
             }
         }
     }
+    else if (VRBodySync::WasHeldByThisPlayerWithin(apActor->formID, VRBodySync::cHeldPoseAfter))
+    {
+        // A living NPC in one of this player's HIGGS hands: its bones show the others what the hand does to it, an arm pulled or a head turned.
+        // They go on a moment after the hand lets go, while the body goes back to its animation.
+        VRPose pose{};
+        if (VRBodySync::CaptureHeldPose(apActor, pose))
+            aUpdate.UpdatedVRPose = pose;
+    }
 #endif
 }
 
