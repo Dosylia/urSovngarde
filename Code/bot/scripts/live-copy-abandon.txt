@@ -32,7 +32,7 @@ stay
 
 # Combat AI is off for the whole run (live-check.py sees to it), so the Seekers stand there instead of attacking.
 log -- creatures the game spawns itself, next to the player
-log DO console player.placeatme 0201EEC9 3
+log DO console player.placeatme Dragonborn.esm:01EEC9 3
 wait 10
 
 log DO god on

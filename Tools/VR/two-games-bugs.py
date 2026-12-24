@@ -33,13 +33,15 @@ ASK_FILE = os.path.join(tempfile.gettempdir(), 'two-games-second')
 SESSION_START = 'Skyrim Together client, build'
 ANCHOR_LOG = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
 OLD_ORC, BANDIT_MELEE, BANDIT_TANK, MAGE = '62128', 'F62D7', 'F62D9', '753CB'
-# Ralof, a reference of the save (not a base to place): a game keeps the same actor for him across a reconnect.
-RALOF = '0x0002BF9E'
-# Tolfdir, another such reference, who stands in the College when not moved.
+# Tolfdir, a reference of the save (not a base to place), who stands in the College when not moved: a game keeps the same actor for him across a reconnect.
 TOLFDIR = '0x0001C1A1'
+# Mirabelle Ervine, another such reference standing in the College in both modlists' saves; Ralof sits in his cart until the Helgen intro and cannot be moved.
+MIRABELLE = '0x0001C1B9'
 ITEM = '12EB7'
 FIREBOLT, SPARKS = '12FD0', '2DD2A'
 MISTWATCH, WINDHELM = 'Tamriel 34 -9', 'Tamriel 33 6'
+# How long a test waits for both games to answer: two MGO games on 32 GB stalled 90 s on a load into Windhelm.
+ANSWER_WAIT = 240
 NEAR = 3000
 # What a script or a cutscene opens, locks, breaks, moves, shows or hides.
 OBJECT_TYPES = {'DOOR': 'door', 'ACTI': 'activator', 'FURN': 'furniture', 'MSTT': 'movable'}
@@ -953,6 +955,19 @@ def t_door(r, n):
         r.both_at(None, gap=200)
 
 
+def wait_answering(games, seconds=None):
+    """Waits until every game's DevBench answers with no task queued: a game stalled by a long load or by paging times out every call, and a test started then fails at once.
+    Returns the seconds it waited, or None when a game never answered."""
+    seconds = seconds or ANSWER_WAIT
+    started = time.time()
+    while time.time() - started < seconds:
+        states = [g.p.alive() for g in games]
+        if all(s and s.get('ok') and not s.get('pendingTasks') for s in states):
+            return round(time.time() - started)
+        time.sleep(2)
+    return None
+
+
 def suspended(pid, seconds, during):
     """Stops a game for a moment, so that a key pressed for the other one does not reach it."""
     handle = ctypes.windll.kernel32.OpenProcess(0x0800, False, pid)
@@ -1135,7 +1150,7 @@ def feet_swing(game, form, seconds):
 
 def t_rejoin_walk(r, n):
     """2026-12-20 16:29: after a reconnect an NPC walked on the spot against a wall while its owner's stood. Offline, the reconnecting game ran it and its AI began a walk; back as a copy, nothing ended it.
-    The first game runs Ralof, a reference of the save, and keeps him standing (its AI off); the second drops its connection, walks him by its own AI, and connects again mid-walk.
+    The first game runs Mirabelle Ervine, a reference of the save, and keeps her standing (its AI off); the second drops its connection, walks her by its own AI, and connects again mid-walk.
     A placed NPC would not do: its copy is made anew on a reconnect, with a graph that never walked. Run it in fresh games: the walk is left on.
     Its copy's legs must stand within 10 s, as its owner's do. The note says PASS or FAIL."""
     r.a.tough()
@@ -1143,7 +1158,7 @@ def t_rejoin_walk(r, n):
     r.a.set_ai(False)
     r.b.set_ai(True)
     r.both_at(gap=250)
-    form = RALOF
+    form = MIRABELLE
     r.a.papyrus('ObjectReference', 'MoveTo', form, [{'form': play.PLAYER_FORM}, 0.0, 200.0, 0.0, False])
     time.sleep(10)
     r.a.read_log()
@@ -1151,7 +1166,7 @@ def t_rejoin_walk(r, n):
     sid = next((s for s, f in r.a.sids.items() if f == form), None)
     there = r.b.sids.get(sid) if sid else None
     if not there:
-        n.append('NOT RUN: the first game does not run Ralof (server id %s), or the second has no copy of him' % sid)
+        n.append('NOT RUN: the first game does not run Mirabelle Ervine (server id %s), or the second has no copy of her' % sid)
         r.a.set_ai(True)
         return
     toggle_connection(r.b, r.a)
@@ -1352,6 +1367,9 @@ def start(travel=MISTWATCH):
         return None, 6
     a.pid, b.pid = ids[0], ids[1]
     log('games', ids, 'connected', a.connected(), b.connected())
+    if wait_answering((a, b)) is None:
+        log('a game did not answer DevBench for %d s' % ANSWER_WAIT)
+        return None, 5
     a.start_body()
     b.start_body()
     scanner = Scanner(a, b, os.path.join(OUT, 'findings.txt'), [])
@@ -1401,9 +1419,14 @@ def main():
             scanner.test = name
             notes = []
             log('=== %s, round %d' % (name, rounds))
+            waited = wait_answering((a, b))
+            if waited:
+                notes.append('waited %d s for both games to answer first' % waited)
             started = time.time()
             error = None
             try:
+                if waited is None:
+                    raise TimeoutError('a game did not answer DevBench for %d s; not run' % ANSWER_WAIT)
                 TESTS[name](run, notes)
             except Exception as e:
                 error = '%s: %s' % (type(e).__name__, e)

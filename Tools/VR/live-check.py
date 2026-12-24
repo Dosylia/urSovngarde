@@ -75,6 +75,8 @@ Checks:
                                                                           its place (default 15)
     ref <hex> feet still <s> [<limit>] | ref <hex> feet moving <s>        the same for an actor of the game's own
 
+A form in a `log DO` line can be written as `<plugin>:<its id in that plugin>`, as `Dragonborn.esm:02173B`: the driver writes it as the
+form id the game loaded it under, as modlists load the same plugin at different places (Dragonborn.esm is 02 in FUS's game, 04 in MGO's).
 A line `log DO console <command>` runs that console command in the game at that point of the script, and
 `log DO f6` presses F6, which connects or disconnects the game. `log DO key <name> <ms>` holds a key down in the game for that long (DevBench's keyboard input; `w` walks the player
 forward even in VR), `log DO look <degrees> <ms> [hold <ms>] [back]` turns the virtual headset that far over that time
@@ -378,6 +380,38 @@ def papyrus_global(script, function, args=None):
         return TIMED_OUT if e.code == 504 else 'ERR HTTPError'
     except Exception as e:
         return 'ERR ' + type(e).__name__
+
+
+# A form in a DO line written as <plugin>:<its id in that plugin>, as Dragonborn.esm:02173B.
+# Modlists load the same plugin at different places: Dragonborn.esm is 02 in FUS's game and 04 in MGO's (2026-12-23).
+PLUGIN_FORM = re.compile(r'\b([\w-]+\.es[mpl]):([0-9A-Fa-f]{1,6})\b')
+_plugin_places = {}
+
+
+def plugin_places():
+    """Where the game the checks ask loaded each plugin, by its name in lower case: ('full', index) or ('light', index).
+    Asked of DevBench once per run; empty while it does not answer, and asked again at the next line that needs it."""
+    if not _plugin_places:
+        try:
+            mods = tool('inspect', {'kind': 'mods'})
+        except Exception:
+            return {}
+        _plugin_places.update({p['name'].lower(): ('full', p['index']) for p in mods.get('plugins', [])})
+        _plugin_places.update({p['name'].lower(): ('light', p['index']) for p in mods.get('lightPlugins', [])})
+    return _plugin_places
+
+
+def plugin_forms(text):
+    """A DO line with each <plugin>:<id> written as the form id the game loaded it under, as 0402173B.
+    A plugin the game did not load is left as written, so the line fails where the form is used."""
+    def form_id(m):
+        place = plugin_places().get(m.group(1).lower())
+        if not place:
+            return m.group(0)
+        kind, index = place
+        local = int(m.group(2), 16)
+        return '%08X' % ((0xFE000000 | (index << 12) | (local & 0xFFF)) if kind == 'light' else ((index << 24) | (local & 0xFFFFFF)))
+    return PLUGIN_FORM.sub(form_id, text)
 
 
 def node_xy(form, name):
@@ -2352,6 +2386,8 @@ class Run:
             m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO vrswing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO waitfor inworld \d+|DO until \d+ .*|DO papyrus .*|DO pickup own|DO logmark|DO export .*|DO page click .*|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|SHOT .*|--.*|done)$', line.rstrip())
             if m:
                 text = m.group(1)
+                if text.startswith('DO '):
+                    text = plugin_forms(text)
                 # "DO vrswing" is a swing that only settles the VR rig; the flat game has no controllers to put anywhere.
                 if text.startswith('DO vrswing '):
                     if FLAT:
