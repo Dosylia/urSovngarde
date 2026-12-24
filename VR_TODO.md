@@ -45,7 +45,8 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 - [ ] **NPCs walk on the spot after the other player reconnects** (2026-12-20 16:29, the AP Helgen inn). On the disconnect every copy became the game's own for 4 s and its AI started a walk (`ActionFlood ... NPC_TurnToWalkRight90`); back as copies, the one `moveStop` sent was refused (`ReplayDiag: refused 'moveStop' on AAF99`), and since T-343 a copy's AI no longer ends a walk.
       The owner stood (`SceneSync: scene 8A2000FA has stood in phase 7`), so the copy walked against the wall until removed 2 minutes later.
       Likely fix, not built without a reproduction: the path that makes a reconnecting game's NPC a copy again (CharacterService, "its assignment went to another game") does not call `InterpolationSystem::WatchLostStride`, which the hand-over path does.
-      Not reproduced on the rig yet. The bot sends no movement for a standing NPC, unlike a real game (ten reports a second), so a bot test goes red for another reason; `two-games-bugs.py rejoin-walk` needs a reference of the save, as a placed NPC's copy is made anew on a reconnect, and Ralof, offline in the second game, did not walk at `KeepOffsetFromActor` (the placed mage did).
+      Not reproduced on the rig yet. The bot sends no movement for a standing NPC, unlike a real game (ten reports a second), so a bot test goes red for another reason; `two-games-bugs.py rejoin-walk` needs a reference of the save, as a placed NPC's copy is made anew on a reconnect, and Ralof, who sits in his cart until the intro, cannot be moved.
+      With Mirabelle Ervine instead (two MGO games, build fc28d29, 2026-12-23) the test PASSED: offline the second game walked her (feet swinging 146 units), and 15 s after the reconnect her copy stood (0), as her owner did. So that path does not reproduce it; what differed in play is not known.
 - [ ] **A dead NPC's copy goes naked when its owner changes its gear after the death** (Lokir, 2026-12-20 16:34). The owner took the bound-hands item off the body and put three pieces on; each armor equip on the copy takes all worn armor off and puts it back (`InventoryService::OnNotifyEquipmentChanges`), three times in 24 ms on a fresh ragdoll.
       Nothing repairs it: the naked NPC check skips the dead. Not covered by a rig test (`live-dead-copy-hands` checks weapons and arrows only).
 - [ ] **A beheading's second body falls without end after it changes owner** (2026-12-20 16:35, the first prisoner). Each game's beheading mod made its own body (known, line about the two bodies under "Helgen"), the server then swapped their owners, and the body player 2's game now owned fell to z -1195355: FallStop only catches copies.
@@ -59,6 +60,17 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
+
+- [ ] **Under a loading screen the frame end no longer touches the world (third code audit, 2026-12-23). New, rig-tested, not seen in play.**
+  The frame end poses the other players' copies, gives them their places and drives their weapon bodies.
+  Under every loading screen it ran on the loading screen's own thread, while the main thread loaded and freed the 3D, cells and Havok worlds it touched: `a frame ended on thread X, not the game's main thread Y` right after `Menu queued: Mist Menu`, in 58 sessions on player 2's PC.
+  It now does nothing on any thread but the main one; in play it runs on the main thread, as the `HeldActor: TEMPORARY the slowest of <n> looks` lines show.
+  Same build, from the same audit: a player who leaves as their character appears here no longer crashes the overlay (`OverlayService::OnWaitingFor3DRemoved`), the chat's set-time command is raised on the game thread, and `Voice: could not open a voice for player <n>` is logged once per player instead of up to 60 times a second.
+  Build v1.9.83-89-g62ff0107-dirty.fc28d29 in both play folders; no protocol change. Rig (FUS, 2026-12-23): `live-load-copy-removed` ok, 12 save loads while connected with the bot's copy near, about 500 to 1,500 frame ends skipped under each loading screen, the game alive; `live-copy-walk-posed` and `live-copy-through-door` ok (that script takes the NPC through the door, not the player, so it crosses no loading screen). Every TEMPORARY line of that session came right after a loading screen, none in play.
+  Rig (MGO, 2026-12-23): the new `live-copy-posed-after-trip` ok, the copy posed at every frame end again after the player's own trip into Riverwood's inn and back (two loading screens); two MGO games played 30 minutes of tests with the same lines only after loading screens.
+  Play check: go through doors and fast travel with the other player near; their copy is posed (arms, weapon) within a second after each load. Once a session your log says `VRBodySync: a frame ended on thread <n>, not the game's main thread <m> (a loading screen); such frames leave the world and the copies alone`.
+  Then read every `VRBodySync: TEMPORARY <n> frame ends skipped on thread <t> in the <s> s up to this one on the main thread`: each must come right after `Menu queued: Loading Menu` or `Mist Menu`.
+  One with no loading screen before it means frames end off the main thread in play too, and the other player's copy flickers to the game's stance at those frames: report it.
 
 - [ ] **A living NPC held with HIGGS is now seen by the other player (T-164). New, rig-tested, not seen in play. A protocol change: every player and the server need the new build.**
   Player 2 grabs a living NPC that stands near player 1 by an arm or the head, holds it for a few seconds and moves the hand; on player 1's screen the arm or the head follows that hand. Then player 1 grabs one.
@@ -944,6 +956,11 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 ## Open work
 
 ### Reported or changed from 2026-11-02
+- [ ] **Found by the third code audit (2026-12-23), not fixed: two crash or sync risks that need a decision or a fact first.**
+      A cell with more than 255 doors and containers loses some of them from sync: `AssignObjectsRequest` and `AssignObjectsResponse` write their count in 8 bits (`Objects.size() & 0xFF`), and `ObjectService::OnCellChange` sends the whole cell in one request.
+      The fix (a wider count, or several requests) is a protocol change: for the owner to batch with the next one.
+      The ragdoll hook on the call to `hkbRagdollDriver::postPhysics` (`HookPostPhysicsOnce`, VR address id 9000012) rewrites that call the first time a copy is posed, mid-play, while animation jobs may be running it: a rare crash risk, once a session.
+      It must still go in after PLANCK's own hook on the same call; moving it to a quiet moment needs PLANCK's install moment read from its source first.
 - [ ] **After a player loaded a save while connected, the server still listed their old inventory. Fixed, rig-tested, not seen in play.**
       The client sends only changes, and a load sends none, so a copy of that player built afterwards could carry items the save does not have.
       After a load the game now sends everything the player carries, and the server replaces its list with it.
@@ -1517,6 +1534,9 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       went to player 1 (`Gained ownership of actor 100073`). On reconnect player 2's game announced its own again (`Temporary actor FF0012D4 was made by the game, not by
       this client; kept on connect`) as a new character, 200008, so each game shows a copy of the other's. A temporary form cannot be matched between games by id.
       Again 2026-11-14 15:39:58 at player 2's rejoin: each game had made its own Imperial Captain and soldier in Helgen Keep (FF ids), each announced its pair, so each game had four.
+      Still so on build fc28d29 (two MGO games on the rig, 2026-12-23): `two-games-bugs.py reconnect-body` killed 4 Old Orcs at one spot with 4 reconnects; afterwards one game drew 7 dead Old Orcs there and the other 8.
+      Already after the second reconnect each game drew 3 bodies for 2 deaths. The game that left kept its own earlier body drawn after `Actor removed, form id: FF001C25`.
+      The mages lying there during the reconnects doubled too: the scanner's `more-bodies` in the next test, `brawl` (2, then 3 bodies of one Aspiring Mage in one game, 1 in the other).
 - [ ] **Body flickering and head missing for a few seconds after a respawn** (session 2026-10-31 08:00, player 2 respawning, an older bug by the players' account).
       Not looked at yet.
 - [ ] **`SkyrimVR.exe+0x117B10`, probably moved to `+0x11E941`** A garbage pointer under Skjor's sword in Whiterun, 5 s after this game spawned him

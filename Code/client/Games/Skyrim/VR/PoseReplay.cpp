@@ -194,6 +194,17 @@ void FinishFrameEnd() noexcept
 }
 
 /**
+ * Forget every kept copy, for a frame end that poses none: under a loading screen, whose load may free the 3D they were taken from.
+ * A new 3D can take an old one's address, and its nodes the old bones' addresses, so the checks of a kept write could pass on another node.
+ */
+void ForgetAll() noexcept
+{
+    std::unique_lock lock(s_lock);
+    s_kept.clear();
+    s_keptCount.store(0, std::memory_order_release);
+}
+
+/**
  * TEMPORARY (PoseKeepDiag): take a kept copy's update counts and start them again.
  *
  * @param aFormId The copy's form id.

@@ -229,7 +229,8 @@ void OverlayClient::ProcessSetTimeCommand(CefRefPtr<CefListValue> aEventArgs)
     const uint8_t hours = static_cast<uint8_t>(aEventArgs->GetInt(0));
     const uint8_t minutes = static_cast<uint8_t>(aEventArgs->GetInt(1));
     const uint32_t senderId = m_transport.GetLocalPlayerId();
-    World::Get().GetDispatcher().trigger(SetTimeCommandEvent(hours, minutes, senderId));
+    // The dispatcher belongs to the game thread and this runs on the browser's, so the event is raised on the game thread.
+    World::Get().GetRunner().Queue([hours, minutes, senderId]() { World::Get().GetDispatcher().trigger(SetTimeCommandEvent(hours, minutes, senderId)); });
 }
 
 void OverlayClient::ProcessTeleportMessage(CefRefPtr<CefListValue> aEventArgs)

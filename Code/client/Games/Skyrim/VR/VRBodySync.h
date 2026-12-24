@@ -15,7 +15,7 @@ struct PlayerCharacter;
 //! Writing from the animation job threads would let the renderer read half-written bones.
 namespace VRBodySync
 {
-//! Renderer frame end (BSGraphics StopTimer). One thread, once per frame.
+//! Renderer frame end (BSGraphics StopTimer), once per frame; it works only on the game's main thread, so a loading screen's frames, which end on another, do nothing.
 void OnFrameEnd() noexcept;
 //! The start of a frame, on the main thread: weapon bodies found at the last frame end go in the world here.
 void AddPendingWeaponBodies() noexcept;
