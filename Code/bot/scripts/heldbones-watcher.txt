@@ -1,0 +1,18 @@
+# The half of the heldbones pair whose game runs the NPC (see heldbones-actor.txt).
+log heldbones watcher
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+log bringing a living NPC of mine
+npc 3550C
+waitfor owned == 1 30
+log the other side holds him: his bones come here
+waitfor bonesago mynpc <= 300 40
+expect owned == 1
+wait 2
+expect bonesago mynpc <= 300
+log the hand lets go: the bones stop, and he is still mine
+waitfor bonesago mynpc >= 1500 20
+expect owned == 1
+log done
+stop

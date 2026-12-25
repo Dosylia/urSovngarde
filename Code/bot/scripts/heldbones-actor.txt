@@ -1,0 +1,19 @@
+# The bones of an NPC another game runs reach that game from the player who holds it, while the NPC stays there; nothing else of it does.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Pair heldbones
+#
+# An NPC that sits is not taken over by the holder's game (WhyHeldNpcStaysWithOwner), so the holder's game sends its bones and the server passes them to the one that runs it (RelayHeldBones).
+# The other side runs Embry's reference: pairs share a server, where one reference is one actor, and no other pair registers this one.
+# This side holds him for 5 s. The watching side checks that his bones came, stopped with the hold, and that he stayed its own.
+log heldbones actor
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+waitfor known ref:3550C 40
+wait 4
+log holding the other side's NPC: only his bones go from here
+holdbones ref:3550C 5
+expect owned == 0
+wait 6
+log done
+stop

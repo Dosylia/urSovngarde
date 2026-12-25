@@ -5079,6 +5079,8 @@ void OnFrameEnd() noexcept
         const ActorExtension* pBodyExtension = pActor->GetExtension();
         const bool cKnockedNpc = pBodyExtension && !pBodyExtension->IsRemotePlayer() && !pBodyExtension->IsLocalPlayer() && pActor->actorState.IsInKnockRagdoll() &&
                                  !pActor->actorState.IsBleedingOut();
+        // An NPC this game runs, bent by another player's hand (HeldElsewhere): its weapons and their bodies stay the game's own.
+        const bool cRunHere = pBodyExtension && pBodyExtension->IsLocal();
 #ifndef SKYRIMVR
         // On flat only remote players are posed: an NPC's body sent by its owner is placed through VR's physics (PlaceCorpse), which flat lacks.
         if (!pBodyExtension || !pBodyExtension->IsRemotePlayer())
@@ -5112,10 +5114,10 @@ void OnFrameEnd() noexcept
         }
         else if (pBodyExtension && !pBodyExtension->IsRemotePlayer() && !pBodyExtension->IsLocalPlayer())
         {
-            // A living NPC whose owner sends its bones is in a hand in that game (CaptureHeldPose); the other half of the sender's line.
+            // A living NPC whose bones come from another game is in a hand there (CaptureHeldPose); the other half of the sender's line.
             static std::unordered_map<uint32_t, Throttle> s_heldSaid;
             if (s_heldSaid.try_emplace(formId, std::chrono::seconds(5)).first->second.TakeTurn(now))
-                spdlog::info("VRBodySync: posing NPC {:X} from its owner's bones (a hand holds it over there)", formId);
+                spdlog::info("VRBodySync: posing NPC {:X} from {} (a hand holds it over there)", formId, cRunHere ? "the bones of the player who holds it" : "its owner's bones");
         }
 
         Rig& rig = s_rigs[formId];
@@ -5190,7 +5192,8 @@ void OnFrameEnd() noexcept
 #ifdef SKYRIMVR
             // Its weapon body stays in the world out of view too, where the game's animation has it.
             // Taking it out and back in each time the copy leaves view would be churn for nothing.
-            UpdateWeaponBodies(formId, pActor, rig);
+            if (!cRunHere)
+                UpdateWeaponBodies(formId, pActor, rig);
 #endif
             whyNotPosed("out of view");
             if (pCount)
@@ -5372,8 +5375,11 @@ void OnFrameEnd() noexcept
         // The weapons' physics bodies, blade contact and the drawn pose for the hit rule exist only in VR builds.
 #ifdef SKYRIMVR
         LogPhysicsOnce(formId, rig);
-        UpdateWeaponBodies(formId, pActor, rig);
-        RecordCopyBlades(formId, pActor, bladeExtents);
+        if (!cRunHere)
+        {
+            UpdateWeaponBodies(formId, pActor, rig);
+            RecordCopyBlades(formId, pActor, bladeExtents);
+        }
         if (!isBody && pActor->GetExtension() && pActor->GetExtension()->IsRemotePlayer())
             RecordDrawnPose(formId, pActor, rig);
 #endif
@@ -7511,7 +7517,7 @@ bool IsRemoteBodyGrabbedHere(Actor* apActor, const glm::vec3& acOwnerPosition) n
 }
 
 /**
- * Read the pose of an actor this game runs that a hand moves: a dead or knocked-down body, or a living actor in one of this player's hands.
+ * Read the pose of an actor a hand moves: a dead or knocked-down body this game runs, or a living actor in one of this player's hands, whichever game runs it.
  * A body is sent while it moves and for two seconds after; a held actor while the caller says it is held.
  *
  * @param apActor The actor.

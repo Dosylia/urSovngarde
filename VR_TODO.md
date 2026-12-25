@@ -172,8 +172,14 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
   Play check: when a weapon or an NPC cannot be seen for some seconds, note the time and keep the log.
 - [ ] **A loading screen over 25 s is made longer by this client's own freeze report.** Known from the logs, not changed.
   The watchdog writes a small dump in every load that long, with every thread held: 8 s in the session of 2026-12-25, 1 to 15 s in others.
-- [ ] **An NPC that sits or lies down is not seen moving when a player whose game does not run it moves it (play 2026-12-25 11:30, Embry and Sigrid).** Cause known, not fixed.
-  Such an NPC is not taken over (`WhyHeldNpcStaysWithOwner`), as it could lose its seat, and only the game that runs an NPC sends its bones. The other way round works.
+- [ ] **An NPC that sits or lies down was not seen moving when a player whose game does not run it moved it (play 2026-12-25 11:30, Embry and Sigrid). Fixed, rig-tested, not seen in play.**
+  Such an NPC is not taken over (`WhyHeldNpcStaysWithOwner`), as it could lose its seat, and only the game that ran an NPC sent its bones.
+  Now the holder's game sends the bones of such an NPC too, the server passes them on, and the game that runs the NPC draws them. The same goes for another player's follower, a temporary NPC, a mount and a rider.
+  The protocol is unchanged, so old and new builds can play together, but it shows only when both games and the server have the new build.
+  Tests: bot pair `heldbones` red on the server before and green; rig on FUS (2026-12-25, build v1.9.83-106-g4d887261-dirty.bc1fb4f): `live-npc-held-elsewhere` ok (Lydia standing, the bones sent by the bot) and `live-npc-held` ok. A real hand on an NPC that sits can only be checked in play.
+  Play check: the player who joined the other one takes a sitting NPC by the arm or the head for some seconds and moves the hand; the other player sees it move, and it stays in its seat. Then the other way round.
+  In the holder's log: `HeldActor: NPC <form> (server id <id>) is held here, but it sits or lies in furniture, which a takeover could make it leave; left to its owner, which is sent its bones`.
+  In the other player's log: `HeldActor: NPC <form> (server id <id>), which this game runs, is in another player's hand; showing what the hand does to it`, and after the hold `is no longer shown in another player's hand, after <ms> ms`.
 - [ ] **A raised corpse that crumbled in its owner's game stayed a whole body in the other one (play 2026-12-25 11:57).** Not fixed.
   The necromancer died, and 8 s later the body lost its 3D in player 1's game. Its character went to player 2's game, which still showed a body; the audit named it missing for 231 s. That the game turned it to ash is taken from how raised bodies end, not from a log line.
 - [ ] **A head cut off in one game floats in the other, over a body that keeps its own (play 2026-12-25 11:59).** Cause known, not fixed.
@@ -222,7 +228,7 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   Not handed over: the holder's log says why (`left to its owner`), or the server's log says `Rejected claim of an NPC in a player's hand`.
   How long HIGGS holds a standing NPC is not known yet: `HeldActor: <form> is out of this player's hands after <ms> ms` says.
   Then player 2 grabs an enemy in a fight: it is handed over the same way, and fights on in both games after the hand lets go.
-  Then player 2 grabs an NPC sitting on a bench or chair: it stays seated in both games, and the holder's log says `it sits or lies in furniture, which a takeover could make it leave; left to its owner`.
+  Then player 2 grabs an NPC sitting on a bench or chair: it stays seated in both games, and the holder's log says `it sits or lies in furniture, which a takeover could make it leave; left to its owner, which is sent its bones` (the item above on NPCs that sit says what the other player sees).
   The rig held only knocked-down NPCs, and its HIGGS let go of them after about a second.
   A TEMPORARY line in the holder's and the other player's log: `HeldActor: TEMPORARY this game gave back the last reference to <n> bodies (the last of <form>), <m> of them still in a world` must never show an m above 0.
 - [ ] **A save loaded while connected crashed when the other player's copy was removed at that moment (T-351, `SkyrimVR.exe+0x714EB2`). Fixed, rig-tested, not seen in play.**
@@ -1865,7 +1871,7 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       The holding game picks the actors near the player and their bodies at the frame end (`FindHeldActors`), reads HIGGS's constraints on them right before the physics step (`ReadHoldsBeforeStep`), and asks for an NPC another game runs once a hand has held it for 300 ms.
       The claim carries the new `Held` flag of `RequestOwnershipClaim` (protocol `8e297a1c`): the server gives the NPC to the holder at once, leader or not, as it gives a dragged body.
       The holder's game then sends the NPC's bones while the hand holds it and 1 s after; the other games pose their copy from them.
-      Left with its owner, so only the holder sees the hold: a temporary NPC (the server keeps a living one with its owner), a mount, another player's follower, a flying dragon.
+      Left with its owner, whose game is sent the bones instead (bot pair `heldbones`, 2026-12-25): a temporary NPC (the server keeps a living one with its owner), a mount, another player's follower, a flying dragon.
       Also an NPC seated or in bed, or on a ride (a cart's seat, a moving horse), as the leader's claim waits for those: taken over there, it would lose its seat, or the cart would stop.
       After the hold the NPC stays with the holder's game, as a body a hand moved does; the leader's game takes it back only when it finds the NPC anew (a load, the leader coming back).
       Any player in reach can take a living NPC so, in a party or not, as with bodies.
@@ -1873,7 +1879,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Rig on FUS, build 0a00c23 (2026-12-23): `live-npc-held`, `live-protected-kill` and `live-leader-claim-near` ok.
       After a review, build dcc02b7 (2026-12-23, rig on FUS): `live-npc-held` and `live-leader-claim-near` ok; `live-takeover-replayed-idle` invalid as on 2026-12-21 (no nearness claim; the seat watch freed Tolfdir at the late gain).
       After a second review, build f35d197 (2026-12-23, rig on FUS): the look keeps each body's node too, reads the Havok body from its wrapper in the step, and keeps the bhkWorld it found. `live-npc-held` ok (now with Tolfdir disabled while his bodies are kept), `live-leader-claim-near` ok.
-      TEMPORARY in that build, to remove once a play session answers them: the slowest look of every 30 s (rig: at most 0.135 ms), and whether this game ever gives back the last reference to a body still in a world (rig: the line never came, the game still held the bodies); a body kept in its world after its NPC's 3D went could lead contact code to a freed node.
+      Its measurement of the slowest look is answered and removed (95% under 0.21 ms, the worst 2.6 ms).
+      Still TEMPORARY, to remove once a play session answers it: whether this game ever gives back the last reference to a body still in a world (rig: the line never came, the game still held the bodies); a body kept in its world after its NPC's 3D went could lead contact code to a freed node.
       A rig run with Tolfdir kept 60 units from the player through two loading screens (a travel and back): the game lived, each look under 0.2 ms.
       `live-follower` fails on `C:\Fus_new`: Lydia (A2C94) is disabled in that testing save, so the client never sees her; not this change.
       The two-game test `two-games-bugs.py held` could not run: the second game's HIGGS lets go at once (it runs as an overlay), so no game showed the other's hold yet.

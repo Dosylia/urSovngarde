@@ -3506,15 +3506,13 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             pose.NoBones = true;
             if (args.size() > 4 && args[4] == "bones")
             {
-                const auto cLast = std::find_if(m_capture.rbegin(), m_capture.rend(), [](const CapturedUpdate& acCaptured) {
-                    return acCaptured.HasUpdate && acCaptured.Update.UpdatedVRPose.HasData && !acCaptured.Update.UpdatedVRPose.NoBones;
-                });
-                if (cLast == m_capture.rend())
+                const VRPose* pLast = LastCapturedBones();
+                if (!pLast)
                 {
                     spdlog::error("[script] npcmove posed bones: no captured pose to send");
                     return true;
                 }
-                pose = cLast->Update.UpdatedVRPose;
+                pose = *pLast;
                 pose.HasHandCheck = false;
                 pose.HasWeapons = false;
             }
@@ -3526,6 +3524,42 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         // Reliable, unlike a stream of movement: this one step is all the test sends, and no later one would make it good.
         SendMsg(message);
         spdlog::info("[script] NPC {:X} moved to ({:.0f})", npcId, m_npcPosition);
+        return true;
+    }
+
+    // "holdbones ref:<hex> <seconds>": the bones of an NPC another game runs, sent as a game does whose player holds it while it stays there (it sits).
+    // They are those of the last captured pose; without one every bone is unturned, which only shows that they arrive.
+    if (name == "holdbones")
+    {
+        float seconds = 0.f;
+        const KnownActor* pHeld = args.empty() ? nullptr : ActorOfRef(args[0]);
+        if (!pHeld || args.size() < 2 || !ParseFloat(args[1], seconds))
+        {
+            spdlog::error("[script] holdbones needs the reference of a known actor and seconds, e.g. 'holdbones ref:3550C 5'");
+            return true;
+        }
+        static Clock::time_point s_nextSend{};
+        if (now >= s_nextSend)
+        {
+            s_nextSend = now + std::chrono::milliseconds(33);
+            ClientReferencesMoveRequest message{};
+            message.Tick = GetClock().GetCurrentTick();
+            ReferenceUpdate& update = message.Updates[pHeld->ServerId];
+            update.UpdatedMovement.Position = ToNet(pHeld->PositionKnown ? pHeld->Position : m_position);
+            update.UpdatedMovement.CellId = m_cell;
+            update.UpdatedMovement.WorldSpaceId = m_worldSpace;
+            VRPose& pose = update.UpdatedVRPose;
+            pose.HasData = true;
+            if (const VRPose* pLast = LastCapturedBones())
+            {
+                pose.HasLegs = pLast->HasLegs;
+                pose.Bones = pLast->Bones;
+            }
+            SendMsg(message, MovementFlags());
+        }
+        if (Seconds(now - m_commandStart) < seconds)
+            return false;
+        spdlog::info("[script] let go of {:X} after sending its bones for {:.0f} s", pHeld->ServerId, seconds);
         return true;
     }
 
@@ -5639,6 +5673,19 @@ uint32_t Bot::TargetId(const std::string& acWho) const noexcept
     char* pEnd = nullptr;
     const unsigned long cId = std::strtoul(acWho.c_str(), &pEnd, 16);
     return pEnd != acWho.c_str() ? static_cast<uint32_t>(cId) : kNoId;
+}
+
+/**
+ * Find the bones of the newest captured update that has some.
+ *
+ * @return Its pose, or null when nothing captured holds bones.
+ */
+const VRPose* Bot::LastCapturedBones() const noexcept
+{
+    const auto cLast = std::find_if(m_capture.rbegin(), m_capture.rend(), [](const CapturedUpdate& acCaptured) {
+        return acCaptured.HasUpdate && acCaptured.Update.UpdatedVRPose.HasData && !acCaptured.Update.UpdatedVRPose.NoBones;
+    });
+    return cLast == m_capture.rend() ? nullptr : &cLast->Update.UpdatedVRPose;
 }
 
 const KnownActor* Bot::ActorOfRef(const std::string& acWord) const noexcept

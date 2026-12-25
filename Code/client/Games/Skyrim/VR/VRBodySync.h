@@ -111,7 +111,8 @@ bool LastLocalPose(PlayerCharacter* apPlayer, VRPose& aOutPose) noexcept;
 //! Returns false, leaving the pose empty, when the body has not moved since the last send.
 bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept;
 /**
- * Read the pose of a living NPC this machine owns while one of this player's HIGGS hands holds it, so the other players see what the hand does to it.
+ * Read the pose of a living NPC while one of this player's HIGGS hands holds it, so the other players see what the hand does to it.
+ * It is this game's own NPC, or another game's that stays there while it is held (HeldElsewhere).
  * Upper body, and the legs when the skeleton has them; not where it stands, which its movement sends.
  *
  * @param apActor The NPC.
@@ -119,7 +120,7 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept;
  * @return False, leaving the pose empty, when it has no humanoid skeleton.
  */
 bool CaptureHeldPose(Actor* apActor, VRPose& aOutPose) noexcept;
-//! How long after a hand lets go of a living NPC its owner still sends its bones, while the body goes back to its animation.
+//! How long after a hand lets go of a living NPC its bones are still sent, while the body goes back to its animation.
 constexpr std::chrono::milliseconds cHeldPoseAfter{1000};
 /**
  * Tell how long one of this player's HIGGS hands has held a living actor without letting go.

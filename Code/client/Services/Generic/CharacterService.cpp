@@ -6,6 +6,7 @@
 #include <Copies/CopyRegistry.h>
 #include <Copies/NpcHitDiag.h>
 #include <Copies/Takeover.h>
+#include <Copies/HeldElsewhere.h>
 #include <Copies/QuestTwins.h>
 #include <Copies/PlayerLook.h>
 #include "Forms/TESWorldSpace.h"
@@ -2713,7 +2714,15 @@ void CharacterService::OnReferencesMoveRequest(const ServerReferencesMoveRequest
         const auto cActorEntity = Utils::FindById<RemoteComponent>(view, serverId);
 
         if (!cActorEntity)
+        {
+#ifdef SKYRIMVR
+            // For an NPC this game runs, only the bones of another player who holds it come here (the server's RelayHeldBones).
+            const auto ownView = m_world.view<LocalComponent, FormIdComponent>();
+            if (const auto cOwnEntity = Utils::FindById<LocalComponent>(ownView, serverId))
+                HeldElsewhere::NoteBones(Cast<Actor>(TESForm::GetById(ownView.get<FormIdComponent>(*cOwnEntity).Id)), serverId, acMessage.Tick, update.UpdatedVRPose);
+#endif
             continue;
+        }
 
         auto& interpolationComponent = view.get<InterpolationComponent>(*cActorEntity);
         const auto& movement = update.UpdatedMovement;
@@ -4934,6 +4943,8 @@ void CharacterService::ProcessLeveledConforms() noexcept
     }
 }
 
+static bool SendsBonesToOwner(Actor* apActor, const InterpolationComponent& acInterpolation) noexcept;
+
 void CharacterService::RunLocalUpdates() const noexcept
 {
     // The local player is sent at ~30 Hz for smooth VR head and hand movement, mounts and actors in combat too, other actors at 10 Hz.
@@ -5067,6 +5078,19 @@ void CharacterService::RunLocalUpdates() const noexcept
         else
             movers.push_back(Mover{localComponent.Id, pActor});
     }
+
+#ifdef SKYRIMVR
+    // Another game's NPC in this player's hand that stays with that game: its bones go from here, and the server passes them on (RelayHeldBones).
+    const auto copyView = m_world.view<RemoteComponent, InterpolationComponent, FormIdComponent>();
+    for (const auto cEntity : copyView)
+    {
+        const uint32_t cFormId = copyView.get<FormIdComponent>(cEntity).Id;
+        if (!VRBodySync::WasHeldByThisPlayerWithin(cFormId, VRBodySync::cHeldPoseAfter))
+            continue;
+        if (Actor* pActor = Cast<Actor>(TESForm::GetById(cFormId)); pActor && SendsBonesToOwner(pActor, copyView.get<InterpolationComponent>(cEntity)))
+            movers.push_back(Mover{copyView.get<RemoteComponent>(cEntity).Id, pActor});
+    }
+#endif
 
     if (!actionsMessage.Actions.empty())
         m_transport.Send(actionsMessage);
@@ -5471,9 +5495,25 @@ static const char* WhyHeldNpcStaysWithOwner(Actor* apActor, const InterpolationC
 }
 
 /**
+ * Check whether this game sends the bones of another game's NPC that this player holds or just let go of, as the NPC stays with that game.
+ * One its owner's hand moves too is left to its owner's bones, and one this game may ask for is shown once it has it (AskForHeldNpc).
+ *
+ * @param apActor The NPC, another game's, in this player's hand.
+ * @param acInterpolation Its playback of its owner's reports, with the bones its owner sends.
+ * @return True when its bones go from here.
+ */
+static bool SendsBonesToOwner(Actor* apActor, const InterpolationComponent& acInterpolation) noexcept
+{
+    const auto& state = apActor->actorState;
+    if (apActor->GetExtension()->IsRemotePlayer() || state.IsDeadOrDying() || state.IsBleedingOut() || state.IsInKnockRagdoll())
+        return false;
+    return !acInterpolation.InterpolatedVRPose.HasData && WhyHeldNpcStaysWithOwner(apActor, acInterpolation) != nullptr;
+}
+
+/**
  * Ask for a living NPC another game runs once one of this player's HIGGS hands has held it for a moment, as a body in a hand is asked for.
- * Only the game that runs an NPC sends its bones, so the others see what the hand does to it once this game runs it.
- * Once per hold, and not when it stays with its owner (WhyHeldNpcStaysWithOwner).
+ * Only the game that runs an NPC sends its movement, so the others see what the hand does to it once this game runs it.
+ * Once per hold, and not while it stays with its owner (WhyHeldNpcStaysWithOwner): one that gets up from its chair in the hand is asked for then.
  *
  * @param aEntity The NPC's entity.
  * @param apActor The NPC.
@@ -5484,24 +5524,34 @@ void CharacterService::AskForHeldNpc(const entt::entity aEntity, Actor* apActor,
 {
     // Held a third of a second, as for a body, so that a hand passing through does not ask.
     constexpr auto cHeldBeforeAsking = 300ms;
-    // The NPCs asked about in the hold going on now; a hold that ended is forgotten, so the next one asks again.
-    static std::unordered_set<uint32_t> s_askedThisHold;
+    // What was done about the hold going on now; a hold that ended is forgotten, so the next one asks again.
+    struct Answer
+    {
+        bool Asked = false;
+        bool SaidItStays = false;
+    };
+    static std::unordered_map<uint32_t, Answer> s_holdsNow;
 
     const auto cHeldFor = VRBodySync::HeldByThisPlayerFor(apActor->formID);
     if (cHeldFor == 0ms)
     {
-        s_askedThisHold.erase(apActor->formID);
+        s_holdsNow.erase(apActor->formID);
         return;
     }
-    if (cHeldFor < cHeldBeforeAsking || apActor->IsDead() || !s_askedThisHold.insert(apActor->formID).second)
+    if (cHeldFor < cHeldBeforeAsking || apActor->IsDead())
+        return;
+    Answer& answer = s_holdsNow[apActor->formID];
+    if (answer.Asked)
         return;
 
     if (const char* pStaysBecause = WhyHeldNpcStaysWithOwner(apActor, acInterpolation))
     {
-        spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here, but {}; left to its owner, and only this player sees the hold", apActor->formID, acRemote.Id,
-                     pStaysBecause);
+        if (!std::exchange(answer.SaidItStays, true))
+            spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here, but {}; left to its owner, {}", apActor->formID, acRemote.Id, pStaysBecause,
+                         SendsBonesToOwner(apActor, acInterpolation) ? "which is sent its bones" : "and only this player sees the hold");
         return;
     }
+    answer.Asked = true;
     spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here; asking for it, so that this side sends its bones", apActor->formID, acRemote.Id);
     if (!RequestOwnership(apActor->formID, acRemote.Id, aEntity, ClaimReason::Held))
         spdlog::info("HeldActor: NPC {:X}: not asked after all (ownership epoch {} known here)", apActor->formID, acRemote.OwnershipEpoch);
@@ -5554,6 +5604,10 @@ void CharacterService::RunRemoteUpdates() noexcept
             AskForHeldNpc(entity, pActor, interpolatedEntities.get<RemoteComponent>(entity), interpolationComponent);
 #endif
     }
+
+#ifdef SKYRIMVR
+    HeldElsewhere::ShowHolds();
+#endif
 
     auto animatedView = m_world.view<RemoteComponent, RemoteAnimationComponent, FormIdComponent>();
 
