@@ -552,6 +552,17 @@ uint32_t UI::LoadingScreensQueued()
     return s_loadingScreensQueued.load();
 }
 
+/**
+ * Tell whether a menu holds the world still now.
+ *
+ * @return True when one does; false too before the game made its UI.
+ */
+bool UI::IsGamePaused() noexcept
+{
+    const UI* pUI = Get();
+    return pUI && pUI->numPausesGame > 0;
+}
+
 static TiltedPhoques::Initializer s_s(
     []()
     {

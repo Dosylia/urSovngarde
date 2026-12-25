@@ -66,6 +66,48 @@ TEST_CASE("a copy that arrives is forced once whatever its state, and one really
     REQUIRE_FALSE(IsDrawDone(cAskedToDraw, DrawPass{false, false, true, std::nullopt}));
 }
 
+TEST_CASE("a draw played before the copy got its inventory is forced again, as the weapon was not on the body then", "[weapon-draw]")
+{
+    // It came sheathed with a history up to 4000, and its graph played its owner's draw of 4500 right before the inventory was given.
+    const Queued cQueued = AtArrival(false, OwnerActions{4000, 4500, true, 4500});
+    REQUIRE(cQueued.Drawn);
+    REQUIRE_FALSE(HasPlayedOwnersDraw(OwnerActions{cQueued.NewestAction, 4500, true, 4500}));
+    REQUIRE(IsToBeDrawn(cQueued.Drawn, OwnerActions{cQueued.NewestAction, 4500, true, 4500}));
+    // A draw its owner makes after that is its own, and nothing is forced.
+    REQUIRE(HasPlayedOwnersDraw(OwnerActions{cQueued.NewestAction, 5200, true, 5200}));
+}
+
+TEST_CASE("a copy that got its inventory with nothing new replayed is queued as it came", "[weapon-draw]")
+{
+    const Queued cDrawnOne = AtArrival(true, OwnerActions{4000, 3500, false, 0});
+    REQUIRE(cDrawnOne.Drawn);
+    REQUIRE(cDrawnOne.NewestAction == 4000);
+    REQUIRE_FALSE(AtArrival(false, OwnerActions{}).Drawn);
+    // Its owner sheathed in the meantime, which the copy's game refused.
+    REQUIRE_FALSE(AtArrival(true, OwnerActions{4000, 4600, false, 0}).Drawn);
+}
+
+TEST_CASE("a draw or a sheathe that came to nothing is told once it had its time", "[weapon-draw]")
+{
+    // Staggered while drawing; staggered while sheathing.
+    REQUIRE(HasDrawFailed(cSheathed, true, cDrawTakesMs));
+    REQUIRE(HasDrawFailed(cDrawn, false, cDrawTakesMs + 500));
+    // Ended as said, not given its time yet, or nothing said since the last telling.
+    REQUIRE_FALSE(HasDrawFailed(cSheathed, true, 900));
+    REQUIRE_FALSE(HasDrawFailed(cDrawn, true, 60000));
+    REQUIRE_FALSE(HasDrawFailed(cSheathed, false, 60000));
+    REQUIRE_FALSE(HasDrawFailed(cDrawn, std::nullopt, 60000));
+}
+
+TEST_CASE("a draw or a sheathe still under way has not come to nothing, however long it takes", "[weapon-draw]")
+{
+    // Held by a menu that pauses the game, or slowed with time itself.
+    REQUIRE_FALSE(HasDrawFailed(cAskedToDraw, true, 60000));
+    REQUIRE_FALSE(HasDrawFailed(cDrawing, true, 60000));
+    REQUIRE_FALSE(HasDrawFailed(cAskedToSheathe, false, 60000));
+    REQUIRE_FALSE(HasDrawFailed(cSheathing, false, 60000));
+}
+
 TEST_CASE("only the game's equip and unequip events draw or sheathe", "[weapon-draw]")
 {
     REQUIRE(WeaponDrawEvents::DrawsWeapon("WeapForceEquip") == true);

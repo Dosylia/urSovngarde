@@ -259,7 +259,7 @@ FightAudit::Outcome CombatService::LaunchRemoteProjectile(const NotifyProjectile
 
     // Not while this game is paused (the journal, the console).
     // A projectile launched into a paused world hangs where it was made, and all of them land at once on unpause.
-    if (const UI* pUI = UI::Get(); pUI && pUI->numPausesGame > 0)
+    if (UI::IsGamePaused())
     {
         static std::chrono::steady_clock::time_point s_nextSaid{};
         if (std::chrono::steady_clock::now() >= s_nextSaid)

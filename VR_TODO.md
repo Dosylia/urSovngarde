@@ -183,10 +183,11 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 - [ ] **Found by a review of the whole audit set (2026-12-25), by reading the code. None was seen in play or on the rig.**
   Fixed in 313cc6c, not in play:
   - The audit read NPCs' bodies from the mod's own update, beside other game threads; a weapon or body swapped at that instant could crash the game. It now reads between frames on the main thread: 0.6 ms at most on the rig, 1.4 ms once right after a load (`audit` in the `Perf` line, with its longest).
+  - An NPC who draws while its copy still waits for its 3D: the draw played before the inventory was given, and the queued one was dropped. The copy is now given what its owner did meanwhile (`AtArrival`).
+  - An NPC whose draw or sheathe is broken off: the server took the new state from the action. Its owner now says so after 3 s (`Weapon of ...: its last draw came to nothing`), once the weapon is all the way out or away; one left halfway is not corrected.
   - `ShownBody` forgets the nodes it kept at a loading screen.
+  Rig: `npc-draw` and `npc-sheathe` pass; unit tests `[weapon-draw]`. The broken-off draw was caught once on the rig, an NPC whose fight ended as it drew, and the server was told; the early draw was not seen happening.
   Still open:
-  An NPC who draws while its copy still waits for its 3D: the draw can play before the inventory is given, and the queued one is then dropped (`RefreshQueuedDraw`, "nothing is forced"), so the weapon may stay in the sheath.
-  An NPC whose draw or sheathe is broken off: the server took the new state from the action (`KeepActions`) and its owner sends no correction, so a copy made later can come with the wrong one.
   An NPC given its inventory by the mod loses the game's note that its leveled items were already rolled (`DropSpentList`); a script that then changes its outfit could give it a second set.
   A chest or NPC with a quest item: a tempered or enchanted item put back there may come back plain (`RemoveNonQuestItems`). Older than this set.
   The QuickLoot VR fix starts only once an NPC with a face is loaded: a save loaded in an empty house is not covered until then.

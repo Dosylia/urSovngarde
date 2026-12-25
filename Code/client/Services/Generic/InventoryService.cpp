@@ -1,4 +1,5 @@
 #include <Services/InventoryService.h>
+#include <Services/WeaponDrawRules.h>
 #include <Helpers/Throttle.h>
 #include <Services/Generic/NpcEquipmentCheck.h>
 #include <Services/Generic/PlayerCopyWeapon.h>
@@ -394,6 +395,10 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
     }
 }
 
+/**
+ * Twice a second: tell the server of each character of this game whose weapon came out or was put away.
+ * Told too is a draw or a sheathe that came to nothing, as in a stagger: the server took the action at its word (WeaponDrawRules::HasDrawFailed).
+ */
 void InventoryService::RunWeaponStateUpdates() noexcept
 {
     if (!m_transport.IsConnected())
@@ -402,6 +407,12 @@ void InventoryService::RunWeaponStateUpdates() noexcept
     static Throttle s_sendThrottle(500ms);
     if (!s_sendThrottle.TakeTurn())
         return;
+
+    // A paused game holds a draw or a sheathe where it is: its time starts again once the game runs.
+    static std::chrono::steady_clock::time_point s_lastPaused{};
+    const auto cNow = std::chrono::steady_clock::now();
+    if (UI::IsGamePaused())
+        s_lastPaused = cNow;
 
     auto view = m_world.view<FormIdComponent, LocalComponent>();
 
@@ -415,9 +426,16 @@ void InventoryService::RunWeaponStateUpdates() noexcept
         auto& localComponent = view.get<LocalComponent>(entity);
 
         bool isWeaponDrawn = pActor->actorState.IsWeaponDrawn();
-        if (isWeaponDrawn != localComponent.IsWeaponDrawn)
+        const auto cSinceAction = std::chrono::duration_cast<std::chrono::milliseconds>(cNow - std::max(localComponent.LastDrawActionAt, s_lastPaused)).count();
+        const bool cFailed = WeaponDrawRules::HasDrawFailed(static_cast<uint32_t>(pActor->actorState.GetWeaponState()), localComponent.DrawnByLastAction,
+                                                            static_cast<uint64_t>(cSinceAction));
+        if (cFailed)
+            spdlog::info("Weapon of {:X}: its last {} came to nothing; the server is told its weapon is {}", formIdComponent.Id, isWeaponDrawn ? "sheathe" : "draw",
+                         isWeaponDrawn ? "out" : "away");
+        if (isWeaponDrawn != localComponent.IsWeaponDrawn || cFailed)
         {
             localComponent.IsWeaponDrawn = isWeaponDrawn;
+            localComponent.DrawnByLastAction.reset();
 
             DrawWeaponRequest request;
             request.Id = localComponent.Id;

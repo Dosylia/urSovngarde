@@ -795,7 +795,7 @@ void MagicService::UpdateRevealOtherPlayersEffect(bool aForceTrigger) noexcept
 
     // While a menu pauses the game (on VR the headset's menu, where the button was pressed), the glow would run out unseen.
     // The 10 s start once the game runs again.
-    if (const UI* pUI = UI::Get(); pUI && pUI->numPausesGame > 0)
+    if (UI::IsGamePaused())
     {
         revealStartTimePoint = now;
         lastSendTimePoint = {};

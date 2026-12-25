@@ -49,6 +49,13 @@ public:
     //! PlayerService takes the end of each as a safe point; the client's update does not see the screen itself.
     static uint32_t LoadingScreensQueued();
 
+    /**
+     * Tell whether a menu holds the world still now.
+     *
+     * @return True when one does; false too before the game made its UI.
+     */
+    static bool IsGamePaused() noexcept;
+
     bool GetMenuOpen(const BSFixedString& acName) const;
     void CloseAllMenus();
     void DebugLogAllMenus();

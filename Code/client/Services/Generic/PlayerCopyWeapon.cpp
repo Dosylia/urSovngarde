@@ -34,11 +34,6 @@ struct Wanted
     uint32_t HandMovesSinceEmpty{};
 };
 
-bool IsPaused() noexcept
-{
-    const UI* pUi = UI::Get();
-    return pUi && pUi->numPausesGame > 0;
-}
 // By server id.
 TiltedPhoques::Map<uint32_t, Wanted> s_wanted;
 // The last frame this game was paused.
@@ -113,7 +108,7 @@ namespace PlayerCopyWeapon
  */
 void OnNotify(const NotifyDrawWeapon& acMessage) noexcept
 {
-    const bool cPausedLately = IsPaused() || std::chrono::steady_clock::now() - s_lastPaused < std::chrono::seconds(2);
+    const bool cPausedLately = UI::IsGamePaused() || std::chrono::steady_clock::now() - s_lastPaused < std::chrono::seconds(2);
     s_wanted[acMessage.Id] = Wanted{acMessage.IsWeaponDrawn, {}, 0, acMessage.IsWeaponDrawn && cPausedLately, {}};
 }
 
@@ -156,14 +151,14 @@ void Run(World& aWorld, const bool aConnected) noexcept
 
     static std::chrono::steady_clock::time_point s_nextRun{};
     const auto cNow = std::chrono::steady_clock::now();
-    if (IsPaused())
+    if (UI::IsGamePaused())
         s_lastPaused = cNow;
     if (s_wanted.empty() || cNow < s_nextRun)
         return;
     s_nextRun = cNow + std::chrono::milliseconds(500);
 
     // A paused game refuses the draw as it refused the replay: the wait starts again once it runs.
-    if (IsPaused())
+    if (UI::IsGamePaused())
     {
         for (auto it = s_wanted.begin(); it != s_wanted.end(); ++it)
         {

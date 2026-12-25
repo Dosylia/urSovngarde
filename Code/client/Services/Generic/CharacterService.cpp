@@ -5617,7 +5617,7 @@ void CharacterService::RunRemoteUpdates() noexcept
             pActor->LoadAnimationVariables(waitingFor3D.SpawnRequest.ActionsToReplay.Actions[0].Variables);
         }
 
-        m_weaponDrawUpdates[pActor->formID] = {waitingFor3D.SpawnRequest.IsWeaponDrawn};
+        QueueArrivalDraw(entity, pActor->formID, waitingFor3D.SpawnRequest.IsWeaponDrawn);
         if (waitingFor3D.SpawnRequest.IsPlayer)
             spdlog::info("Player copy {:X} came with its weapon {}", pActor->formID, waitingFor3D.SpawnRequest.IsWeaponDrawn ? "drawn" : "sheathed");
 
@@ -5942,6 +5942,42 @@ void CharacterService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
 }
 
 /**
+ * Tell what a copy's owner did with its weapon, as the actions replayed on the copy show.
+ *
+ * @param acAnimation The copy's animation component.
+ * @param aOldUntil The owner's moment up to which its actions count as old, when later than the history the copy came with.
+ * @return What its owner did.
+ */
+static WeaponDrawRules::OwnerActions OwnerActionsOf(const RemoteAnimationComponent& acAnimation, const uint64_t aOldUntil) noexcept
+{
+    const ActionEvent& acLast = acAnimation.LastRanAction;
+    return WeaponDrawRules::OwnerActions{std::max(aOldUntil, acAnimation.HistoryTick), acLast.Tick,
+                                         WeaponDrawRules::IsWeaponOut(acLast.EventName.c_str(), ActorState::WeaponStateOf(acLast.State2)), acAnimation.LastDrawPlayedTick};
+}
+
+/**
+ * Queue the weapon of a copy that just got its 3D and its inventory: drawn or sheathed as its owner has it by now (WeaponDrawRules::AtArrival).
+ *
+ * @param aEntity The copy's entity.
+ * @param aFormId The copy.
+ * @param aCameDrawn The state the copy was made with.
+ */
+void CharacterService::QueueArrivalDraw(const entt::entity aEntity, const uint32_t aFormId, const bool aCameDrawn) noexcept
+{
+    WeaponDrawData draw(aCameDrawn);
+    if (const auto* pAnimation = m_world.try_get<RemoteAnimationComponent>(aEntity))
+    {
+        const WeaponDrawRules::Queued cQueued = WeaponDrawRules::AtArrival(aCameDrawn, OwnerActionsOf(*pAnimation, 0));
+        if (cQueued.Drawn != aCameDrawn)
+            spdlog::info("Weapon of copy {:X}: it came {}, its owner had it {} before it got its inventory; that is given to it", aFormId, aCameDrawn ? "drawn" : "sheathed",
+                         cQueued.Drawn ? "drawn" : "sheathed");
+        draw.m_drawWeapon = cQueued.Drawn;
+        draw.m_actionTickWhenQueued = cQueued.NewestAction;
+    }
+    m_weaponDrawUpdates[aFormId] = draw;
+}
+
+/**
  * Bring what is queued for a copy that arrived up to its owner's newest actions (WeaponDrawRules).
  * When its owner has drawn or sheathed since, the queued state is changed to that one and given anew.
  *
@@ -5958,10 +5994,7 @@ bool CharacterService::RefreshQueuedDraw(const uint32_t aFormId, WeaponDrawData&
     const auto cEntity = Utils::FindById<FormIdComponent>(view, aFormId);
     if (!cEntity)
         return true;
-    const auto& cAnimation = view.get<RemoteAnimationComponent>(*cEntity);
-    const ActionEvent& cLast = cAnimation.LastRanAction;
-    const WeaponDrawRules::OwnerActions cActions{std::max(aData.m_actionTickWhenQueued, cAnimation.HistoryTick), cLast.Tick,
-                                                 WeaponDrawRules::IsWeaponOut(cLast.EventName.c_str(), ActorState::WeaponStateOf(cLast.State2)), cAnimation.LastDrawPlayedTick};
+    const WeaponDrawRules::OwnerActions cActions = OwnerActionsOf(view.get<RemoteAnimationComponent>(*cEntity), aData.m_actionTickWhenQueued);
     if (WeaponDrawRules::HasPlayedOwnersDraw(cActions))
     {
         spdlog::info("Weapon of copy {:X}: it came {} and has played its owner's own draw or sheathe since; nothing is forced", aFormId, aData.m_drawWeapon ? "drawn" : "sheathed");

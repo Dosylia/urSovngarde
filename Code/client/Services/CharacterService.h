@@ -341,11 +341,20 @@ private:
         bool m_forced = false;
         // The first pass asked for the draw and the game did not start it (WeaponDrawRules::IsDrawDone).
         bool m_firstNeverStarted = false;
-        // The owner's moment of the last action replayed when this was queued for a copy that was already here; 0 for a new one.
+        // The owner's moment of the last action replayed when this was queued; 0 for none.
         uint64_t m_actionTickWhenQueued = 0;
     };
 
     Map<uint32_t, WeaponDrawData> m_weaponDrawUpdates{};
+
+    /**
+     * Queue the weapon of a copy that just got its 3D and its inventory: drawn or sheathed as its owner has it by now (WeaponDrawRules::AtArrival).
+     *
+     * @param aEntity The copy's entity.
+     * @param aFormId The copy.
+     * @param aCameDrawn The state the copy was made with.
+     */
+    void QueueArrivalDraw(entt::entity aEntity, uint32_t aFormId, bool aCameDrawn) noexcept;
 
     /**
      * Bring what is queued for a copy that arrived up to its owner's newest actions (WeaponDrawRules).

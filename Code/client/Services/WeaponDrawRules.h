@@ -18,6 +18,8 @@ constexpr uint32_t cSheathed = 0;
 constexpr uint32_t cAskedToDraw = 1;
 constexpr uint32_t cDrawing = 2;
 constexpr uint32_t cDrawn = 3;
+constexpr uint32_t cAskedToSheathe = 4;
+constexpr uint32_t cSheathing = 5;
 
 /** What the copy's owner did, as the actions replayed on the copy show; each moment is the owner's, on the server's clock. */
 struct OwnerActions
@@ -69,6 +71,43 @@ constexpr bool HasPlayedOwnersDraw(const OwnerActions& acActions) noexcept
 constexpr bool IsToBeDrawn(const bool aArrivedDrawn, const OwnerActions& acActions) noexcept
 {
     return acActions.LastReplayed > acActions.NewestBeforeArrival ? acActions.WeaponOutAtLast.value_or(aArrivedDrawn) : aArrivedDrawn;
+}
+
+/** What a copy is queued for as it gets its 3D and its inventory: weapon drawn or sheathed, and the newest of its owner's actions that counts as old by then. */
+struct Queued
+{
+    bool Drawn{};
+    uint64_t NewestAction{};
+};
+
+/**
+ * Decide what a copy is queued for as it gets its 3D and its inventory: as its owner had it at an action newer than its history, else as it came.
+ * An owner's draw it already played counts as old: it was played before the weapon was on its body, so the draw is forced again.
+ *
+ * @param aCameDrawn The state the copy was made with.
+ * @param acActions What its owner did.
+ * @return What it is queued for.
+ */
+constexpr Queued AtArrival(const bool aCameDrawn, const OwnerActions& acActions) noexcept
+{
+    return Queued{IsToBeDrawn(aCameDrawn, acActions), acActions.LastReplayed > acActions.NewestBeforeArrival ? acActions.LastReplayed : acActions.NewestBeforeArrival};
+}
+
+//! How long a draw or a sheathe is given to end, in milliseconds: the slowest weapons take about two seconds.
+constexpr uint64_t cDrawTakesMs = 3000;
+
+/**
+ * Tell whether an owner's draw or sheathe came to nothing, so the server, which took it at its word, is to be told how the weapon really is.
+ * Only a weapon all the way out or away tells: slowed time stretches a draw or a sheathe beyond any wait, and an actor can stay on its way.
+ *
+ * @param aWeaponState The weapon state now.
+ * @param aSaidByAction Whether the last draw or sheathe sent said the weapon would be out; none when nothing sent since says so.
+ * @param aMsSinceAction How long the game has run since that was sent, in milliseconds.
+ * @return True when it did.
+ */
+constexpr bool HasDrawFailed(const uint32_t aWeaponState, const std::optional<bool> aSaidByAction, const uint64_t aMsSinceAction) noexcept
+{
+    return aSaidByAction.has_value() && aWeaponState == (*aSaidByAction ? cSheathed : cDrawn) && aMsSinceAction >= cDrawTakesMs;
 }
 
 /** A pass that forces a copy's draw: half a second and two seconds after it arrives. */

@@ -504,6 +504,16 @@ void AnimationSystem::SerializeActions(RequestActionEvents& aMessage, LocalCompo
     if (latestAction)
         localComponent.CurrentAction = latestAction.MoveResult();
 
+    // The server takes a draw or a sheathe at its word, so what it was told is kept to be checked against the weapon later.
+    for (const ActionEvent& acAction : animationComponent.Actions)
+    {
+        if (const std::optional<bool> cDraws = WeaponDrawEvents::DrawsWeapon(acAction.EventName.c_str()))
+        {
+            localComponent.DrawnByLastAction = cDraws;
+            localComponent.LastDrawActionAt = std::chrono::steady_clock::now();
+        }
+    }
+
     aMessage.Actions[localComponent.Id] = std::move(animationComponent.Actions);
     animationComponent.Actions.clear();
 }
