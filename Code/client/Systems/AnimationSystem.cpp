@@ -25,6 +25,7 @@
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWorldSpace.h>
 #include <NetImmerse/NiTransform.h>
+#include <WeaponDrawEvents.h>
 
 #ifdef SKYRIMVR
 #include <PlayerCharacter.h>
@@ -37,6 +38,14 @@
 
 extern thread_local const char* g_animErrorCode;
 
+/**
+ * Play a copy's next action from its owner, once the copy's clock has reached the owner's moment of it.
+ *
+ * @param aWorld The client's world.
+ * @param apActor The copy.
+ * @param aAnimationComponent Its owner's actions, waiting to be played.
+ * @param aTick The copy's clock now: its owner's moments come due by it.
+ */
 void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationComponent& aAnimationComponent, const uint64_t aTick) noexcept
 {
     auto& actions = aAnimationComponent.TimePoints;
@@ -129,6 +138,8 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
 
         const auto result = ActorMediator::Get()->ForceAction(&actionData);
+        if (result && WeaponDrawEvents::DrawsWeapon(first.EventName.c_str()))
+            aAnimationComponent.LastDrawPlayedTick = first.Tick;
 
         // The game can refuse "bleedOutStop" as an action, which leaves the copy down while its owner is up again.
         // Sending the graph event itself takes the copy out of the pose, as on the owner's side.
@@ -249,6 +260,8 @@ void AnimationSystem::AddActionsForReplay(RemoteAnimationComponent& aAnimationCo
     aAnimationComponent.TimePoints.insert(aAnimationComponent.TimePoints.end(), acReplay.Actions.begin(),
                                           acReplay.Actions.end());
     aAnimationComponent.ReplayCount = acReplay.Actions.size();
+    for (const ActionEvent& cAction : acReplay.Actions)
+        aAnimationComponent.HistoryTick = std::max(aAnimationComponent.HistoryTick, cAction.Tick);
     aAnimationComponent.ResetAnimationGraphForReplay = acReplay.ResetAnimationGraph;
 
     TrimBacklog(aAnimationComponent, 0);

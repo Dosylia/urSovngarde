@@ -14,6 +14,7 @@
 #include <Services/Generic/ServerInventory.h>
 
 #include <Services/CharacterService.h>
+#include <Services/WeaponDrawRules.h>
 #include <Services/CombatService.h>
 #include <Services/QuestService.h>
 #include <Services/TransportService.h>
@@ -33,6 +34,7 @@
 #include <Games/Misc/SubtitleManager.h>
 
 #include <Forms/TESNPC.h>
+#include <Forms/TESObjectWEAP.h>
 #include <Interface/UI.h>
 #include <Forms/TESQuest.h>
 
@@ -1412,7 +1414,12 @@ void CharacterService::ReconcileActorData(
             apActor->SetWeaponDrawnEx(acActorData.IsWeaponDrawn);
     }
     else
-        m_weaponDrawUpdates[apActor->formID] = {acActorData.IsWeaponDrawn};
+    {
+        WeaponDrawData draw(acActorData.IsWeaponDrawn);
+        if (const auto* pAnimation = m_world.try_get<RemoteAnimationComponent>(aEntity))
+            draw.m_actionTickWhenQueued = pAnimation->LastRanAction.Tick;
+        m_weaponDrawUpdates[apActor->formID] = draw;
+    }
 }
 
 /**
@@ -5902,6 +5909,65 @@ void CharacterService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
 }
 
 /**
+ * Bring what is queued for a copy that arrived up to its owner's newest actions (WeaponDrawRules).
+ * When its owner has drawn or sheathed since, the queued state is changed to that one and given anew.
+ *
+ * @param aFormId The copy.
+ * @param aData What is queued for it.
+ * @return False when the copy has played its owner's own draw or sheathe since, so nothing is left to force.
+ */
+bool CharacterService::RefreshQueuedDraw(const uint32_t aFormId, WeaponDrawData& aData) const noexcept
+{
+    // Asked for a copy already in view: the newest state is what was asked.
+    if (aData.m_correction || aData.m_forced)
+        return true;
+    const auto view = m_world.view<FormIdComponent, RemoteAnimationComponent>();
+    const auto cEntity = Utils::FindById<FormIdComponent>(view, aFormId);
+    if (!cEntity)
+        return true;
+    const auto& cAnimation = view.get<RemoteAnimationComponent>(*cEntity);
+    const ActionEvent& cLast = cAnimation.LastRanAction;
+    const WeaponDrawRules::OwnerActions cActions{std::max(aData.m_actionTickWhenQueued, cAnimation.HistoryTick), cLast.Tick,
+                                                 WeaponDrawRules::IsWeaponOut(cLast.EventName.c_str(), ActorState::WeaponStateOf(cLast.State2)), cAnimation.LastDrawPlayedTick};
+    if (WeaponDrawRules::HasPlayedOwnersDraw(cActions))
+    {
+        spdlog::info("Weapon of copy {:X}: it came {} and has played its owner's own draw or sheathe since; nothing is forced", aFormId, aData.m_drawWeapon ? "drawn" : "sheathed");
+        return false;
+    }
+    if (const bool cToBeDrawn = WeaponDrawRules::IsToBeDrawn(aData.m_drawWeapon, cActions); cToBeDrawn != aData.m_drawWeapon)
+    {
+        spdlog::info("Weapon of copy {:X}: it came {}, its owner has it {} since; that is given to it", aFormId, aData.m_drawWeapon ? "drawn" : "sheathed",
+                     cToBeDrawn ? "drawn" : "sheathed");
+        const uint64_t cQueuedAt = aData.m_actionTickWhenQueued;
+        aData = WeaponDrawData(cToBeDrawn);
+        aData.m_actionTickWhenQueued = cQueuedAt;
+    }
+    return true;
+}
+
+/**
+ * Tell whether the weapon in a copy's right hand, by the game's own list, still hangs in its sheath on the copy's body.
+ * Only a swung weapon and a bow have a sheath that is known here, and only on VR.
+ *
+ * @param apActor The copy; never null.
+ * @return True when it does, false when it does not; none when that cannot be told.
+ */
+static std::optional<bool> IsWeaponStillInSheath([[maybe_unused]] Actor* apActor) noexcept
+{
+#ifdef SKYRIMVR
+    const TESForm* pRight = apActor->GetEquippedWeapon(1);
+    if (!pRight || pRight->formType != FormType::Weapon)
+        return std::nullopt;
+    const auto* pWeapon = static_cast<const TESObjectWEAP*>(pRight);
+    if (pWeapon->IsSwung())
+        return VRBodySync::HasWeaponInSheath(apActor);
+    if (pWeapon->GetKind() == TESObjectWEAP::Kind::Bow)
+        return VRBodySync::HasBowInSheath(apActor);
+#endif
+    return std::nullopt;
+}
+
+/**
  * Draw or sheathe the copies queued for it, each in two passes: the game's own weapon drawing does not always take at once.
  *
  * @param acUpdateEvent The update, for the time since the last one.
@@ -5915,6 +5981,11 @@ void CharacterService::ApplyCachedWeaponDraws(const UpdateEvent& acUpdateEvent) 
         auto& data = m_weaponDrawUpdates[cId];
 
         data.m_timer += acUpdateEvent.Delta;
+        if (!RefreshQueuedDraw(cId, data))
+        {
+            toRemove.push_back(cId);
+            continue;
+        }
 
         // Remote actors get 2 passes because Skyrim's weapon drawing is the most finnicky thing in existence.
         double maxTime = data.m_isFirstPass ? 0.5 : 2.0;
@@ -5922,7 +5993,8 @@ void CharacterService::ApplyCachedWeaponDraws(const UpdateEvent& acUpdateEvent) 
             continue;
 
         Actor* pActor = Cast<Actor>(TESForm::GetById(cId));
-        if (!pActor || !pActor->GetExtension()->IsRemote())
+        // A body draws nothing.
+        if (!pActor || !pActor->GetExtension()->IsRemote() || pActor->actorState.IsDeadOrDying())
         {
             toRemove.push_back(cId);
             continue;
@@ -5936,14 +6008,18 @@ void CharacterService::ApplyCachedWeaponDraws(const UpdateEvent& acUpdateEvent) 
         const bool cAlreadySheathed = !data.m_drawWeapon && cStateBefore == ActorState::WeaponState::Sheathed;
         // A draw that took is not forced again: a drawn copy would be left half-drawn (wantToDraw) for good, or draw its sword twice.
         // The first pass of a copy that just arrived is forced all the same, as its state may say drawn with no draw played.
-        const bool cAlreadyDrawn = data.m_drawWeapon && cStateBefore == ActorState::WeaponState::Drawn && (data.m_correction || !data.m_isFirstPass);
+        const WeaponDrawRules::DrawPass cPass{data.m_isFirstPass, data.m_correction, data.m_firstNeverStarted, data.m_firstNeverStarted ? IsWeaponStillInSheath(pActor) : std::nullopt};
+        const bool cAlreadyDrawn = data.m_drawWeapon && WeaponDrawRules::IsDrawDone(static_cast<uint32_t>(cStateBefore), cPass);
         if (!cAlreadySheathed && !cAlreadyDrawn)
             pActor->SetWeaponDrawnEx(data.m_drawWeapon);
+        data.m_firstNeverStarted = data.m_isFirstPass && data.m_drawWeapon && pActor->actorState.GetWeaponState() == ActorState::WeaponState::WantToDraw;
         // A forced draw that started is not played again by the second pass on a copy in view.
-        if (data.m_forced && data.m_isFirstPass && pActor->actorState.GetWeaponState() != ActorState::WeaponState::Sheathed)
+        if (data.m_forced && data.m_isFirstPass && !data.m_firstNeverStarted && pActor->actorState.GetWeaponState() != ActorState::WeaponState::Sheathed)
             data.m_correction = true;
-        if (pActor->GetExtension()->IsRemotePlayer())
-            spdlog::info("Weapon of player copy {:X} {} ({} pass); the game went from {} to {}", cId,
+        // TEMPORARY for an NPC's copy that arrives with its weapon out: says whether the game took each forced draw.
+        const bool cPlayerCopy = pActor->GetExtension()->IsRemotePlayer();
+        if (cPlayerCopy || data.m_drawWeapon)
+            spdlog::info("Weapon of {} copy {:X} {} ({} pass); the game went from {} to {}", cPlayerCopy ? "player" : "NPC", cId,
                          cAlreadySheathed ? "already sheathed, left as it is" : cAlreadyDrawn ? "already drawn, left as it is" : data.m_drawWeapon ? "set drawn" : "set sheathed",
                          data.m_isFirstPass ? "first" : "second", ActorState::WeaponStateName(cStateBefore), ActorState::WeaponStateName(pActor->actorState.GetWeaponState()));
 

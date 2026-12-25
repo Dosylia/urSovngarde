@@ -207,7 +207,11 @@ void Run(World& aWorld, const bool aConnected) noexcept
         const bool cDown = pActor && (pActor->actorState.IsDeadOrDying() || pActor->actorState.IsBleedingOut() || pActor->actorState.IsKnockedDown());
 
 #ifdef SKYRIMVR
-        MoveWeaponOutOfSheath(pActor, wanted, cState, cDown, cNow);
+        // A queued draw may move the weapon to the hand itself: moved from here as well, it would be drawn twice.
+        if (characterService.IsWeaponDrawQueued(cFormId))
+            wanted.InSheathSince = {};
+        else
+            MoveWeaponOutOfSheath(pActor, wanted, cState, cDown, cNow);
 #endif
 
         // A copy down, or one with a draw already queued (it arrived, or changed hands), gets its weapon that way.

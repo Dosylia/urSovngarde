@@ -70,7 +70,15 @@ protected:
     void OnCharacterSpawned(const CharacterSpawnedEvent& acEvent) const noexcept;
     void OnReferencesMoveRequest(const PacketEvent<ClientReferencesMoveRequest>& acMessage) const noexcept;
     void OnActionEventsRequest(const PacketEvent<RequestActionEvents>& acMessage) const noexcept;
-    //! The actions a script does not cancel, made the actor's current one and kept for players who come into range later.
+    /**
+     * Keep a character's actions as its owner sent them, but for those a script cancels: the current one, and the history a player who comes into range later is sent.
+     * A draw or a sheathe also sets its weapon state at once: its owner's game tells it only twice a second, and a copy made in between would come with the old one.
+     *
+     * @param aEntity The character.
+     * @param aAnimationComponent Its animation component.
+     * @param acActions The actions.
+     * @return The actions kept.
+     */
     Vector<ActionEvent> KeepActions(entt::entity aEntity, AnimationComponent& aAnimationComponent, const Vector<ActionEvent>& acActions) const noexcept;
     void OnFactionsChanges(const PacketEvent<RequestFactionsChanges>& acMessage) const noexcept;
     void OnMountRequest(const PacketEvent<MountRequest>& acMessage) const noexcept;

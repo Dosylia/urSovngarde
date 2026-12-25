@@ -318,6 +318,7 @@ private:
     float m_cachedExperience = 0.f;
 
     // TODO: revamp this, read the local anim var like vampire lord?
+    /** A draw or sheathe queued for a copy, given to it in two passes (ApplyCachedWeaponDraws). */
     struct WeaponDrawData
     {
         WeaponDrawData() = default;
@@ -333,9 +334,23 @@ private:
         bool m_correction = false;
         // Drawn even if its state says so; once that draw has started, the second pass only retries a draw that was undone.
         bool m_forced = false;
+        // The first pass asked for the draw and the game did not start it (WeaponDrawRules::IsDrawDone).
+        bool m_firstNeverStarted = false;
+        // The owner's moment of the last action replayed when this was queued for a copy that was already here; 0 for a new one.
+        uint64_t m_actionTickWhenQueued = 0;
     };
 
     Map<uint32_t, WeaponDrawData> m_weaponDrawUpdates{};
+
+    /**
+     * Bring what is queued for a copy that arrived up to its owner's newest actions (WeaponDrawRules).
+     * When its owner has drawn or sheathed since, the queued state is changed to that one and given anew.
+     *
+     * @param aFormId The copy.
+     * @param aData What is queued for it.
+     * @return False when the copy has played its owner's own draw or sheathe since, so nothing is left to force.
+     */
+    bool RefreshQueuedDraw(uint32_t aFormId, WeaponDrawData& aData) const noexcept;
 
     //! How long after this player takes the lead the actors around them are claimed.
     static constexpr std::chrono::seconds kLeadTakeoverAfter{3};

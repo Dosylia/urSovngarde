@@ -21,7 +21,15 @@ struct ActorState : IMovementState
     uint32_t flags1;
     uint32_t flags2;
 
-    WeaponState GetWeaponState() const noexcept { return static_cast<WeaponState>(flags2 >> 5 & 7); }
+    /**
+     * Read the weapon state out of a flags2 word, this actor's or one recorded or received.
+     *
+     * @param aFlags2 The word.
+     * @return The state, as WeaponState counts it.
+     */
+    static uint32_t WeaponStateOf(const uint32_t aFlags2) noexcept { return aFlags2 >> 5 & 7; }
+
+    WeaponState GetWeaponState() const noexcept { return static_cast<WeaponState>(WeaponStateOf(flags2)); }
     static const char* WeaponStateName(WeaponState aState) noexcept
     {
         static constexpr const char* kNames[8] = {"sheathed", "wantToDraw", "drawing", "drawn", "wantToSheathe", "sheathing", "6", "7"};

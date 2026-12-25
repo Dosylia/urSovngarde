@@ -179,13 +179,5 @@ const Set<std::string_view> AnimationEventLists::kIgnore = {
     {"idleChairArmsCrossedVar2"},
     // See `Actor::FixVampireLordModel`
     {"LevitationToggle"},
-    // Weapon drawing is handled separately in CharacterService
-    {"WeapEquip"},
-    {"WeapSoloEquip"},
-    {"WeapForceEquip"},
-    {"WeapEquip_Out"},
-    {"WeapUnEquip"},
-    // https://github.com/tiltedphoques/TiltedEvolution/issues/810
-    {"Unequip"},
     {"combatStanceStop"},
 };

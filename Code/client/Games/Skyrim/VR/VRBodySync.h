@@ -218,6 +218,14 @@ bool IsRigParked(const PlayerCharacter* apPlayer) noexcept;
 bool HasWeaponInSheath(Actor* apActor) noexcept;
 
 /**
+ * Whether a bow hangs first in the node a bow is put away on, as HasWeaponInSheath tells it for the weapons that are swung.
+ *
+ * @param apActor The actor.
+ * @return True when it does; false without one, or without 3D.
+ */
+bool HasBowInSheath(Actor* apActor) noexcept;
+
+/**
  * Whether a weapon hangs below an attach node, found by the form id its 3D is named with ("Weapon  (00012EB7)").
  *
  * @param apAttach The attach node, or null.

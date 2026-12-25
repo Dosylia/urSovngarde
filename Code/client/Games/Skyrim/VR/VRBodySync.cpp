@@ -38,6 +38,7 @@
 #include <NetImmerse/NiTransform.h>
 #include <NetImmerse/NiGlm.h>
 #include <NetImmerse/NiLayout.h>
+#include <NetImmerse/NiRead.h>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -77,7 +78,6 @@ using NiLayout::kWorldOffset;
 constexpr uint32_t kWorldBoundOffset = 0xE4;
 
 constexpr uint32_t kVTableGetRttiSlot = 2; // NiObject::GetRTTI
-constexpr uint32_t kVTableAsNodeSlot = 3;  // NiObject::AsNode
 
 // BSFlattenedBoneTree: the skeleton keeps a flat array of every bone; flattened-away bones (fingers, face) only exist there.
 #ifdef SKYRIMVR
@@ -136,15 +136,11 @@ constexpr std::array<uint32_t, 2> kFirstPersonHandOffsets{0x590, 0x598};
 
 using BoneNodes = std::array<void*, VRPose::kBoneCount>;
 
-template <class T> T& At(void* apObject, uint32_t aOffset) noexcept
-{
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(apObject) + aOffset);
-}
-
-const char* GetName(void* apObject) noexcept
-{
-    return At<const char*>(apObject, kNameOffset);
-}
+using NiRead::At;
+using NiRead::AsNode;
+using NiRead::ChildSlots;
+using NiRead::ChildSlotsOf;
+using NiRead::GetName;
 
 /**
  * Find the node one entry of a raw bone array points to.
@@ -157,34 +153,6 @@ void* NodeOfEntry(const uint8_t* apEntry) noexcept
     void* pNode = nullptr;
     std::memcpy(&pNode, apEntry + kBoneEntryNode, sizeof(pNode));
     return pNode;
-}
-
-void* AsNode(void* apObject) noexcept
-{
-    using TAsNode = void*(__fastcall*)(void*);
-    auto** ppVTable = *static_cast<void***>(apObject);
-    return static_cast<TAsNode>(ppVTable[kVTableAsNodeSlot])(apObject);
-}
-
-/**
- * Where a node keeps its children: an array of slots, some of them empty.
- */
-struct ChildSlots
-{
-    void** pSlots = nullptr; // the array; null when the node has none
-    uint16_t Count = 0;      // how many slots the array has, empty ones included
-};
-
-/**
- * Read where a node keeps its children.
- * A plain read, cheap enough for every frame; the node watches read the same array through NodeWatch::ReadChildSlots, guarded, as their nodes may be freed.
- *
- * @param apNode A node, as AsNode gives it.
- * @return Its slot array, null when it has none, and how many slots it says it has.
- */
-ChildSlots ChildSlotsOf(void* apNode) noexcept
-{
-    return {At<void**>(apNode, kChildSlotsOffset), At<uint16_t>(apNode, kChildCountOffset)};
 }
 
 /**
@@ -5486,22 +5454,25 @@ bool IsRigParked(const PlayerCharacter* apPlayer) noexcept
  */
 bool HasWeaponInSheath(Actor* apActor) noexcept
 {
-    constexpr std::array<const char*, 5> cSheaths{"WeaponSword", "WeaponDagger", "WeaponAxe", "WeaponMace", "WeaponBack"};
     void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
     if (!pRoot)
         return false;
-    for (const char* pSheathName : cSheaths)
-    {
-        void* pSheath = FindShallowest(pRoot, pSheathName);
-        if (!pSheath || !AsNode(pSheath))
-            continue;
-        const ChildSlots cSlots = ChildSlotsOf(AsNode(pSheath));
-        void* pFirst = cSlots.pSlots && cSlots.Count > 0 ? cSlots.pSlots[0] : nullptr;
-        const char* pName = pFirst ? GetName(pFirst) : nullptr;
-        if (pFirst && (!pName || _stricmp(pName, "Scb") != 0))
+    for (const char* pSheathName : NiRead::kRightHandSheaths)
+        if (NiRead::HoldsWeaponFirst(FindShallowest(pRoot, pSheathName)))
             return true;
-    }
     return false;
+}
+
+/**
+ * Whether a bow hangs first in the node a bow is put away on, as HasWeaponInSheath tells it for the weapons that are swung.
+ *
+ * @param apActor The actor.
+ * @return True when it does; false without one, or without 3D.
+ */
+bool HasBowInSheath(Actor* apActor) noexcept
+{
+    void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
+    return pRoot && NiRead::HoldsWeaponFirst(FindShallowest(pRoot, NiRead::kBowSheath));
 }
 
 std::string DescribeBody(Actor* apActor) noexcept

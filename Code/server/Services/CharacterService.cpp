@@ -48,6 +48,7 @@
 #include <Messages/RequestActionEvents.h>
 #include <Messages/NotifyActionEvents.h>
 #include <MovementPacker.h>
+#include <WeaponDrawEvents.h>
 
 #include <Setting.h>
 namespace
@@ -888,8 +889,18 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         it->first->Send(it.value()->Current(), TiltedPhoques::kUnreliableNoNagle);
 }
 
+/**
+ * Keep a character's actions as its owner sent them, but for those a script cancels: the current one, and the history a player who comes into range later is sent.
+ * A draw or a sheathe also sets its weapon state at once: its owner's game tells it only twice a second, and a copy made in between would come with the old one.
+ *
+ * @param aEntity The character.
+ * @param aAnimationComponent Its animation component.
+ * @param acActions The actions.
+ * @return The actions kept.
+ */
 Vector<ActionEvent> CharacterService::KeepActions(const entt::entity aEntity, AnimationComponent& aAnimationComponent, const Vector<ActionEvent>& acActions) const noexcept
 {
+    auto* pCharacter = m_world.try_get<CharacterComponent>(aEntity);
     Vector<ActionEvent> kept;
     for (const auto& action : acActions)
     {
@@ -899,6 +910,8 @@ Vector<ActionEvent> CharacterService::KeepActions(const entt::entity aEntity, An
 
         aAnimationComponent.CurrentAction = action;
         kept.push_back(action);
+        if (const std::optional<bool> cDraws = WeaponDrawEvents::DrawsWeapon(action.EventName); cDraws && pCharacter)
+            pCharacter->SetWeaponDrawn(*cDraws);
     }
 
     // A player who comes into range later is sent these, so the actor starts in the right state.
