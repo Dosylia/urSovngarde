@@ -208,6 +208,12 @@ struct TESObjectREFR : TESForm
     void LoadAnimationVariables(const AnimationVariables& aReader) const noexcept;
     uint32_t GetAnimationVariableInt(BSFixedString* apVariableName) noexcept;
 
+    /**
+     * Empty this inventory, whatever it holds.
+     * Not the game's RemoveAllItems: after each removal it goes back to an item's first list, and loops forever when a removal leaves that list in place.
+     * Here every removal must take its list away or lower the item's count; a list or an item that does neither is left, logged, and the rest still go.
+     * The changes are read again after each removal, as unequipping can merge or free an item's other lists.
+     */
     void RemoveAllItems() noexcept;
 
     /**

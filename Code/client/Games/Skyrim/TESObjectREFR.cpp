@@ -1,4 +1,6 @@
 #include <TiltedOnlinePCH.h>
+#include <map>
+#include <Games/ListUnlink.h>
 
 #include <atomic>
 
@@ -817,11 +819,27 @@ int32_t LooseCount(const TESContainer* apBase, const ExtraContainerChanges::Entr
     {
         for (const ExtraDataList* pList : *apEntry->dataList)
         {
+            // A list the game used up and left behind counts zero or less: it holds nothing.
             if (pList && pList->data)
-                loose -= ListCount(pList);
+                loose -= std::max(ListCount(pList), 0);
         }
     }
     return loose;
+}
+
+/**
+ * Take a list the game used up out of its item's lists, when a removal of all it held left it there, counting zero or less.
+ * Left in place it would stand for an item again at the next emptying, and a pile of gold would go coin by coin.
+ * Nothing is freed, so code walking the lists at that moment goes on safely (ListUnlink). A worn list is left to the game.
+ *
+ * @param apAfter The item's entry after the removal, or null.
+ * @param apList The list the removal named, or null.
+ */
+void DropSpentList(const ExtraContainerChanges::Entry* apAfter, const ExtraDataList* apList) noexcept
+{
+    if (!apList || !HoldsList(apAfter, apList) || ListCount(apList) > 0 || apList->Contains(ExtraDataType::Worn) || apList->Contains(ExtraDataType::WornLeft))
+        return;
+    ListUnlink::Unlink(apAfter->dataList->entry, apList);
 }
 
 /**
@@ -839,12 +857,13 @@ std::optional<MatchingStack> FindMatchingStack(TESObjectREFR* apRef, TESBoundObj
     {
         for (ExtraDataList* pList : *pEntry->dataList)
         {
-            if (!pList || !pList->data)
+            // A list the game used up and left behind counts zero or less: it holds nothing to match.
+            if (!pList || !pList->data || ListCount(pList) <= 0)
                 continue;
             Inventory::Entry listed{};
             TESObjectREFR::GetItemFromExtraData(listed, pList);
             if (listed.IsExtraDataEquals(acEntry))
-                return MatchingStack{pList, std::max(ListCount(pList), 1)};
+                return MatchingStack{pList, ListCount(pList)};
         }
     }
 
@@ -907,9 +926,176 @@ void TESObjectREFR::MatchCountsToExtraData() noexcept
     }
 }
 
-// Not the game's RemoveAllItems: after each removal it goes back to an item's first list, and loops forever when a removal leaves that list in place.
-// Here every removal must take its list away or lower the item's count; a list or an item that does neither is left, logged, and the rest still go.
-// The changes are read again after each removal, as unequipping can merge or free an item's other lists.
+namespace
+{
+/** One removal of an emptying: an item, the list it goes with, and how many. */
+struct ItemRemoval
+{
+    TESBoundObject* pItem = nullptr;
+    //! The item's list that goes; null to take loose copies.
+    ExtraDataList* pList = nullptr;
+    int32_t Count = 0;
+    //! How many the inventory held before it.
+    int32_t CountBefore = 0;
+};
+
+//! An item's list, by address: an address alone may be another item's list later, once the first is freed.
+using ItemList = std::pair<const TESForm*, const ExtraDataList*>;
+
+/** What an emptying's removals left as it was: it stays, and the others still go. */
+struct EmptyingNotes
+{
+    Vector<const TESForm*> StuckItems;
+    Vector<ItemList> StuckLists;
+};
+
+/**
+ * Tell whether a list of notes holds one.
+ *
+ * @param acNotes The notes.
+ * @param acWanted The one looked for.
+ * @return True when it does.
+ */
+template <class T> bool Noted(const Vector<T>& acNotes, const T& acWanted) noexcept
+{
+    return std::find(acNotes.begin(), acNotes.end(), acWanted) != acNotes.end();
+}
+
+/**
+ * Find what to remove next of one changed item: one of its lists, else its loose copies.
+ *
+ * @param apBase The base container, or null.
+ * @param acEntry The item's entry among the changes.
+ * @param apItem The item.
+ * @param acNotes What the emptying learned so far.
+ * @return The removal; none when nothing of it is left to take.
+ */
+std::optional<ItemRemoval> NextRemovalOf(const TESContainer* apBase, const ExtraContainerChanges::Entry& acEntry, TESBoundObject* apItem, const EmptyingNotes& acNotes) noexcept
+{
+    const int32_t cTotal = BaseCount(apBase, apItem) + acEntry.count;
+    if (acEntry.dataList)
+    {
+        for (ExtraDataList* pList : *acEntry.dataList)
+        {
+            // A worn list used up by an earlier removal of this emptying counts zero or less, and stays: it holds nothing more.
+            const bool cHoldsItems = pList && pList->data && ListCount(pList) > 0;
+            if (cHoldsItems && !Noted(acNotes.StuckLists, ItemList{apItem, pList}))
+                return ItemRemoval{apItem, pList, ListCount(pList), cTotal};
+        }
+    }
+    const int32_t cLoose = LooseCount(apBase, &acEntry, apItem);
+    return cLoose > 0 ? std::optional<ItemRemoval>(ItemRemoval{apItem, nullptr, cLoose, cTotal}) : std::nullopt;
+}
+
+/**
+ * Find what to remove next from an inventory: first its changed items, then those of the base container it never changed.
+ * Leveled lists given to a copy as items are among the changes, and go as the items do; one in the base container is no item, as the game rolls it when the reference is made.
+ *
+ * @param apBase The base container, or null.
+ * @param apChanges The inventory changes, or null.
+ * @param acNotes What the emptying learned so far.
+ * @return The removal; none when the inventory is empty but for what stays.
+ */
+std::optional<ItemRemoval> NextRemoval(const TESContainer* apBase, const ExtraContainerChanges::Data* apChanges, const EmptyingNotes& acNotes) noexcept
+{
+    if (apChanges && apChanges->entries)
+    {
+        for (const ExtraContainerChanges::Entry* pEntry : *apChanges->entries)
+        {
+            TESBoundObject* pItem = pEntry ? Cast<TESBoundObject>(pEntry->form) : nullptr;
+            if (!pItem || Noted<const TESForm*>(acNotes.StuckItems, pItem) || ExtraContainerChanges::FindEntry(apChanges, pItem) != pEntry)
+                continue;
+            if (const std::optional<ItemRemoval> cNext = NextRemovalOf(apBase, *pEntry, pItem, acNotes))
+                return cNext;
+        }
+    }
+    for (uint32_t i = 0; apBase && i < apBase->count; ++i)
+    {
+        const TESContainer::Entry* pBaseEntry = apBase->entries[i];
+        TESForm* pForm = pBaseEntry ? pBaseEntry->form : nullptr;
+        TESBoundObject* pItem = pForm && pForm->formType != FormType::LeveledItem ? Cast<TESBoundObject>(pForm) : nullptr;
+        if (!pItem || Noted<const TESForm*>(acNotes.StuckItems, pItem) || ExtraContainerChanges::FindEntry(apChanges, pItem))
+            continue;
+        if (const int32_t cCount = BaseCount(apBase, pItem); cCount > 0)
+            return ItemRemoval{pItem, nullptr, cCount, cCount};
+    }
+    return std::nullopt;
+}
+
+/**
+ * Count the removals an emptying may need: two for each item and each list, one for each item of the base container, and room for lists an unequip splits off.
+ *
+ * @param apBase The base container, or null.
+ * @param apChanges The inventory changes, or null.
+ * @return How many it is given.
+ */
+size_t RemovalsFor(const TESContainer* apBase, const ExtraContainerChanges::Data* apChanges) noexcept
+{
+    size_t removals = 16;
+    if (apChanges && apChanges->entries)
+    {
+        for (const ExtraContainerChanges::Entry* pEntry : *apChanges->entries)
+        {
+            removals += 2;
+            if (pEntry && pEntry->dataList)
+                for (const ExtraDataList* pList : *pEntry->dataList)
+                    removals += pList ? 2 : 0;
+        }
+    }
+    return removals + (apBase ? apBase->count : 0);
+}
+
+/**
+ * Note a removal that changed nothing: its list, or its item, stays.
+ *
+ * @param aHolder The holder's form id, for the log.
+ * @param acRemoval The removal.
+ * @param aCountAfter How many the inventory holds after it.
+ * @param aNotes What the emptying learned so far.
+ */
+void NoteUnchanged(const uint32_t aHolder, const ItemRemoval& acRemoval, const int32_t aCountAfter, EmptyingNotes& aNotes) noexcept
+{
+    spdlog::warn("RemoveAllItems: {:X} kept item {:X} (count {}) after removing {} {}; it stays, the other items still go", aHolder, acRemoval.pItem->formID,
+                 aCountAfter, acRemoval.Count, acRemoval.pList ? "with one of its lists" : "loose");
+    if (acRemoval.pList)
+        aNotes.StuckLists.push_back(ItemList{acRemoval.pItem, acRemoval.pList});
+    else
+        aNotes.StuckItems.push_back(acRemoval.pItem);
+}
+
+/**
+ * Say why an inventory could not be emptied: which items took the removals it was given, and what it still holds of its changed items.
+ *
+ * @param apBase The base container, or null.
+ * @param apChanges The inventory changes as they are now, or null.
+ * @param acRemovals How many removals each item took, by form id.
+ * @return The text, for the log.
+ */
+std::string DescribeUnfinishedRemoval(const TESContainer* apBase, const ExtraContainerChanges::Data* apChanges, const std::map<uint32_t, uint32_t>& acRemovals) noexcept
+{
+    std::string text = "removals:";
+    for (const auto& [cItem, cTimes] : acRemovals)
+        text += fmt::format(" {:X} x{}", cItem, cTimes);
+    text += "; still held:";
+    if (apChanges && apChanges->entries)
+    {
+        for (const ExtraContainerChanges::Entry* pEntry : *apChanges->entries)
+        {
+            const int32_t cHeld = pEntry && pEntry->form ? BaseCount(apBase, pEntry->form) + pEntry->count : 0;
+            if (cHeld > 0)
+                text += fmt::format(" {} of {:X}", cHeld, pEntry->form->formID);
+        }
+    }
+    return text;
+}
+} // namespace
+
+/**
+ * Empty this inventory, whatever it holds.
+ * Not the game's RemoveAllItems: after each removal it goes back to an item's first list, and loops forever when a removal leaves that list in place.
+ * Here every removal must take its list away or lower the item's count; a list or an item that does neither is left, logged, and the rest still go.
+ * The changes are read again after each removal, as unequipping can merge or free an item's other lists.
+ */
 void TESObjectREFR::RemoveAllItems() noexcept
 {
     ScopedEquipOverride equipOverride;
@@ -917,121 +1103,34 @@ void TESObjectREFR::RemoveAllItems() noexcept
 
     MatchCountsToExtraData();
 
-    const TESContainer* pBaseContainer = GetContainer();
-    Vector<const TESForm*> stuckItems;
-    Vector<const ExtraDataList*> stuckLists;
-    const auto isStuckItem = [&stuckItems](const TESForm* apItem) { return std::find(stuckItems.begin(), stuckItems.end(), apItem) != stuckItems.end(); };
-    const auto isStuckList = [&stuckLists](const ExtraDataList* apList) { return std::find(stuckLists.begin(), stuckLists.end(), apList) != stuckLists.end(); };
-
-    // One removal per list and per item, with room for lists an unequip splits off.
-    size_t budget = 16;
-    if (const ExtraContainerChanges::Data* pChanges = GetContainerChanges(); pChanges && pChanges->entries)
+    const TESContainer* pBase = GetContainer();
+    EmptyingNotes notes;
+    std::map<uint32_t, uint32_t> removals;
+    for (size_t left = RemovalsFor(pBase, GetContainerChanges());; --left)
     {
-        for (const ExtraContainerChanges::Entry* pEntry : *pChanges->entries)
-        {
-            budget += 2;
-            if (pEntry && pEntry->dataList)
-                for (const ExtraDataList* pList : *pEntry->dataList)
-                    budget += pList ? 2 : 0;
-        }
-    }
-    if (pBaseContainer)
-        budget += pBaseContainer->count;
-
-    while (true)
-    {
-        TESBoundObject* pItem = nullptr;
-        ExtraDataList* pList = nullptr;
-        int32_t count = 0;
-        int32_t countBefore = 0;
-
-        // Levelled lists given to a copy as items are among the changes, and go as the items do.
-        const ExtraContainerChanges::Data* pChanges = GetContainerChanges();
-        if (pChanges && pChanges->entries)
-        {
-            for (const ExtraContainerChanges::Entry* pEntry : *pChanges->entries)
-            {
-                TESBoundObject* pCandidate = pEntry ? Cast<TESBoundObject>(pEntry->form) : nullptr;
-                if (!pCandidate || isStuckItem(pCandidate) || ExtraContainerChanges::FindEntry(pChanges, pCandidate) != pEntry)
-                    continue;
-
-                const int32_t cTotal = BaseCount(pBaseContainer, pCandidate) + pEntry->count;
-                const int32_t loose = LooseCount(pBaseContainer, pEntry, pCandidate);
-                ExtraDataList* pFirstList = nullptr;
-                int32_t firstListCount = 0;
-                if (pEntry->dataList)
-                {
-                    for (ExtraDataList* pCandidateList : *pEntry->dataList)
-                    {
-                        if (!pCandidateList || !pCandidateList->data || isStuckList(pCandidateList))
-                            continue;
-                        pFirstList = pCandidateList;
-                        firstListCount = std::max(ListCount(pCandidateList), 1);
-                        break;
-                    }
-                }
-                if (pFirstList || loose > 0)
-                {
-                    pItem = pCandidate;
-                    pList = pFirstList;
-                    count = pFirstList ? firstListCount : loose;
-                    countBefore = cTotal;
-                    break;
-                }
-            }
-        }
-
-        // Items of the base container this reference never changed.
-        // A levelled list there is no item: the game rolls it when the reference is made.
-        if (!pItem && pBaseContainer)
-        {
-            for (uint32_t i = 0; i < pBaseContainer->count; ++i)
-            {
-                const TESContainer::Entry* pBaseEntry = pBaseContainer->entries[i];
-                TESForm* pForm = pBaseEntry ? pBaseEntry->form : nullptr;
-                if (!pForm || pForm->formType == FormType::LeveledItem)
-                    continue;
-                TESBoundObject* pCandidate = Cast<TESBoundObject>(pForm);
-                if (!pCandidate || isStuckItem(pCandidate) || ExtraContainerChanges::FindEntry(pChanges, pCandidate))
-                    continue;
-                if (const int32_t cCount = BaseCount(pBaseContainer, pCandidate); cCount > 0)
-                {
-                    pItem = pCandidate;
-                    count = cCount;
-                    countBefore = cCount;
-                    break;
-                }
-            }
-        }
-
-        if (!pItem)
+        const std::optional<ItemRemoval> cNext = NextRemoval(pBase, GetContainerChanges(), notes);
+        if (!cNext)
             return;
-
-        if (budget == 0)
+        if (left == 0)
         {
-            spdlog::warn("RemoveAllItems: {:X} still held items after its removals ran out; what is left stays", formID);
+            spdlog::warn("RemoveAllItems: {:X} still held items after its removals ran out; what is left stays ({})", formID,
+                         DescribeUnfinishedRemoval(pBase, GetContainerChanges(), removals));
             return;
         }
-        --budget;
+        ++removals[cNext->pItem->formID];
 
-        HandWatch hands(this, pItem);
-        RemoveItem(pItem, count, ITEM_REMOVE_REASON::kRemove, pList, nullptr);
+        HandWatch hands(this, cNext->pItem);
+        RemoveItem(cNext->pItem, cNext->Count, ITEM_REMOVE_REASON::kRemove, cNext->pList, nullptr);
+        const ExtraContainerChanges::Entry* pAfter = ExtraContainerChanges::FindEntry(GetContainerChanges(), cNext->pItem);
+        DropSpentList(pAfter, cNext->pList);
         hands.EmptyRemovedHands();
 
         // Progress: the list is gone, the item's count went down, or a leveled list's stack was taken out whole (LeveledListRepair).
-        const ExtraContainerChanges::Entry* pAfter = ExtraContainerChanges::FindEntry(GetContainerChanges(), pItem);
-        const int32_t cCountAfter = BaseCount(pBaseContainer, pItem) + (pAfter ? pAfter->count : 0);
-        const bool cListGone = pList && !HoldsList(pAfter, pList);
-        const bool cLeveledListTakenOut = pItem->formType == FormType::LeveledItem && !pAfter;
-        if (!cListGone && !cLeveledListTakenOut && cCountAfter >= countBefore)
-        {
-            spdlog::warn("RemoveAllItems: {:X} kept item {:X} (count {}) after removing {} {}; it stays, the other items still go", formID, pItem->formID, cCountAfter, count,
-                         pList ? "with one of its lists" : "loose");
-            if (pList)
-                stuckLists.push_back(pList);
-            else
-                stuckItems.push_back(pItem);
-        }
+        const int32_t cCountAfter = BaseCount(pBase, cNext->pItem) + (pAfter ? pAfter->count : 0);
+        const bool cListGone = cNext->pList && !HoldsList(pAfter, cNext->pList);
+        const bool cLeveledListTakenOut = cNext->pItem->formType == FormType::LeveledItem && !pAfter;
+        if (cCountAfter >= cNext->CountBefore && !cListGone && !cLeveledListTakenOut)
+            NoteUnchanged(formID, *cNext, cCountAfter, notes);
     }
 }
 
@@ -1093,6 +1192,8 @@ int32_t TESObjectREFR::RemoveFromStack(TESBoundObject* apItem, const MatchingSta
 
     HandWatch hands(this, apItem);
     RemoveItem(apItem, aCount, ITEM_REMOVE_REASON::kRemove, acStack.pList, nullptr);
+    if (aCount >= acStack.Available)
+        DropSpentList(ExtraContainerChanges::FindEntry(GetContainerChanges(), apItem), acStack.pList);
     hands.EmptyRemovedHands();
 
     aOutPutBack = PutBackOtherStacks(cBefore, acEntry);
@@ -1430,7 +1531,8 @@ Inventory TESObjectREFR::GetInventory(std::function<bool(TESForm&)> aFilter) con
 
         for (ExtraDataList* pExtraDataList : *pGameEntry->dataList)
         {
-            if (!pExtraDataList)
+            // A list the game used up and left behind counts zero or less: it holds nothing.
+            if (!pExtraDataList || ListCount(pExtraDataList) <= 0)
                 continue;
 
             Inventory::Entry innerEntry;
