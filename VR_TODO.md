@@ -149,17 +149,27 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 - [ ] **After a reconnect, the other player's copy has a changed skeleton and more of its pose left to the game** (2026-12-20, after the shared sleep). Player 2 reconnected 24 s after waking; every copy of player 1 made after it went from 168 nodes and 220 flattened bones to about 211 and 177 within 10 s, and "transforms not written again" tripled (6.8k-13.6k to 25k-39k per 10 s).
       The sleep itself left one 166-degree head step in player 1's own pose, sent once. Fits "player 2 saw player 1 weird" (T-9); not known yet whether player 2 reconnected because the body already looked wrong.
 
-- [ ] **Play 2026-12-25 on MGO (5ef3764, both players, 43 minutes): the sync audit's first real session.** Every fault the players noted was in the logs; none is fixed yet.
+- [ ] **Play 2026-12-25 on MGO (5ef3764, both players, 43 minutes): the sync audit's first real session.** Every fault the players noted was in the logs; the entries below say what is fixed since.
   No fault in: who is alive, deaths, quest stages, doors, the war, the time of day, the weather. Locks and chests differed once each.
   Of 246 attacks, blocks and staggers the other game should have shown, 6 were refused; 4 more were missed, all after player 1's crash. The QuickLoot VR crash was not tested: MGO does not have that mod.
   The audit's false alarms: animals counted as naked or badly dressed (nearly all of `npc-dressed`), and hands and hips a few centimetres over the limit while moving.
   To look at: until both entered Whiterun, player 2's copy in player 1's game hit every NPC around it twice a second (23697 `hit` events player 2's game never had), as an aura would.
-- [ ] **Player 1's game crashed at 12:02:59, after 20 s in which nothing new loaded (play 2026-12-25).** Not fixed.
-  From 12:02:36 player 1's game loaded no 3D for about 20 s after walking to Bleak Falls Barrow; the same had happened at 11:38 near Whiterun. Player 2's game loaded the same places in time. Why it stalled is not known.
-  The greatsword equipped at 12:02:40 showed in player 1's hand only at 12:02:59: that was the sword that could not be seen. Every other weapon that session took under 2 s.
-  The beheading mod (Next-Gen Decapitations) made a temporary actor for a bandit's head at 12:02:53 and removed it seconds later; it seems never to have got its 3D.
-  TheNewGentleman checks such an actor from its own thread for up to 10 s, by a bare pointer, and read it after it was freed: that is the crash (its public source shows the wait, and the dump the freed actor).
-  None of the actors this client deleted is the one in the crash. Possible guard: keep a removed temporary actor's memory for 30 s.
+- [ ] **Player 1's game was ended at 12:02:59 by this client's own crash handler (play 2026-12-25).** Fixed in 313cc6c, rig-tested, not in play.
+  TheNewGentleman, on its own thread, read an actor that had just been removed. Its code has a guard around that read (`__except`), so the game would have gone on.
+  Windows shows every fault to this client's handler first. It took the fault for a crash: it wrote a small dump, with every thread held for 24 s, and called the crash logger, which ends the game.
+  Now such a fault is let through when the code that ran into it is sure to catch it (`HandledFault`): the log says `HandledFault:` and nothing else happens.
+  Rig: a small DLL with the same kind of fault and guard ended the game in 4 s on 5ef3764, with the same calls in `process-end.log` as in the session; on 313cc6c the game ran on. Unit tests `[handled-fault]`.
+  Still treated as a crash, as before: a fault in the game's own code or past it, which has no unwind data, and a guard that asks a filter first.
+  Of the 20 crash reports kept on this PC since 2026-12-05, only this one had a guard around its fault.
+  Play check: a `HandledFault:` line in the log of a game that went on.
+- [ ] **Nothing new loads for 20 s, and a weapon taken out meanwhile cannot be seen (play 2026-12-25 11:38 and 12:02, player 1).** Cause not known, not fixed.
+  From 12:02:36 no 3D loaded for about 20 s after walking to Bleak Falls Barrow; the same had happened at 11:38 near Whiterun. Player 2's game loaded the same places in time.
+  The greatsword equipped at 12:02:40 showed in player 1's hand only at 12:02:59. Every other weapon that session took under 2 s.
+  Not the disk (137 MB/s read, no read over 36 ms, no error), not memory running out, not the frame rate (about 30 fps meanwhile).
+  A lead only: a thread of Extended Projected Materials Framework (XPMF.dll, part of MGO) was fully busy around both stalls, but also between them.
+  Play check: when a weapon or an NPC cannot be seen for some seconds, note the time and keep the log.
+- [ ] **A loading screen over 25 s is made longer by this client's own freeze report.** Known from the logs, not changed.
+  The watchdog writes a small dump in every load that long, with every thread held: 8 s in the session of 2026-12-25, 1 to 15 s in others.
 - [ ] **An NPC that sits or lies down is not seen moving when a player whose game does not run it moves it (play 2026-12-25 11:30, Embry and Sigrid).** Cause known, not fixed.
   Such an NPC is not taken over (`WhyHeldNpcStaysWithOwner`), as it could lose its seat, and only the game that runs an NPC sends its bones. The other way round works.
 - [ ] **A raised corpse that crumbled in its owner's game stayed a whole body in the other one (play 2026-12-25 11:57).** Not fixed.

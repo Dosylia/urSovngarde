@@ -23,6 +23,7 @@
 #include <sstream>
 #include <strsafe.h>
 #include <Games/Memory.h>
+#include <Helpers/HandledFault.h>
 #include <Helpers/SmallDump.h>
 
 using time_point = std::chrono::system_clock::time_point;
@@ -490,6 +491,35 @@ BOOL CALLBACK CrashDumpCallback(PVOID, const PMINIDUMP_CALLBACK_INPUT apInput, P
 }
 } // namespace
 
+/**
+ * Tell whether the code that ran into a fault catches it itself, as a plugin that guards a risky call does (HandledFault).
+ * That is no crash: a report freezes the game for seconds, and the crash logger called after it ends the game.
+ * The first ones of a session are logged.
+ *
+ * @param acFault The fault.
+ * @return True when it does, so the fault is left to it.
+ */
+static bool IsCaughtWhereItHappened(const EXCEPTION_POINTERS& acFault) noexcept
+{
+    CrashGuard::Enter();
+    const void* pCatcher = HandledFault::FindCatcher(acFault);
+    CrashGuard::Leave();
+    if (!pCatcher)
+        return false;
+
+    static std::atomic<uint32_t> s_caught{0};
+    constexpr uint32_t cMostLogged = 10;
+    if (s_caught.fetch_add(1) < cMostLogged)
+    {
+        char where[MAX_PATH + 64];
+        char catcher[MAX_PATH + 64];
+        DescribeCodeAddress(acFault.ExceptionRecord->ExceptionAddress, where, sizeof(where));
+        DescribeCodeAddress(const_cast<void*>(pCatcher), catcher, sizeof(catcher));
+        spdlog::warn("HandledFault: a fault at {} is caught by the code that ran into it, {}; no crash, the game goes on", where, catcher);
+    }
+    return true;
+}
+
 LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo)
 {
     // A fault inside a guarded section is recovered further up this thread's stack, so it is not reported.
@@ -519,6 +549,9 @@ LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo)
             }
         }
     }
+
+    if (pExceptionInfo->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && IsCaughtWhereItHappened(*pExceptionInfo))
+        return EXCEPTION_CONTINUE_SEARCH;
 
     // One report per exception type, so a recovered access violation does not use up the one for a /GS failure.
     static int alreadyCrashedAV = 0;

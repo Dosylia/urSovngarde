@@ -50,6 +50,8 @@ target("TPTests")
     if is_plat("windows") then
         -- SmallDump.h (client) writes minidumps.
         add_syslinks("dbghelp")
+        -- Which faults are caught by the code that runs into them (HandledFault): Windows' own unwind data only.
+        add_files("../client/Helpers/HandledFault.cpp")
         -- The VR banner's pictures are drawn with GDI, in the game's fonts read from its zlib-compressed font library.
         add_files("../client/UI/Banner/BannerPicture.cpp")
         add_syslinks("gdi32", "user32")
@@ -61,6 +63,7 @@ target("TPTests")
     else
         -- Windows minidumps: on Linux this file broke the server's CI build from 2026-10-07 (c5d3236e).
         remove_files("smalldump.cpp")
+        remove_files("handled_fault.cpp")
         remove_files("banner.cpp")
         remove_files("eye_geometry.cpp")
         remove_files("banner_placement.cpp")
