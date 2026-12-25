@@ -122,5 +122,7 @@ private:
     std::chrono::steady_clock::time_point m_lastMinuteReport{};
     std::unordered_map<uint32_t, Speaker> m_speakers;
     std::unordered_set<uint32_t> m_muted;
+    // The players whose voice could not be opened, so that is logged once, not for every piece that keeps arriving.
+    std::unordered_set<uint32_t> m_saidNoVoice;
     std::vector<uint8_t> m_decodeBuffer;
 };

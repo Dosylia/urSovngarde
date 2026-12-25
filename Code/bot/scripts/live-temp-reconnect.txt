@@ -25,7 +25,7 @@ log CHECK npc exists
 wait 3
 
 log -- and a creature the game spawns itself, next to the player
-log DO console player.placeatme 0201EEC9 1
+log DO console player.placeatme Dragonborn.esm:01EEC9 1
 wait 10
 
 # From here the driver keeps the time ("DO sleep"): this bot loses the server as well, and its own waits run out
@@ -42,7 +42,7 @@ log CHECK logged Temporary actor \w+ was made by the game, not by this client; k
 log CHECK logged Leftover copy \w+ from the last connection
 
 log -- and once more, with whatever the first time left behind
-log DO console player.placeatme 0201EEC9 1
+log DO console player.placeatme Dragonborn.esm:01EEC9 1
 log DO sleep 10
 log DO server restart
 log DO sleep 20

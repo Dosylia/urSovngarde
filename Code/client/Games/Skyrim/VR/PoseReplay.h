@@ -54,6 +54,11 @@ void Keep(uint32_t aFormId, void* apRoot, Writes aWrites, bool aFollowRoot) noex
  */
 void FinishFrameEnd() noexcept;
 
+/**
+ * Forget every kept copy, for a frame end that poses none: under a loading screen, whose load may free the 3D they were taken from.
+ */
+void ForgetAll() noexcept;
+
 //! TEMPORARY (PoseKeepDiag): what the game's updates of one kept copy did since this was last taken.
 struct Updates
 {

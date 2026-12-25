@@ -3240,8 +3240,8 @@ void FindHeldActors() noexcept
 {
     static std::chrono::steady_clock::time_point s_nextLook{};
     const auto cNow = std::chrono::steady_clock::now();
-    // A loading screen's frames can end on another thread (AnswerLandHeightAsks); nothing is held then.
-    if (cNow < s_nextLook || GameMainThreadId() == 0 || GetCurrentThreadId() != GameMainThreadId())
+    // Before the main loop's first frame no thread is known yet, and nothing is held either; a loading screen's frames never get here (OnFrameEnd).
+    if (cNow < s_nextLook || GameMainThreadId() == 0)
         return;
     PlayerCharacter* pPlayer = PlayerCharacter::Get();
     ProcessLists* pLists = ProcessLists::Get();
@@ -3898,7 +3898,7 @@ LandHeightAsk LandHeightUnder(const uint32_t aFormId, const glm::vec3& acWanted)
 
 /**
  * Answer the asks for the land's height that are still waiting, from the cells loaded now, at the frame's end.
- * Only on the game's main thread, where cells load and unload: on any other, the asks stay waiting, and PlaceCorpse follows as before once its wait is over.
+ * Only on the game's main thread, where cells load and unload: a loading screen's frames, which end on another, leave the asks waiting (OnFrameEnd).
  */
 void AnswerLandHeightAsks() noexcept
 {
@@ -3906,15 +3906,6 @@ void AnswerLandHeightAsks() noexcept
     // Before the main loop's first frame no thread is known yet, and no corpse is placed either.
     if (GameMainThreadId() == 0)
         return;
-    if (GetCurrentThreadId() != GameMainThreadId())
-    {
-        // A loading screen's frames can end on another thread; their asks wait for the next frame on the main thread.
-        static bool s_said = false;
-        if (!std::exchange(s_said, true))
-            spdlog::info("CorpseBelowGround: a frame ended on thread {}, not the game's main thread {}; the land under corpses is read only on the main thread",
-                         GetCurrentThreadId(), GameMainThreadId());
-        return;
-    }
 #endif
     TES* pTes = TES::Get();
     std::scoped_lock lock(s_landAsksLock);
@@ -4889,10 +4880,64 @@ void JudgeDrawnBody(const uint32_t aFormId, const Actor* apActor, void* apRoot, 
     MeasureCopyShape(measures, acRig, cOwnerAt);
     CopyReferee::Judge(aFormId, apRoot, measures, aNow, true);
 }
+
+/**
+ * Check whether this frame ends on the game's main thread, the one that updates and draws the world.
+ * A loading screen's frames end on another thread while the main thread loads, and frees 3D, cells and forms the frame end would touch.
+ * Before the main loop's first frame no thread is known yet, and the frame end runs as it always did.
+ *
+ * @return False on another thread than the main one, once that one is known.
+ */
+bool IsMainThreadFrameEnd() noexcept
+{
+#ifdef SKYRIMVR
+    // TEMPORARY (SkippedFrameEnds): the frame ends skipped, logged at the next one on the main thread, at most once a second.
+    // Every such line must follow a loading screen; one in play means frames end elsewhere there too, and the copies are not posed at those.
+    static std::atomic<uint32_t> s_skipped{0};
+    static std::atomic<uint32_t> s_skippedOn{0};
+    static std::atomic<std::chrono::steady_clock::rep> s_firstSkippedAt{0};
+    static std::chrono::steady_clock::time_point s_nextSkipLine{};
+
+    const uint32_t cMainThread = GameMainThreadId();
+    const uint32_t cThread = GetCurrentThreadId();
+    if (cMainThread == 0 || cThread == cMainThread)
+    {
+        const auto cNow = std::chrono::steady_clock::now();
+        if (s_skipped.load() > 0 && cNow >= s_nextSkipLine)
+        {
+            s_nextSkipLine = cNow + std::chrono::seconds(1);
+            const uint32_t cSkipped = s_skipped.exchange(0);
+            const auto cFirst = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(s_firstSkippedAt.load()));
+            spdlog::info("VRBodySync: TEMPORARY {} frame ends skipped on thread {} in the {:.1f} s up to this one on the main thread", cSkipped, s_skippedOn.load(),
+                         std::chrono::duration<float>(cNow - cFirst).count());
+        }
+        return true;
+    }
+    if (s_skipped.fetch_add(1) == 0)
+    {
+        s_skippedOn = cThread;
+        s_firstSkippedAt = std::chrono::steady_clock::now().time_since_epoch().count();
+    }
+    static std::atomic<bool> s_said{false};
+    if (!s_said.exchange(true))
+        spdlog::info("VRBodySync: a frame ended on thread {}, not the game's main thread {} (a loading screen); such frames leave the world and the copies alone",
+                     GetCurrentThreadId(), cMainThread);
+    return false;
+#else
+    return true;
+#endif
+}
 } // namespace
 
 void OnFrameEnd() noexcept
 {
+    // Nothing of the world is drawn under a loading screen, and the main thread may be freeing what this would read and write.
+    // The poses kept for the game's updates are forgotten too, as the load may free the 3D they were taken from.
+    if (!IsMainThreadFrameEnd())
+    {
+        PoseReplay::ForgetAll();
+        return;
+    }
     // The places the interpolation kept so far are this frame end's; one kept while it runs waits for the next (PosedCopyPlacement).
     PosedCopyPlacement::StartFrameEnd();
     // The poses written below are kept for the game's update that would otherwise undo them while the next frame is drawn.

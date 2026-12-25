@@ -20,7 +20,7 @@ log DO combat on
 wait 2
 
 log -- seeker: the game spawns one, and it comes for the player
-log DO console player.placeatme 0201EEC9 1
+log DO console player.placeatme Dragonborn.esm:01EEC9 1
 wait 6
 capture base 1EEC9 12
 log -- a creature of the same kind, brought by this bot, plays that back
@@ -34,7 +34,7 @@ log SHOT seeker of npc
 wait 4
 
 log -- lurker: the game spawns one, and it comes for the player
-log DO console player.placeatme 02014494 1
+log DO console player.placeatme Dragonborn.esm:014494 1
 wait 6
 capture base 14494 12
 log -- a creature of the same kind, brought by this bot, plays that back
@@ -48,7 +48,7 @@ log SHOT lurker of npc
 wait 4
 
 log -- netch: the game spawns one, and it comes for the player
-log DO console player.placeatme 0202173B 1
+log DO console player.placeatme Dragonborn.esm:02173B 1
 wait 6
 capture base 2173B 12
 log -- a creature of the same kind, brought by this bot, plays that back

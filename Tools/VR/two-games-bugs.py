@@ -33,15 +33,15 @@ ASK_FILE = os.path.join(tempfile.gettempdir(), 'two-games-second')
 SESSION_START = 'Skyrim Together client, build'
 ANCHOR_LOG = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
 OLD_ORC, BANDIT_MELEE, BANDIT_TANK, MAGE = '62128', 'F62D7', 'F62D9', '753CB'
-# Ralof, a reference of the save (not a base to place): a game keeps the same actor for him across a reconnect.
-RALOF = '0x0002BF9E'
 # A bandit by the rig's start, alive in both its saves.
 MISTWATCH_BANDIT = '0x000C00F8'
-# Tolfdir, another such reference, who stands in the College when not moved.
+# Tolfdir, a reference of the save (not a base to place), who stands in the College when not moved: a game keeps the same actor for him across a reconnect.
 TOLFDIR = '0x0001C1A1'
 ITEM = '12EB7'
 FIREBOLT, SPARKS = '12FD0', '2DD2A'
 MISTWATCH, WINDHELM = 'Tamriel 34 -9', 'Tamriel 33 6'
+# How long a test waits for both games to answer: two MGO games on 32 GB stalled 90 s on a load into Windhelm.
+ANSWER_WAIT = 240
 NEAR = 3000
 # What a script or a cutscene opens, locks, breaks, moves, shows or hides.
 OBJECT_TYPES = {'DOOR': 'door', 'ACTI': 'activator', 'FURN': 'furniture', 'MSTT': 'movable'}
@@ -953,6 +953,19 @@ def t_door(r, n):
             g.p.console('cow ' + WINDHELM)
         time.sleep(25)
         r.both_at(None, gap=200)
+
+
+def wait_answering(games, seconds=None):
+    """Waits until every game's DevBench answers with no task queued: a game stalled by a long load or by paging times out every call, and a test started then fails at once.
+    Returns the seconds it waited, or None when a game never answered."""
+    seconds = seconds or ANSWER_WAIT
+    started = time.time()
+    while time.time() - started < seconds:
+        states = [g.p.alive() for g in games]
+        if all(s and s.get('ok') and not s.get('pendingTasks') for s in states):
+            return round(time.time() - started)
+        time.sleep(2)
+    return None
 
 
 def suspended(pid, seconds, during):
@@ -2115,6 +2128,9 @@ def start(travel=MISTWATCH):
         return None, 6
     a.pid, b.pid = ids[0], ids[1]
     log('games', ids, 'connected', a.connected(), b.connected())
+    if wait_answering((a, b)) is None:
+        log('a game did not answer DevBench for %d s' % ANSWER_WAIT)
+        return None, 5
     a.start_body()
     b.start_body()
     scanner = Scanner(a, b, os.path.join(OUT, 'findings.txt'), [])
@@ -2164,9 +2180,14 @@ def main():
             scanner.test = name
             notes = []
             log('=== %s, round %d' % (name, rounds))
+            waited = wait_answering((a, b))
+            if waited:
+                notes.append('waited %d s for both games to answer first' % waited)
             started = time.time()
             error = None
             try:
+                if waited is None:
+                    raise TimeoutError('a game did not answer DevBench for %d s; not run' % ANSWER_WAIT)
                 TESTS[name](run, notes)
             except Exception as e:
                 error = '%s: %s' % (type(e).__name__, e)
