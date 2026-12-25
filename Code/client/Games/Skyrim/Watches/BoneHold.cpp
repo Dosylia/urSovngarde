@@ -2,6 +2,7 @@
 
 #ifdef SKYRIMVR
 #include <Helpers/ModuleImage.h>
+#include <Games/Skyrim/Watches/BoneHoldRules.h>
 #include <Helpers/GuardedRead.h>
 #include <Games/Skyrim/NetImmerse/NiLayout.h>
 #include <Games/Skyrim/Watches/NodeWatch.h>
@@ -17,11 +18,13 @@
 
 #include <intrin.h>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <TlHelp32.h>
 
 // A skeleton rebuilt for character creation or a race change leaves bones the game still writes to: the player's animation kept WEAPON and SHIELD on the freed nodes and wrote their pose there each frame.
 // The destructor of the plain node class is hooked, and every freed named node is held a while before its memory goes back, so such a write lands in memory nothing else uses.
+// A node found written while it is held is never given back (BoneHoldRules::MayGoBack), as its writer may write again at any time.
 // Each frame the animation graphs' bone tables are checked, and an entry on a held node is moved to the node of the same name (RepairGraphsOf).
 // A held node's transforms are compared as it is held, and a held node gets a class table that only records its callers, so whatever still reaches it is told.
 // The first held node found written also gets a hardware write watch, to name the code that writes it.
@@ -36,12 +39,14 @@ constexpr size_t kHeldMax = 8192;
 // TEMPORARY: held 10 s rather than 1.5 s, to name the node, the delay and the caller of a game call that reaches a freed node seconds after its free.
 // Such a call lands on the held node's class table and is told (NodeQuarantine) instead of crashing, so while this lasts it also hides that crash.
 // The list's size still bounds the memory held: when it is full, the oldest goes at once.
+// One found written is kept all the same, up to BoneHoldRules::cMostKept of them.
 constexpr auto kHoldFor = std::chrono::milliseconds(10000);
 // The player's own bones are held far longer: a late write came 35 s after a race change.
 constexpr size_t kPlayerHeldMax = 4096;
 constexpr auto kPlayerHoldFor = std::chrono::seconds(120);
 constexpr uint32_t kFirstPersonHandOffset = 0x598; // PlayerCharacter's first-person right hand, as VRBodySync reads it
 constexpr size_t kMaxPlayerNodes = 4096;
+constexpr uint32_t kLocalPositionOffset = kLocalOffset + 0x24; // after the local rotation
 
 using TDestructor = void*(void*, uint32_t);
 std::atomic<TDestructor*> s_pReal{nullptr};
@@ -82,7 +87,8 @@ struct Late
     bool WorldChanged;
     float Local[12];
     uint32_t AfterMs;
-    uint32_t Writes;
+    bool Kept;       // its hold is over and its memory stays
+    uint32_t Writes; // in how many looks it was found written, for a kept one
     void* pCaller;
     uint32_t Thread;
     uint64_t Frame;
@@ -96,6 +102,13 @@ HeldList s_playerHeld{s_playerHeldItems, kPlayerHeldMax, std::chrono::duration_c
 std::unordered_set<const void*> s_playerNodes;
 uint64_t s_heldTotal = 0;
 uint64_t s_playerHeldTotal = 0;
+// The freed nodes whose memory is never given back.
+struct Kept
+{
+    std::string Name;
+    std::chrono::steady_clock::time_point FreedAt;
+};
+std::unordered_map<const void*, Kept> s_kept;
 Late s_late[32]{};
 size_t s_lateCount = 0;
 void* s_deadVTable[256]{};
@@ -143,6 +156,17 @@ void CopyName(const char* apText, char (&aOut)[48]) noexcept
     aOut[i] = 0;
 }
 
+/**
+ * Tell how long ago a node was freed.
+ *
+ * @param aFreedAt When.
+ * @return The milliseconds since.
+ */
+uint32_t MsSince(const std::chrono::steady_clock::time_point aFreedAt) noexcept
+{
+    return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - aFreedAt).count());
+}
+
 // Called with s_heldLock held.
 void NoteLate(const Late& acLate) noexcept
 {
@@ -177,18 +201,38 @@ void LookAt(Held& aHeld, bool aPlayer) noexcept
     late.LocalChanged = cLocal;
     late.WorldChanged = cWorld;
     std::memcpy(late.Local, pNow, sizeof(late.Local));
-    late.AfterMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - aHeld.FreedAt).count());
+    late.AfterMs = MsSince(aHeld.FreedAt);
     late.Frame = MainLoopFrame();
     NoteLate(late);
 }
 
-// Called with s_heldLock held: the oldest node goes, its memory given back to be freed, or null when it is kept.
-// A node written after its free moves to the long hold, so the watch on it stays on memory nothing else uses.
+/**
+ * Mark a freed node's local position (BoneHoldRules::Marked), so that a writer putting the same position back each frame is found by LookAt.
+ *
+ * @param apMemory The node's memory, already destroyed.
+ */
+void MarkPosition(uint8_t* apMemory) noexcept
+{
+    auto* pPosition = reinterpret_cast<uint32_t*>(apMemory + kLocalPositionOffset);
+    for (int axis = 0; axis < 3; ++axis)
+        pPosition[axis] = BoneHoldRules::Marked(pPosition[axis]);
+}
+
+/**
+ * Take the oldest held node off its list; called with s_heldLock held.
+ * One that may not go back (BoneHoldRules::MayGoBack) moves to the long hold, so its name stays known and later writes to it are told.
+ * When that hold is over, or its list is full, its memory stays and only its name is kept.
+ *
+ * @param aList The list.
+ * @param aPlayer Whether it is the long hold, the player's bones'.
+ * @return Its memory, to be freed; null when it is kept.
+ */
 uint8_t* PopOldest(HeldList& aList, bool aPlayer) noexcept
 {
     Held& oldest = aList.At(0);
     LookAt(oldest, aPlayer);
-    if (!aPlayer && oldest.Writes > 0 && s_playerHeld.Count < s_playerHeld.Max)
+    const bool cGoesBack = BoneHoldRules::MayGoBack(oldest.Name, oldest.Writes, s_kept.size());
+    if (!aPlayer && !cGoesBack && s_playerHeld.Count < s_playerHeld.Max)
     {
         s_playerHeld.At(s_playerHeld.Count) = oldest;
         ++s_playerHeld.Count;
@@ -196,21 +240,23 @@ uint8_t* PopOldest(HeldList& aList, bool aPlayer) noexcept
         --aList.Count;
         return nullptr;
     }
-    if (oldest.Writes > 1)
+    if (!cGoesBack)
+        s_kept.insert_or_assign(oldest.pMemory, Kept{oldest.Name, oldest.FreedAt});
+    if (!cGoesBack && oldest.Writes > 0)
     {
         Late late{};
         std::memcpy(late.Name, oldest.Name, sizeof(late.Name));
         late.pNode = oldest.pMemory;
         late.Player = aPlayer;
-        late.Write = true;
+        late.Kept = true;
         late.Writes = oldest.Writes;
-        late.AfterMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - oldest.FreedAt).count());
+        late.AfterMs = MsSince(oldest.FreedAt);
         late.Frame = MainLoopFrame();
         NoteLate(late);
     }
     aList.First = (aList.First + 1) % aList.Max;
     --aList.Count;
-    return oldest.pMemory;
+    return cGoesBack ? oldest.pMemory : nullptr;
 }
 
 // Every slot of a held node's class table: records who called, does nothing, answers null.
@@ -232,14 +278,26 @@ void* DeadNodeCall(void* apThis)
                 continue;
             std::memcpy(late.Name, cHeld.Name, sizeof(late.Name));
             late.Player = pList == &s_playerHeld;
-            late.AfterMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - cHeld.FreedAt).count());
+            late.AfterMs = MsSince(cHeld.FreedAt);
             break;
         }
+    }
+    if (const auto cKept = s_kept.find(apThis); cKept != s_kept.end())
+    {
+        CopyName(cKept->second.Name.c_str(), late.Name);
+        late.AfterMs = MsSince(cKept->second.FreedAt);
     }
     NoteLate(late);
     return nullptr;
 }
 
+/**
+ * The plain node class's destructor, hooked: a named node being freed is destroyed as the game would, but its memory is held (HeldList).
+ *
+ * @param apThis The node.
+ * @param aFlags The game's flags; the lowest asks for the memory to be freed too.
+ * @return The node, as the game's destructor returns it.
+ */
 void* HookDestructor(void* apThis, uint32_t aFlags)
 {
     TDestructor* pReal = s_pReal.load(std::memory_order_acquire);
@@ -262,6 +320,7 @@ void* HookDestructor(void* apThis, uint32_t aFlags)
     // Destroyed, its memory kept.
     pReal(apThis, aFlags & ~1u);
     *reinterpret_cast<void**>(pBytes) = s_deadVTable;
+    MarkPosition(pBytes);
     held.FreedAt = std::chrono::steady_clock::now();
     held.Frame = MainLoopFrame();
     std::memcpy(held.Transforms, pBytes + kLocalOffset, kTransformsBytes);
@@ -282,7 +341,9 @@ void* HookDestructor(void* apThis, uint32_t aFlags)
     return apThis;
 }
 
-// Gives back the memory of the nodes held long enough, and looks at the player's held bones for a write.
+/**
+ * Give back the memory of the nodes held long enough and never found written, and look once a second at the nodes in the long hold for a write.
+ */
 void ReleaseOldHeld() noexcept
 {
     uint8_t* toFree[256];
@@ -389,7 +450,12 @@ void SetWatchOnAllThreads(uint64_t aAddress, bool aOn) noexcept
 
 void CollectNodes(void* apRoot, std::unordered_set<const void*>& aOut) noexcept;
 
-// The name a held node had, by its address; empty when it is not held.
+/**
+ * Find the name a held or kept node had.
+ *
+ * @param apNode The node's address.
+ * @return Its name; empty when it is neither.
+ */
 std::string HeldName(const void* apNode) noexcept
 {
     std::scoped_lock lock(s_heldLock);
@@ -397,7 +463,8 @@ std::string HeldName(const void* apNode) noexcept
         for (size_t i = 0; i < pList->Count; ++i)
             if (pList->At(i).pMemory == apNode)
                 return pList->At(i).Name;
-    return {};
+    const auto cKept = s_kept.find(apNode);
+    return cKept != s_kept.end() ? cKept->second.Name : std::string();
 }
 
 void* FindByName(void* apRoot, const std::string& acName) noexcept
@@ -756,12 +823,18 @@ void HookFromALoadedActor(const BSFixedString& acName) noexcept
     }
 }
 
+/**
+ * Say what reached a freed node, for a log line.
+ *
+ * @param acLate What reached it.
+ * @return The text.
+ */
 std::string Describe(const Late& acLate) noexcept
 {
     const char* cpWhose = acLate.Player ? "the player's freed bone" : "freed node";
-    if (acLate.Write && acLate.Writes > 1)
-        return fmt::format("{} '{}' ({}) was written in {} looks before its memory went back, {} ms after its free", cpWhose, acLate.Name, fmt::ptr(acLate.pNode), acLate.Writes,
-                           acLate.AfterMs);
+    if (acLate.Kept)
+        return fmt::format("{} '{}' ({}) was found written in {} looks in the {} ms since its free; its memory is never given back", cpWhose, acLate.Name, fmt::ptr(acLate.pNode),
+                           acLate.Writes, acLate.AfterMs);
     if (acLate.Write)
         return fmt::format("{} '{}' ({}) was written {} ms or less after its free ({}{}{}); its local transform now: rotate [{:.3f} {:.3f} {:.3f} / {:.3f} {:.3f} {:.3f} / {:.3f} {:.3f} {:.3f}], position ({:.3f}, {:.3f}, {:.3f})",
                            cpWhose, acLate.Name, fmt::ptr(acLate.pNode), acLate.AfterMs, acLate.LocalChanged ? "local" : "", acLate.LocalChanged && acLate.WorldChanged ? " and " : "",
@@ -781,7 +854,7 @@ void SetDestroyObserver(DestroyObserver aObserver) noexcept
 
 /**
  * Run the node hold once a frame, on the main thread, from the main loop.
- * Hooks the node destructor once a loaded actor shows its class, repairs bone tables left on held nodes, gives back nodes held long enough, and logs what reached a held node.
+ * Hooks the node destructor once a loaded actor shows its class, repairs bone tables left on held nodes, gives back nodes held long enough and never found written, and logs what reached a held node.
  */
 void Update() noexcept
 {
@@ -826,8 +899,10 @@ void Update() noexcept
     {
         s_nextSummary = cNow + std::chrono::seconds(60);
         std::scoped_lock lock(s_heldLock);
-        spdlog::info("NodeQuarantine: {} freed named nodes held so far ({} of the player's), {} and {} held now, {} reached after their free; {} player nodes known",
-                     s_heldTotal + s_playerHeldTotal, s_playerHeldTotal, s_held.Count, s_playerHeld.Count, s_lateCount, s_playerNodes.size());
+        spdlog::info("NodeQuarantine: {} freed named nodes held so far ({} of the player's), {} and {} held now, {} kept for good, {} reached after their free; {} player nodes known",
+                     s_heldTotal + s_playerHeldTotal, s_playerHeldTotal, s_held.Count, s_playerHeld.Count, s_kept.size(), s_lateCount, s_playerNodes.size());
+        if (s_kept.size() >= BoneHoldRules::cMostKept)
+            spdlog::error("NodeQuarantine: {} freed nodes kept, the most there may be; written ones go back to the game from now on", s_kept.size());
     }
 }
 
