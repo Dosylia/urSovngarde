@@ -17,6 +17,9 @@
 
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWeather.h>
+#include <Games/Skyrim/Interface/UI.h>
+#include <Helpers/GameScreens.h>
+#include <Helpers/PerfScope.h>
 #include <Forms/TESWorldSpace.h>
 #include <PlayerCharacter.h>
 #include <Sky/Sky.h>
@@ -77,7 +80,9 @@ AuditService::AuditService(World& aWorld, entt::dispatcher& aDispatcher, Transpo
     , m_npcs(aWorld)
     , m_quests(aWorld)
     , m_worldState(aWorld)
+#ifdef SKYRIMVR
     , m_updateConnection(aDispatcher.sink<UpdateEvent>().connect<&AuditService::OnUpdate>(this))
+#endif
     , m_askConnection(aDispatcher.sink<NotifyAuditAsk>().connect<&AuditService::OnAuditAsk>(this))
 {
 }
@@ -114,50 +119,97 @@ void AuditService::NoteFormEvent(const uint16_t aKind, const uint32_t aSubjectFo
                     aFormIdNumberAt});
 }
 
+#ifdef SKYRIMVR
 /**
- * Send the report when the server's clock passes a new mark.
+ * Read this player's own body in the update that sends it to the others, so both have the same moment.
  *
  * @param acEvent The frame's update.
  */
 void AuditService::OnUpdate(const UpdateEvent&) noexcept
 {
+    if (m_transport.IsOnline())
+        BodyAudit::NoteOwnBody();
+}
+#endif
+
+/**
+ * Sample the NPCs, and send the report when the server's clock passes a new mark.
+ * Only between frames on the main thread, from the main loop, while the client's update does not run.
+ */
+void AuditService::ReportBetweenFrames() noexcept
+{
     // Only once the server has accepted this player: it kicks a connection that sends anything before.
-    // Events seen while offline are of no session.
     if (!m_transport.IsOnline())
     {
-        {
-            std::scoped_lock lock(s_eventsLock);
-            s_events.clear();
-        }
-        m_quests.ForgetSession();
-        m_askedItems.clear();
+        ForgetSession();
         return;
     }
+    PerfCounterScope perfScope(PerfCounter::kAudit);
+    const bool cIsWorldAway = IsWorldAway();
     // Legs are judged by how far the feet swing over the window, and deaths by when they happen, so NPCs are sampled a few times a second.
     const auto cNow = std::chrono::steady_clock::now();
-    if (cNow >= m_nextLegSample)
+    if (!cIsWorldAway && cNow >= m_nextLegSample)
     {
         m_nextLegSample = cNow + std::chrono::milliseconds(250);
         m_npcs.Sample();
     }
-#ifdef SKYRIMVR
-    // Before the report of a mark is made, so the body at that mark goes with it.
-    BodyAudit::NoteOwnBody();
-#endif
     const uint64_t cTick = m_transport.GetClock().GetCurrentTick();
     const uint64_t cMark = AuditKinds::MarkOf(cTick);
     if (cMark == m_lastMark)
         return;
     m_lastMark = cMark;
+    SendReport(cTick, cIsWorldAway);
+}
 
+/**
+ * Forget what belongs to the session that ended.
+ */
+void AuditService::ForgetSession() noexcept
+{
+    {
+        std::scoped_lock lock(s_eventsLock);
+        s_events.clear();
+    }
+    m_quests.ForgetSession();
+    m_npcs.ForgetAll();
+    m_askedItems.clear();
+}
+
+/**
+ * Tell whether a loading screen is up, or came since the last call; the NPCs seen before it are then forgotten.
+ *
+ * @return True when one is or did, so nothing of the world is to be read.
+ */
+bool AuditService::IsWorldAway() noexcept
+{
+    const uint32_t cLoadingScreens = UI::LoadingScreensQueued();
+    const bool cIsNewOne = cLoadingScreens != m_loadingScreens;
+    m_loadingScreens = cLoadingScreens;
+    if (!cIsNewOne && !GameScreens::IsLoading() && !GameScreens::IsMainMenu())
+        return false;
+    m_npcs.ForgetAll();
+    return true;
+}
+
+/**
+ * Make and send the report of a mark.
+ *
+ * @param aTick The server's clock now.
+ * @param aIsWorldAway Whether a loading screen hides the world, so only the clock, the weather and the events go.
+ */
+void AuditService::SendReport(const uint64_t aTick, const bool aIsWorldAway) noexcept
+{
     RequestAuditReport report{};
-    report.SampleTick = cTick;
-    m_npcs.Collect(report.Records);
-    m_quests.Collect(report.Records, cTick, ItemsToAnswer());
-    m_worldState.Collect(report.Records);
+    report.SampleTick = aTick;
+    if (!aIsWorldAway)
+    {
+        m_npcs.Collect(report.Records);
+        m_quests.Collect(report.Records, aTick, ItemsToAnswer());
+        m_worldState.Collect(report.Records);
+    }
     CollectGameTime(report.Records);
     CollectWeather(report.Records);
-    TakeEvents(report.Records, cTick);
+    TakeEvents(report.Records, aTick);
     m_transport.Send(report);
 }
 

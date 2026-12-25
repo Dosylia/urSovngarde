@@ -1107,12 +1107,10 @@ def t_copy_health(r, n):
         g.tough()
         g.set_ai(False)
     r.both_at(gap=250)
+    known = ids_known(r)
     form = r.a.spawn(MAGE)
     time.sleep(8)
-    r.a.read_log()
-    r.b.read_log()
-    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
-    there = r.b.sids.get(sid) if sid else None
+    sid, there = copy_in_other(r, form, known) if form else (None, None)
     if not there:
         n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
     else:
@@ -1169,12 +1167,10 @@ def t_audit(r, n):
         g.set_ai(False)
     _, before = server_log_from(0)
     r.both_at(gap=250)
+    known = ids_known(r)
     form = r.a.spawn(MAGE)
     time.sleep(8)
-    r.a.read_log()
-    r.b.read_log()
-    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
-    there = r.b.sids.get(sid) if sid else None
+    sid, there = copy_in_other(r, form, known) if form else (None, None)
     if not there:
         n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
     else:
@@ -1211,19 +1207,17 @@ NPC_KINDS = ('npc-legs', 'npc-posture', 'npc-mount', 'npc-knock', 'npc-worn', 'n
 def t_audit_npcs(r, n):
     """2026-12-22, the sync audit's second step: what an NPC shows (legs, pelvis, horse, knock, armour, hands), read in each game, compared with its owner's.
     The first game places a bandit; a quiet minute must open no difference of these kinds, and their minute lines must show the bandit compared.
-    Then the second game starts its copy's walk animation on the spot, and pushes it down: legs and knock must be named there.
+    Then the second game starts its copy's walk animation on the spot, and after that pushes it down: legs and knock must be named there within 15 s each.
     A copy's armour and weapon cannot be planted: the mod puts its gear back and refuses its draw (tried 2026-12-22)."""
     for g in (r.a, r.b):
         g.tough()
         g.set_ai(False)
     _, before = server_log_from(0)
     r.both_at(gap=250)
+    known = ids_known(r)
     form = r.a.spawn(BANDIT_MELEE)
     time.sleep(8)
-    r.a.read_log()
-    r.b.read_log()
-    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
-    there = r.b.sids.get(sid) if sid else None
+    sid, there = copy_in_other(r, form, known) if form else (None, None)
     if not there:
         n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
     else:
@@ -1241,16 +1235,21 @@ def t_audit_npcs(r, n):
         for line in minutes:
             n.append('   minute: ' + line)
 
+        # The walk first: a copy that lies down cannot walk.
         r.b.papyrus('Debug', 'SendAnimationEvent', None, [{'form': there}, 'moveStart'])
+        swing = feet_swing(r.b, there, 2)
+        wait_for_server(offset, [r'Audit: differs kind=npc-legs tick=\d+ actor %s ' % sid], 15)
         r.b.papyrus('ObjectReference', 'PushActorAway', '0x00000014', [{'form': there}, 10.0])
-        time.sleep(15)
-        planted, _ = server_log_from(offset)
+        planted, _ = wait_for_server(offset, [r'Audit: differs kind=npc-knock tick=\d+ actor %s ' % sid], 15)
         named = {}
         for line in planted.splitlines():
             m = re.search(r'Audit: differs kind=(%s) tick=\d+ actor %s ' % (kinds, sid), line)
             if m:
                 named.setdefault(m.group(1), line.split('Audit: ', 1)[1][:260])
         for kind in ('npc-legs', 'npc-knock'):
+            if kind == 'npc-legs' and kind not in named and (swing is None or swing < 25):
+                n.append('NOT RUN: the copy did not walk when told to (its feet swing %s units; walking is 25 and up)' % ('?' if swing is None else round(swing)))
+                continue
             n.append('%s: %s named after the plant in the second game' % ('PASS' if kind in named else 'FAIL', kind))
         for line in named.values():
             n.append('   after the plant: ' + line)
@@ -1271,12 +1270,10 @@ def t_audit_fights(r, n):
         g.tough()
     r.both_at(gap=150)
     _, before = server_log_from(0)
+    known = ids_known(r)
     form = r.a.spawn(BANDIT_MELEE)
     time.sleep(8)
-    r.a.read_log()
-    r.b.read_log()
-    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
-    there = r.b.sids.get(sid) if sid else None
+    sid, there = copy_in_other(r, form, known) if form else (None, None)
     if not there:
         n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
     else:
@@ -1326,6 +1323,7 @@ def t_audit_impacts(r, n):
     for g in (r.a, r.b):
         g.tough()
     r.both_at(gap=150)
+    known = ids_known(r)
     form = r.a.spawn(BANDIT_TANK)
     me = r.a.p.position()
     # The second player stands along x from the first, so the bandit goes along y: no player stands in a line of fire.
@@ -1336,10 +1334,7 @@ def t_audit_impacts(r, n):
         r.a.papyrus('Actor', 'SetActorValue', form, ['Health', 20000.0])
         r.a.papyrus('Actor', 'RestoreActorValue', form, ['Health', 20000.0])
     time.sleep(8)
-    r.a.read_log()
-    r.b.read_log()
-    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
-    there = r.b.sids.get(sid) if sid else None
+    sid, there = copy_in_other(r, form, known) if form else (None, None)
     if not there:
         n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
         return

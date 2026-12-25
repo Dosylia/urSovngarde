@@ -130,6 +130,16 @@ void NpcAudit::Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept
 }
 
 /**
+ * Forget every NPC seen: a loading screen or the end of the session takes them away.
+ */
+void NpcAudit::ForgetAll() noexcept
+{
+    m_legs.clear();
+    m_lives.clear();
+    ShownBody::ForgetAll();
+}
+
+/**
  * List the NPCs this game shows: those with a server id, enabled and with their 3D, players left out.
  *
  * @return The NPCs.

@@ -12,7 +12,7 @@ struct Actor;
  * What an NPC's body shows in this game, read from its skeleton's nodes: where its feet are against its pelvis, how high its pelvis is, what its hands hold.
  * A copy's nodes are what its graph really drew, so these readings are the game's own, never a value received from the owner.
  * The nodes are found once per 3D, found again after this client moved or rebuilt the 3D, and checked by their type and name before each read.
- * Only the game's update reads bodies here, so nothing is locked.
+ * Other bodies than the player's own are read between frames on the main thread only: in a frame the game's jobs change their 3D.
  */
 namespace ShownBody
 {
@@ -54,4 +54,9 @@ bool ReadJoints(Actor* apActor, BodyMark::Joints& aOut) noexcept;
  * Drop the nodes kept for bodies not read since the last call: they unloaded or left.
  */
 void ForgetUnread() noexcept;
+
+/**
+ * Drop every body's nodes: a loading screen frees them.
+ */
+void ForgetAll() noexcept;
 } // namespace ShownBody

@@ -167,14 +167,15 @@ void World::ReportPerformance(double aFrameMs, double aUpdateMs) noexcept
     const double averageMs = totalMs / frames;
 
     std::string hooks;
-    constexpr std::array<const char*, static_cast<size_t>(PerfCounter::kCount)> kNames{"VR pose", "inventory apply", "actor spawn", "equipment snapshot"};
+    constexpr std::array<const char*, static_cast<size_t>(PerfCounter::kCount)> kNames{"VR pose", "inventory apply", "actor spawn", "equipment snapshot", "audit"};
     auto& slots = PerfCounters::Get();
     for (size_t i = 0; i < slots.size(); ++i)
     {
         const uint64_t nanoseconds = slots[i].Nanoseconds.exchange(0);
         const uint32_t calls = slots[i].Calls.exchange(0);
+        const uint64_t longest = slots[i].LongestNanoseconds.exchange(0);
         if (calls)
-            hooks += fmt::format(", {} {:.2f} ms/frame ({} calls)", kNames[i], nanoseconds / 1e6 / frames, calls);
+            hooks += fmt::format(", {} {:.2f} ms/frame ({} calls, longest {:.1f} ms)", kNames[i], nanoseconds / 1e6 / frames, calls, longest / 1e6);
     }
 
     // The pause counter and open menus show whether a menu holds the world; a star marks a menu with the pause flag.

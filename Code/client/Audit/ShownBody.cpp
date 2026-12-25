@@ -4,11 +4,13 @@
 
 #include <Actor.h>
 #include <Copies/RecentModelChanges.h>
+#include <Helpers/GuardedRead.h>
 #include <NetImmerse/NiGlm.h>
 #include <NetImmerse/NiRead.h>
 #include <NetImmerse/NiTransform.h>
 
 #include <array>
+#include <mutex>
 #include <unordered_map>
 
 namespace ShownBody
@@ -59,6 +61,8 @@ struct Nodes
     bool ReadSinceForget = false;
 };
 
+//! The player's own body is read in the game's update, the others between frames.
+std::mutex s_lock;
 std::unordered_map<uint32_t, Nodes> s_bodies;
 
 /**
@@ -100,7 +104,8 @@ bool StillTheSame(void* apNode, void* apVTable, const size_t aIndex) noexcept
 {
     if (!apNode)
         return true;
-    if (*static_cast<void**>(apNode) != apVTable)
+    void* pVTableNow = nullptr;
+    if (!GuardedRead::Value(apNode, pVTableNow) || pVTableNow != apVTable)
         return false;
     const char* pName = NiRead::GetName(apNode);
     return pName && _stricmp(pName, NameOfNode(aIndex)) == 0;
@@ -192,6 +197,7 @@ bool HoldsSomething(void* apObject) noexcept
  */
 bool Read(Actor* apActor, Reading& aOut) noexcept
 {
+    std::scoped_lock lock(s_lock);
     void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
     const Nodes* pNodes = pRoot ? NodesOf(apActor, pRoot) : nullptr;
     if (!pNodes)
@@ -226,6 +232,7 @@ bool Read(Actor* apActor, Reading& aOut) noexcept
  */
 bool ReadJoints(Actor* apActor, BodyMark::Joints& aOut) noexcept
 {
+    std::scoped_lock lock(s_lock);
     void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
     const Nodes* pNodes = pRoot ? NodesOf(apActor, pRoot) : nullptr;
     if (!pNodes)
@@ -241,6 +248,7 @@ bool ReadJoints(Actor* apActor, BodyMark::Joints& aOut) noexcept
  */
 void ForgetUnread() noexcept
 {
+    std::scoped_lock lock(s_lock);
     for (auto it = s_bodies.begin(); it != s_bodies.end();)
     {
         if (!it->second.ReadSinceForget)
@@ -251,5 +259,14 @@ void ForgetUnread() noexcept
         it->second.ReadSinceForget = false;
         ++it;
     }
+}
+
+/**
+ * Drop every body's nodes: a loading screen frees them.
+ */
+void ForgetAll() noexcept
+{
+    std::scoped_lock lock(s_lock);
+    s_bodies.clear();
 }
 } // namespace ShownBody

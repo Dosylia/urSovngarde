@@ -15,6 +15,7 @@ struct Actor;
  * The armour it wears is what the game says it wears.
  * Body readings come only from NPCs this game runs fully (near the player), as a far one's graph may not move.
  * The server compares each with the owner's game at the same report.
+ * Used between frames on the main thread only: in a frame the game's jobs change bodies and inventories.
  */
 class NpcAudit
 {
@@ -37,6 +38,11 @@ public:
      * @param aRecords The report's records.
      */
     void Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept;
+
+    /**
+     * Forget every NPC seen: a loading screen or the end of the session takes them away.
+     */
+    void ForgetAll() noexcept;
 
 private:
     /** An NPC this game shows, with its server id. */

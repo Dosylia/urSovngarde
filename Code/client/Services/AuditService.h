@@ -17,6 +17,7 @@ struct NotifyAuditAsk;
  * States are read on the same 2 s marks of the server's clock as the presence report, so two games' reports describe one moment.
  * Events are noted when they happen, from any thread, and sent with the next report with their moment on the server's clock.
  * Each reading is the game's own, never a value received from another game, so the server's comparison means something.
+ * The game is read between frames on its main thread: in a frame its jobs change bodies, inventories and cells.
  */
 struct AuditService
 {
@@ -57,13 +58,21 @@ struct AuditService
     static void NoteFormEvent(uint16_t aKind, uint32_t aSubjectFormId, uint64_t aDetail, bool aDetailIsFormId, uint64_t aTick, std::initializer_list<int64_t> aNumbers,
                               std::optional<size_t> aFormIdNumberAt = std::nullopt) noexcept;
 
-protected:
     /**
-     * Send the report when the server's clock passes a new mark.
+     * Sample the NPCs, and send the report when the server's clock passes a new mark.
+     * Only between frames on the main thread, from the main loop, while the client's update does not run.
+     */
+    void ReportBetweenFrames() noexcept;
+
+protected:
+#ifdef SKYRIMVR
+    /**
+     * Read this player's own body in the update that sends it to the others, so both have the same moment.
      *
      * @param acEvent The frame's update.
      */
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
+#endif
 
     /**
      * Take the server's asks: how many of an item the player holds is answered in the reports of the next 30 s; other kinds are only logged.
@@ -80,6 +89,26 @@ protected:
     TiltedPhoques::Set<uint64_t> ItemsToAnswer() noexcept;
 
 private:
+    /**
+     * Forget what belongs to the session that ended.
+     */
+    void ForgetSession() noexcept;
+
+    /**
+     * Tell whether a loading screen is up, or came since the last call; the NPCs seen before it are then forgotten.
+     *
+     * @return True when one is or did, so nothing of the world is to be read.
+     */
+    bool IsWorldAway() noexcept;
+
+    /**
+     * Make and send the report of a mark.
+     *
+     * @param aTick The server's clock now.
+     * @param aIsWorldAway Whether a loading screen hides the world, so only the clock, the weather and the events go.
+     */
+    void SendReport(uint64_t aTick, bool aIsWorldAway) noexcept;
+
     /**
      * Add this game's hour, and whether a shared skip runs.
      *
@@ -123,7 +152,11 @@ private:
     TiltedPhoques::Map<uint64_t, std::chrono::steady_clock::time_point> m_askedItems;
     //! When the NPCs' legs are sampled next.
     std::chrono::steady_clock::time_point m_nextLegSample{};
+    //! How many loading screens the game had queued by the last look (UI::LoadingScreensQueued).
+    uint32_t m_loadingScreens{};
 
+#ifdef SKYRIMVR
     entt::scoped_connection m_updateConnection;
+#endif
     entt::scoped_connection m_askConnection;
 };

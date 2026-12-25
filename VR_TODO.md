@@ -32,7 +32,7 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 - [ ] **The sync audit, step 2: what each NPC shows, read in each game from its body. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
   Each game reads, for every NPC it runs fully (near its player), from the nodes its graph drew (`Audit/ShownBody`): how far the feet swing against the pelvis in the pelvis's own frame over 2 s (walking 25 and up, standing 8 and less), how high the pelvis is over the feet (standing, sitting, lying), the horse right under the pelvis at a rider's height (one standing on the saddle reads as on no horse), what hangs in the hand and shield nodes and the sheaths, its knock state, and the armour it is said to wear (a fingerprint of which pieces, the dead too).
   The server compares each with the owner's game at the same mark, each kind on its own watch. Hostility was tried and dropped: one game asked about a player's copy, the other about the real player.
-  Unit tests `[audit]` (`audit_npcs.cpp`). Two games, `two-games-bugs.py audit-npcs` (a placed bandit): legs, posture, horse, knock and armour agreed through the quiet minute; the copy pushed down was named (two runs out of two); its walk started on the spot was named once out of two (the plant does not always take); a copy's armour and weapon cannot be planted, as the mod puts its gear back.
+  Unit tests `[audit]` (`audit_npcs.cpp`). Two games, `two-games-bugs.py audit-npcs` (a placed bandit): legs, posture, horse, knock and armour agreed through the quiet minute; the copy pushed down is named; its walk started on the spot often does not take, and the test then says it was not run; a copy's armour and weapon cannot be planted, as the mod puts its gear back.
   Play check: as for step 1; the report names what NPCs showed differently.
 - [ ] **The sync audit, step 3: a fight's attacks, hits, projectiles and deaths, seen in each game and matched across them. Built, rig-tested in part, in play once (2026-12-25). Same protocol as step 1.**
   An attack, block, bash, recoil or stagger is noted by its owner's game with its moment, and by each copy as it plays, refuses or cannot play it (`Audit/FightAudit`); the server pairs them by the owner's moment and says which game refused or missed it, and how late the copies played it.
@@ -179,14 +179,18 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 - [ ] **NPC copies walk on the spot, or glide with still legs (play 2026-12-25 11:49, Nelkir; `npc-legs`).** Cause not known.
   157 times in the session, 55 of them over 10 s, the longest 118 s; 139 in player 2's game, as player 1's runs most NPCs. 88 glided while their owner's walked, 69 walked on the spot while their owner's stood.
   Nelkir's copy refused a `moveStop` just before one of them, so a refused start or stop that is never made again is the first thing to check.
-- [ ] **Found by a review of the whole audit set (2026-12-25), by reading the code. None was seen in play or on the rig, none is fixed.**
-  First: the audit reads NPCs' bodies from the mod's own update, which runs beside other game threads (`ShownBody`, four times a second). A weapon or body swapped at that instant could crash the game. To do at the start of a frame instead, as `LayDownStandingBodies` does.
+  Seen on the rig (313cc6c): `two-games-bugs.py npc-sheathe audit`, where the second player reconnects several times; ten NPCs then walked on the spot in that player's game while their owner's stood.
+- [ ] **Found by a review of the whole audit set (2026-12-25), by reading the code. None was seen in play or on the rig.**
+  Fixed in 313cc6c, not in play:
+  - The audit read NPCs' bodies from the mod's own update, beside other game threads; a weapon or body swapped at that instant could crash the game. It now reads between frames on the main thread: 0.6 ms at most on the rig, 1.4 ms once right after a load (`audit` in the `Perf` line, with its longest).
+  - `ShownBody` forgets the nodes it kept at a loading screen.
+  Still open:
   An NPC who draws while its copy still waits for its 3D: the draw can play before the inventory is given, and the queued one is then dropped (`RefreshQueuedDraw`, "nothing is forced"), so the weapon may stay in the sheath.
   An NPC whose draw or sheathe is broken off: the server took the new state from the action (`KeepActions`) and its owner sends no correction, so a copy made later can come with the wrong one.
   An NPC given its inventory by the mod loses the game's note that its leveled items were already rolled (`DropSpentList`); a script that then changes its outfit could give it a second set.
   A chest or NPC with a quest item: a tempered or enchanted item put back there may come back plain (`RemoveNonQuestItems`). Older than this set.
   The QuickLoot VR fix starts only once an NPC with a face is loaded: a save loaded in an empty house is not covered until then.
-  After a loading screen: `ShownBody` should forget the nodes it kept, and the skipped frame ends should be counted, or one false `body` line follows.
+  After a loading screen the skipped frame ends should be counted, or one false `body` line follows.
   Rig tests that can pass without proving much: npc-draw and npc-sheathe do not check that the reconnect worked, audit-fights passes when every attack was refused, dead-gear does not check that the pieces went on. audit-quests can fail by reading the log too early.
 
 ### Next play session
