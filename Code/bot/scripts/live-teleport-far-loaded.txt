@@ -24,6 +24,8 @@ wait 15
 ownership accept
 
 log -- Lydia next to the player, waiting there, and no longer the player's teammate
+# In a save from before the main quest gives the player Lydia, she is switched off.
+log DO papyrus ObjectReference Enable A2C94 b:false
 # A follower is not given to anyone else, so she stops being one first.
 log DO papyrus ObjectReference MoveTo A2C94 14 f:100 f:0 f:0 b:false
 log DO papyrus Actor SetActorValue A2C94 s:WaitingForPlayer f:1

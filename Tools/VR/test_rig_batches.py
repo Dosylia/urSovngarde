@@ -76,6 +76,21 @@ class LeavesThePlayerAway(unittest.TestCase):
         self.assertFalse(rig_batches.leaves_the_player_away("# the script before this one (live-teleport-far) leaves the player at the far end.\n"))
         self.assertFalse(rig_batches.leaves_the_player_away("log -- given up, so the test leaves the player standing\n"))
 
+    def test_a_last_move_elsewhere_leaves_the_player_away(self):
+        """A save load or a travel as the script's last move leaves the player away; a move back to the start does not."""
+        self.assertTrue(rig_batches.leaves_the_player_away("log DO console showracemenu\nlog DO load last\nwait 30\nlog CHECK game alive\n"))
+        self.assertTrue(rig_batches.leaves_the_player_away("log DO console coc RiverwoodSleepingGiantInn\nlog DO console player.moveto A2C94\n"))
+        self.assertFalse(rig_batches.leaves_the_player_away("log DO console cow WhiterunWorld 5 -3\nlog DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false\n"))
+        self.assertFalse(rig_batches.leaves_the_player_away("log DO load last\nwait 30\nlog DO console cow Tamriel 34 -9\n"))
+        self.assertFalse(rig_batches.leaves_the_player_away("log DO console player.moveto 92D04\nwait 8\n"))
+        self.assertFalse(rig_batches.leaves_the_player_away("log DO console tgm\nlog DO papyrus ObjectReference MoveTo FF000D3B 14\n"))
+
+    def test_a_move_beside_the_copy_or_a_few_steps_is_no_trip(self):
+        """A MoveTo next to the bot's copy or from the player's own place stays; one to a placed reference elsewhere leaves."""
+        self.assertFalse(rig_batches.leaves_the_player_away("log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false\n"))
+        self.assertFalse(rig_batches.leaves_the_player_away("log DO papyrus ObjectReference MoveTo 14 14 f:1500 f:0 f:0 b:false\n"))
+        self.assertTrue(rig_batches.leaves_the_player_away("log DO papyrus ObjectReference MoveTo 14 9B0A5 f:60 f:0 f:0 b:false\n"))
+
 
 class SecondRun(unittest.TestCase):
     def test_only_a_run_that_did_not_pass_is_repeated(self):

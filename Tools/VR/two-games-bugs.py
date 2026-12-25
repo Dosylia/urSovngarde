@@ -288,6 +288,8 @@ class Scanner(threading.Thread):
         self.objects_listed = 0.0
         self.objects_to_read = []
         self.failed = {}
+        # Seconds between two looks.
+        self.period = 1.0
 
     def note(self, key, holding, need, text, where=None):
         now = time.time()
@@ -417,7 +419,7 @@ class Scanner(threading.Thread):
                     except Exception as e:
                         # A game inside a load answers nothing: looked at again a second later.
                         self.failed[look.__name__] = '%s: %s' % (type(e).__name__, e)
-            time.sleep(1.0)
+            time.sleep(self.period)
 
 
 class Run:

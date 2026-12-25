@@ -4,6 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -NoConnect   # the same without a server: the game alone
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -ListServer  # the server in a mod's connect file, not connected yet: live-connect-default
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -LeftHanded  # the game runs left-handed for this run: live-weapon-grip-left
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -WithPlayer  # a player in the headset joins a rig game that leads (Tools\VR\play-together.py follows them)
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 status
 #   powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 down      # quit the game, stop what 'up' started, headset setting off
 #
@@ -31,6 +32,11 @@ param(
     [switch]$AutoConnect,               # the launcher's "connect automatically" setting on: the game connects by itself, F6 is not pressed
     [switch]$ListServer,                # the player has no connect file: the test server is in a mod's, and the script connects
     [switch]$LeftHanded,                # the game runs left-handed (bLeftHandedMode in the profile's skyrimprefs.ini); "down" puts the file back
+    # A player plays the first game in the headset, in their own SteamVR; the rig's game is the second, connects first and leads the party.
+    # "down" then quits only the rig's game and leaves SteamVR running.
+    [switch]$WithPlayer,
+    [string]$PlayerSave = '',           # with -WithPlayer: the save the player's game loads, from the profile they have selected; empty takes their newest
+    [switch]$Rehearsal,                 # with -WithPlayer: nobody plays; SteamVR's null headset stands in for the player's, and "down" quits both games
     [int]$LoadTimeout = 180,
     # Seconds the game has to reach the main menu: MGO takes about five and a half minutes, FUS under three.
     [int]$MenuTimeout = 600,
@@ -122,13 +128,13 @@ function Test-Running([string]$pattern) {
     return [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $pattern })
 }
 
-function Invoke-Tool([string]$tool, [hashtable]$body, [int]$timeout = 15) {
+function Invoke-Tool([string]$tool, [hashtable]$body, [int]$timeout = 15, [string]$at = $devbench) {
     $json = $body | ConvertTo-Json -Compress -Depth 6
-    return Invoke-RestMethod -Uri "$devbench/api/tool/$tool" -Method Post -ContentType 'application/json' -Body $json -TimeoutSec $timeout
+    return Invoke-RestMethod -Uri "$at/api/tool/$tool" -Method Post -ContentType 'application/json' -Body $json -TimeoutSec $timeout
 }
 
-function Get-Health {
-    try { return Invoke-RestMethod -Uri "$devbench/api/health" -TimeoutSec 3 } catch { return $null }
+function Get-Health([string]$at = $devbench) {
+    try { return Invoke-RestMethod -Uri "$at/api/health" -TimeoutSec 3 } catch { return $null }
 }
 
 # Drivers that hang SteamVR's start next to the null driver, switched off for the run where the owner has no setting of their own.
@@ -236,10 +242,12 @@ function Confirm-LoadQuestion {
     } catch { }
 }
 
-function Wait-Until([scriptblock]$test, [int]$seconds, [string]$what, [switch]$NeedsGame) {
+# With two games, -GamePid says which of them it needs.
+function Wait-Until([scriptblock]$test, [int]$seconds, [string]$what, [switch]$NeedsGame, [int]$GamePid = 0) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
-        if ($NeedsGame -and -not (Test-Running $gamePattern)) {
+        $gameRuns = if ($GamePid) { [bool](Get-Process -Id $GamePid -ErrorAction SilentlyContinue) } else { Test-Running $gamePattern }
+        if ($NeedsGame -and -not $gameRuns) {
             throw "The game closed while waiting for $what; see the newest crash log in Documents\My Games\Skyrim VR\SKSE."
         }
         $ok = $false
@@ -292,6 +300,14 @@ function Repair-RootBuilderRecord {
     }
 }
 
+# One more fact of the run in its state file, for "down" or a run that has to put this one right.
+function Add-RunState([string]$name, $value) {
+    $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    $state | Add-Member -NotePropertyName $name -NotePropertyValue $value -Force
+    $state | ConvertTo-Json | Set-Content $stateFile
+    $script:runState = $state
+}
+
 # The Mod Organizers of this instance a start caused: running a moment after it and not before, kept in the run's state for Close-RigMo2.
 # With the player's own already open the shortcut goes to hers and nothing new stays, so it is not called then.
 function Save-RigMo2Pids([int[]]$before) {
@@ -302,9 +318,7 @@ function Save-RigMo2Pids([int[]]$before) {
         if ($new.Count -gt 0) { break }
     }
     if ($new.Count -eq 0) { return }
-    $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
-    $state | Add-Member -NotePropertyName mo2Pids -NotePropertyValue $new -Force
-    $state | ConvertTo-Json | Set-Content $stateFile
+    Add-RunState 'mo2Pids' $new
     Write-Host "Mod Organizer started for the run: pid $($new -join ', '); it closes with the rig."
 }
 
@@ -501,17 +515,32 @@ function Copy-SavesAside {
     Write-Host "Saves of profile '$profileName' copied aside ($($files.Count) files); they are put back when the game is closed."
 }
 
+# The text of an ini file with one setting given a value: its own line changed, else a line added under its section, else the section added at the end.
+function Set-IniValue([string]$text, [string]$section, [string]$name, [string]$value) {
+    $line = [regex]"(?m)^$name[ \t]*=[^\r\n]*"
+    if ($line.IsMatch($text)) { return $line.Replace($text, "$name=$value") }
+    $header = [regex]"(?m)^\[$section\][^\r\n]*"
+    if ($header.IsMatch($text)) { return $header.Replace($text, "`$0`r`n$name=$value", 1) }
+    return $text + "`r`n[$section]`r`n$name=$value`r`n"
+}
+
 # "up -LeftHanded" keeps the profile's own skyrimprefs.ini beside it and sets left-handed mode; any "down" puts the copy back.
 # A run cut short (the PC switched off) is put right by the next "down", as the saves are.
 function Set-LeftHandedMode {
     if (-not (Test-Path -LiteralPath $prefsFile)) { throw "No skyrimprefs.ini in profile '$profileName'; cannot run left-handed." }
     if (-not (Test-Path -LiteralPath $prefsCopy)) { Copy-Item -LiteralPath $prefsFile -Destination $prefsCopy -Force }
-    $text = [IO.File]::ReadAllText($prefsFile)
-    if ($text -match '(?m)^bLeftHandedMode=') { $text = [regex]::Replace($text, '(?m)^bLeftHandedMode=[^\r\n]*', 'bLeftHandedMode=1') }
-    elseif ($text -match '(?m)^\[VRInput\]') { $text = [regex]::Replace($text, '(?m)^\[VRInput\][^\r\n]*', "`$0`r`nbLeftHandedMode=1") }
-    else { $text += "`r`n[VRInput]`r`nbLeftHandedMode=1`r`n" }
-    [IO.File]::WriteAllText($prefsFile, $text)
+    [IO.File]::WriteAllText($prefsFile, (Set-IniValue ([IO.File]::ReadAllText($prefsFile)) 'VRInput' 'bLeftHandedMode' '1'))
     Write-Host "Left-handed mode on in profile '$profileName' for this run; ""down"" puts its skyrimprefs.ini back."
+}
+
+# "up -WithPlayer" gives the rig's game its own settings in skyrimprefs.ini while that game starts: the game reads them then, and the player's game has read its own already.
+# It draws smaller, and it never saves by itself: both games save into one folder, and autosaves have fixed names, so the rig's would replace the player's.
+# The profile's own file is kept aside for the whole run, since the games write theirs back; "down" puts it back.
+function Set-RigGamePrefs {
+    if (-not (Test-Path -LiteralPath $prefsCopy)) { Copy-Item -LiteralPath $prefsFile -Destination $prefsCopy -Force }
+    $text = Set-IniValue ([IO.File]::ReadAllText($prefsFile)) 'VRDisplay' 'fRenderTargetSizeMultiplier' $rigRenderScale
+    foreach ($name in 'bSaveOnTravel', 'bSaveOnWait', 'bSaveOnRest', 'bSaveOnPause') { $text = Set-IniValue $text 'MAIN' $name '0' }
+    [IO.File]::WriteAllText($prefsFile, $text)
 }
 
 function Restore-Prefs {
@@ -519,7 +548,14 @@ function Restore-Prefs {
     if (Test-Running '^(urSovngarde|SkyrimTogetherVR|SkyrimVR)$') { Write-Host 'The game is still running; skyrimprefs.ini NOT put back yet.' -ForegroundColor Red; return }
     Copy-Item -LiteralPath $prefsCopy -Destination $prefsFile -Force
     Remove-Item -LiteralPath $prefsCopy -Force
-    Write-Host 'skyrimprefs.ini put back as it was (left-handed mode off again).'
+    Write-Host 'skyrimprefs.ini put back as it was.'
+}
+
+# A save that was only copied in for the run goes again; one a game saved over meanwhile is no copy any more, and is moved aside with the others.
+function Remove-CopiedSave([string]$name, [string]$fromDir) {
+    $copy = Get-Item -LiteralPath (Join-Path $savesDir $name) -ErrorAction SilentlyContinue
+    $original = Get-Item -LiteralPath (Join-Path $fromDir $name) -ErrorAction SilentlyContinue
+    if ($copy -and $original -and $copy.Length -eq $original.Length -and $copy.LastWriteTimeUtc -eq $original.LastWriteTimeUtc) { Remove-Item -LiteralPath $copy.FullName -Force }
 }
 
 function Restore-Saves {
@@ -544,9 +580,12 @@ function Restore-Saves {
     # The profile's own rig save was only copied in for the run: its copy goes, the original stays in saves-rig.
     if (Test-Path -LiteralPath $ownRigSaves) {
         foreach ($f in Get-ChildItem -LiteralPath $ownRigSaves -File) {
-            $copy = Join-Path $savesDir $f.Name
-            if (-not $before[$f.Name] -and (Test-Path -LiteralPath $copy)) { Remove-Item -LiteralPath $copy -Force }
+            if (-not $before[$f.Name]) { Remove-CopiedSave $f.Name $ownRigSaves }
         }
+    }
+    # So was the player's save of a run with a player (Copy-PlayerSave): the original stays in their own profile.
+    foreach ($name in @($runState.copiedSaves | Where-Object { $_ })) {
+        if (-not $before[$name]) { Remove-CopiedSave $name $runState.copiedFrom }
     }
     foreach ($f in Get-ChildItem -LiteralPath $savesDir -File) {
         $old = $before[$f.Name]
@@ -565,6 +604,7 @@ function Restore-Saves {
     Remove-Item -LiteralPath $savesCopyDone -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $savesCopy -Recurse -Force
     if ($moved -or $restored) { Write-Host "Saves put back: $moved file(s) the test game wrote moved to $quarantine, $restored restored from the copy." -ForegroundColor Yellow }
+    if ($moved -and $runState.withPlayer -and -not $runState.rehearsal) { Write-Host "The player's saves of this session are among them; none is in the profile they play in." -ForegroundColor Yellow }
     else { Write-Host 'Saves put back: the test game wrote nothing.' }
 }
 
@@ -635,6 +675,111 @@ function Write-RigQuit([string]$what) {
     try { Add-Content -LiteralPath (Join-Path $clientDir 'logs\rig-quits.log') -Value $line } catch { }
 }
 
+# Whether a game is connected: in its session's part of its log (from its "Skyrim Together client, build" line), the last of
+# "Connected: the server accepted" and "Disconnected from server" is the first.
+function Test-Connected([string]$log) {
+    $lines = @(Get-Content $log)
+    $start = ($lines | Select-String -Pattern 'Skyrim Together client, build' | Select-Object -Last 1).LineNumber
+    $last = $lines | Select-Object -Skip ([int]$start) | Select-String -Pattern '(Connected: the server accepted|Disconnected from server)' | Select-Object -Last 1
+    [bool]($last -and $last.Matches[0].Groups[1].Value -like 'Connected*')
+}
+
+# The empty message box the game shows at the end of a load (SkyrimVR.exe+0x168507) is dropped by the client while the loading screen is up.
+# Once it came a few milliseconds after (2026-10-03 11:18, loading STTest_Mistwatch), paused the game, and nobody was there to click it.
+function Close-LeftMessageBox([string]$at = $devbench) {
+    try {
+        if ((Invoke-Tool 'menu' @{ action = 'list' } -at $at).openMenus -contains 'MessageBoxMenu') {
+            Invoke-Tool 'menu' @{ action = 'close'; name = 'MessageBoxMenu' } -at $at | Out-Null
+            Write-Host 'Closed a message box left open after the load.' -ForegroundColor Yellow
+        }
+    } catch { }
+}
+
+# ---- a player in the headset beside the rig's game (up -WithPlayer) ----
+# The anchor (two-games-anchor.py) starts the player's game first, as SteamVR's scene application in their headset, and the rig's second, as an overlay.
+# Both games need the two-game marker from their start: it lets the second one start, and gives each its own address library block.
+$twoGamesMarker = Join-Path $env:LOCALAPPDATA 'SkyrimTogetherVR\two-games.on'
+$secondGameAsk = Join-Path $env:TEMP 'two-games-second'
+$rigDevbench = 'http://127.0.0.1:8922'
+$rigClientLog = Join-Path $clientDir 'logs\tp_client_instance_2.log'
+# Half the headset's size: two games share one graphics card, and nobody looks at the rig's picture.
+$rigRenderScale = '0.5000'
+
+# The rig's game gives way to the player's: a lower priority on the processor, and the graphics card's scheduler serves it after the player's (1 is below normal).
+function Set-RigGameBelowPlayer([int]$processId) {
+    $process = Get-Process -Id $processId
+    $process.PriorityClass = 'BelowNormal'
+    if (-not ('RigGpuPriority' -as [type])) {
+        Add-Type -Name RigGpuPriority -Namespace '' -MemberDefinition '[DllImport("gdi32.dll")] public static extern int D3DKMTSetProcessSchedulingPriorityClass(System.IntPtr process, int priority);'
+    }
+    $status = [RigGpuPriority]::D3DKMTSetProcessSchedulingPriorityClass($process.Handle, 1)
+    if ($status -ne 0) { Write-Host ("The rig's game keeps its priority on the graphics card: status 0x{0:X8}." -f $status) -ForegroundColor Yellow }
+}
+
+# The player's own character in the rig's profile: their newest save, or -PlayerSave, from the profile they play in, copied in once the saves are aside.
+# Restore-Saves takes the copy out again; a save they make meanwhile goes to saves-made-by-rig, as every save the games write does.
+function Copy-PlayerSave([string]$fromProfileDir) {
+    $from = Join-Path $fromProfileDir 'saves'
+    $save = if ($PlayerSave) { Get-Item -LiteralPath (Join-Path $from "$PlayerSave.ess") -ErrorAction SilentlyContinue }
+            else { Get-ChildItem -LiteralPath $from -Filter '*.ess' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 }
+    if (-not $save) { throw "No save $(if ($PlayerSave) { "'$PlayerSave' " })in $from for the player's game." }
+    $copied = @()
+    foreach ($f in Get-ChildItem -LiteralPath $from -File | Where-Object { $_.BaseName -eq $save.BaseName }) {
+        if (Test-Path -LiteralPath (Join-Path $savesDir $f.Name)) { continue }
+        Copy-Item -LiteralPath $f.FullName -Destination $savesDir
+        $copied += $f.Name
+    }
+    Add-RunState 'copiedSaves' $copied
+    Add-RunState 'copiedFrom' $from
+    Write-Host "The player's game loads $($save.BaseName) from profile '$(Split-Path -Leaf $fromProfileDir)'."
+    Write-Host "Every save made in this session, the player's too, goes to $rigSaves\<time> at ""down"", not to the profile they play in." -ForegroundColor Yellow
+    return $save.BaseName
+}
+
+# The rig's game as the second one, beside the player's: asked of the anchor, drawn smaller, below the player's game in priority,
+# then into the world and connected before the player's, so that it leads the party (the server makes the first player the leader).
+function Start-RigBesidePlayer([int]$playerPid) {
+    Set-RigGamePrefs
+    New-Item -ItemType File -Force -Path $secondGameAsk | Out-Null
+    $script:rigPid = $null
+    Wait-Until { $script:rigPid = @(Get-Process $gameProcess -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $playerPid })[0].Id; [bool]$script:rigPid } 120 "the rig's game to start (see $env:TEMP\two-games-anchor.log)" -NeedsGame -GamePid $playerPid
+    Add-RunState 'rigPid' $script:rigPid
+    Set-RigGameBelowPlayer $script:rigPid
+    Wait-Until { Get-Health $rigDevbench } 180 "the rig's game to answer on 8922" -NeedsGame -GamePid $script:rigPid
+    Wait-Until { (Invoke-Tool 'menu' @{ action = 'list' } -at $rigDevbench).openMenus -contains 'Main Menu' } $MenuTimeout "the rig's game to reach the main menu" -NeedsGame -GamePid $script:rigPid
+    # Both games have read it now: the profile's own file is in place again for anything that reads it later.
+    Copy-Item -LiteralPath $prefsCopy -Destination $prefsFile -Force
+    Invoke-Tool 'game' @{ action = 'load'; name = $Save } -at $rigDevbench | Out-Null
+    Wait-Until { $h = Get-Health $rigDevbench; $h -and $h.lastLifecycle -eq 'postLoadGame' } $LoadTimeout "the rig's save to load" -NeedsGame -GamePid $script:rigPid
+    Wait-Until { Close-LeftMessageBox $rigDevbench; Test-Connected $rigClientLog } 90 "the rig's game to connect" -NeedsGame -GamePid $script:rigPid
+    Write-Host "The rig's game leads the party (pid $script:rigPid, DevBench 8922)."
+}
+
+# The player's game loads their save once the rig's leads, unless they loaded one themselves meanwhile; it connects by itself.
+# In a rehearsal nobody is there to click away a message box left open after the load.
+function Start-PlayerGame([string]$saveName, [int]$playerPid) {
+    if ((Get-Health).lastLifecycle -eq 'postLoadGame') { Write-Host 'The player loaded a save of their own meanwhile.' -ForegroundColor Yellow }
+    else {
+        Wait-Until { (Invoke-Tool 'menu' @{ action = 'list' }).openMenus -contains 'Main Menu' } $MenuTimeout "the player's game to reach the main menu" -NeedsGame -GamePid $playerPid
+        Invoke-Tool 'game' @{ action = 'load'; name = $saveName } | Out-Null
+        Wait-Until { $h = Get-Health; $h -and $h.lastLifecycle -eq 'postLoadGame' } $LoadTimeout "the player's save to load" -NeedsGame -GamePid $playerPid
+    }
+    Wait-Until { if ($Rehearsal) { Close-LeftMessageBox }; Test-Connected $clientLog } 90 "the player's game to connect" -NeedsGame -GamePid $playerPid
+}
+
+# "down" of a run with a player quits the rig's game, the second one, by its process: the first is the player's.
+function Stop-RigBesidePlayer([int]$rigPid) {
+    if (-not $rigPid -or -not (Get-Process -Id $rigPid -ErrorAction SilentlyContinue)) { return }
+    Write-RigQuit "the rig sent qqq to its game (pid $rigPid), beside the player's"
+    try { Invoke-Tool 'console' @{ action = 'exec'; command = 'qqq' } 8 -at $rigDevbench | Out-Null } catch { }
+    try { Wait-Until { -not (Get-Process -Id $rigPid -ErrorAction SilentlyContinue) } 40 "the rig's game to quit" }
+    catch {
+        Write-Host "The rig's game did not quit on its own; stopping it." -ForegroundColor Yellow
+        Write-RigQuit "the rig's game did not quit on its own; the rig stopped it"
+        Stop-Process -Id $rigPid -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Quit the rig's game if it runs: the game's own quit first, a stop when it does not go.
 function Stop-RigGame {
     if (-not (Test-Running $gamePattern)) { return }
@@ -653,6 +798,14 @@ function Stop-RigGame {
 function Stop-Everything {
     $state = $null
     if (Test-Path $stateFile) { $state = Get-Content $stateFile -Raw | ConvertFrom-Json }
+    # The player's game is theirs to quit; until it has, everything else stays as it is. In a rehearsal nobody plays it, and it quits as a rig game does.
+    $withPlayer = [bool]($state -and $state.withPlayer -and -not $state.rehearsal)
+    if ($state -and $state.withPlayer) { Stop-RigBesidePlayer $state.rigPid }
+    if ($withPlayer -and (Test-Running $gamePattern)) {
+        Write-Host "The player's game is still running: quit it from its menu, then run ""down"" again. The server, the saves and the profile stay as they are until then." -ForegroundColor Yellow
+        $script:downFailed = $true
+        return
+    }
 
     Stop-RigGame
 
@@ -670,25 +823,30 @@ function Stop-Everything {
     if (-not (Test-Running $gamePattern)) { Restore-Connect }
     Restore-Prefs
 
-    # More than once if need be. SteamVR's parts restart one another: on 2026-10-02 a single pass left all five
-    # running, the setting could not be removed, and the fake headset stayed switched on until somebody noticed.
-    $closed = $false
-    foreach ($attempt in 1..4) {
-        foreach ($name in 'vrmonitor', 'vrstartup', 'vrdashboard', 'vrwebhelper', 'vrcompositor', 'vrserver', 'steamvr_room_setup') {
-            Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        }
-        Start-Sleep -Seconds 3
-        if (-not (Test-Running '^(vrserver|vrmonitor|vrcompositor|vrdashboard|vrwebhelper|vrstartup)$')) {
-            # Still gone a moment later, or it was only between two restarts.
-            Start-Sleep -Seconds 3
-            if (-not (Test-Running '^(vrserver|vrmonitor|vrcompositor|vrdashboard|vrwebhelper|vrstartup)$')) { $closed = $true; break }
-        }
-    }
-    if (-not $closed) { Write-Host 'SteamVR is still running after four attempts to close it.' -ForegroundColor Red }
-
+    if ($state -and $state.markerMade -and -not (Test-Running $gamePattern)) { Remove-Item -LiteralPath $twoGamesMarker -ErrorAction SilentlyContinue }
     $settingOff = $false
-    try { Set-NullDriver $false; $settingOff = $true; Write-Host 'Headset setting off: the Quest starts normally again.' }
-    catch { Write-Host "COULD NOT REMOVE the driver_null setting: $_" -ForegroundColor Red }
+    # SteamVR is the player's own, with their headset: it stays as it is.
+    if ($withPlayer) { $settingOff = $true }
+    else {
+        # More than once if need be. SteamVR's parts restart one another: on 2026-10-02 a single pass left all five
+        # running, the setting could not be removed, and the fake headset stayed switched on until somebody noticed.
+        $closed = $false
+        foreach ($attempt in 1..4) {
+            foreach ($name in 'vrmonitor', 'vrstartup', 'vrdashboard', 'vrwebhelper', 'vrcompositor', 'vrserver', 'steamvr_room_setup') {
+                Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Seconds 3
+            if (-not (Test-Running '^(vrserver|vrmonitor|vrcompositor|vrdashboard|vrwebhelper|vrstartup)$')) {
+                # Still gone a moment later, or it was only between two restarts.
+                Start-Sleep -Seconds 3
+                if (-not (Test-Running '^(vrserver|vrmonitor|vrcompositor|vrdashboard|vrwebhelper|vrstartup)$')) { $closed = $true; break }
+            }
+        }
+        if (-not $closed) { Write-Host 'SteamVR is still running after four attempts to close it.' -ForegroundColor Red }
+
+        try { Set-NullDriver $false; $settingOff = $true; Write-Host 'Headset setting off: the Quest starts normally again.' }
+        catch { Write-Host "COULD NOT REMOVE the driver_null setting: $_" -ForegroundColor Red }
+    }
 
     # Kept while the saves are still aside, so that the next "up" or "down" knows which profile they belong to.
     if (Test-Path -LiteralPath $savesCopy) { Write-Host "The saves of profile '$profileName' are still aside; run ""down"" again once the game has closed." -ForegroundColor Red }
@@ -704,20 +862,40 @@ if ($Action -eq 'down') { Stop-Everything; Show-Status; if ($script:downFailed) 
 
 # ---- up ----
 if (Test-Running '^(urSovngarde|SkyrimTogetherVR|SkyrimVR)$') { throw 'The game is already running. If that is a real session, leave it alone; otherwise run "down" first.' }
-if (Test-Running '^(vrserver|vrmonitor)$') { throw 'SteamVR is already running. If the headset is in use, leave it alone; otherwise close it first.' }
-Confirm-ControllerDriver
+if ($Rehearsal -and -not $WithPlayer) { throw '-Rehearsal goes with -WithPlayer.' }
+if ($WithPlayer) {
+    if ($LeftHanded -or $NoConnect -or $ListServer -or $MainMenuCommand -or $Shortcut) { throw '-WithPlayer takes none of -LeftHanded, -NoConnect, -ListServer, -MainMenuCommand, -Shortcut.' }
+    # Nobody can press F6 for either game, and both games start through the anchor.
+    $Twin = $true
+    $AutoConnect = $true
+}
+# The player's own SteamVR with their headset: the rig's game joins it as an overlay and changes none of its settings.
+$playersSteamVr = $WithPlayer -and -not $Rehearsal
+if ($playersSteamVr) {
+    if (-not (Test-Running '^vrserver$')) { throw 'SteamVR is not running: start it with the headset first, then run "up -WithPlayer".' }
+}
+else {
+    if (Test-Running '^(vrserver|vrmonitor)$') { throw 'SteamVR is already running. If the headset is in use, leave it alone; otherwise close it first.' }
+    Confirm-ControllerDriver
+}
 
+# A run with a player that died left the two-game marker, which lets a second game start: no game runs now, so it goes.
+if ($runState -and $runState.markerMade) { Remove-Item -LiteralPath $twoGamesMarker -ErrorAction SilentlyContinue }
 Restore-SelectedProfile
 if (Test-Path -LiteralPath $profileMark) { throw 'The profile an earlier run selected could not be set back (Mod Organizer is open); not starting the game.' }
 $rigProfileDir = Get-RigProfileDir
+# The profile the player has selected, which their save comes from.
+$playerProfileDir = $selectedProfileDir
 $selectedProfileDir = $rigProfileDir
 Switch-ToSelectedProfile
 
-$rates = @(Get-MonitorRates)
-$fastest = ($rates | Measure-Object -Property Hz -Maximum).Maximum
-Write-Host ('Monitors: ' + (($rates | ForEach-Object { '{0} {1} Hz' -f $_.Name, $_.Hz }) -join ', ') + "; the rig will run near $fastest fps.")
-if ($fastest -gt 60) {
-    Write-Host "A monitor runs above 60 Hz: the game will run near $fastest fps with one physics step a frame, while the players run near 45 fps with two. Timing and physics results of this run do not stand for play; set the monitors to 60 Hz for those." -ForegroundColor Yellow
+if (-not $WithPlayer) {
+    $rates = @(Get-MonitorRates)
+    $fastest = ($rates | Measure-Object -Property Hz -Maximum).Maximum
+    Write-Host ('Monitors: ' + (($rates | ForEach-Object { '{0} {1} Hz' -f $_.Name, $_.Hz }) -join ', ') + "; the rig will run near $fastest fps.")
+    if ($fastest -gt 60) {
+        Write-Host "A monitor runs above 60 Hz: the game will run near $fastest fps with one physics step a frame, while the players run near 45 fps with two. Timing and physics results of this run do not stand for play; set the monitors to 60 Hz for those." -ForegroundColor Yellow
+    }
 }
 
 $startedServer = $false
@@ -739,8 +917,15 @@ if (-not $Save -and (Test-Path -LiteralPath (Join-Path $savesDir "$rigSave.ess")
     $Save = $rigSave
     Write-Host "Loading the rig's fixed save $rigSave (pass -Save to load another)."
 }
+# With a player the rig's game needs a character of its own: without a rig save, the newest of the rig's profile, chosen before the player's is copied in.
+if ($WithPlayer -and -not $Save) {
+    $newest = Get-ChildItem -LiteralPath $savesDir -Filter '*.ess' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if (-not $newest) { throw "Profile '$profileName' has no save for the rig's game." }
+    $Save = $newest.BaseName
+    Write-Host "The rig's game loads the newest save of profile '$profileName', $Save (pass -Save to load another)."
+}
 try {
-    @{ startedServer = $false; save = $Save; profileDir = $profileDir } | ConvertTo-Json | Set-Content $stateFile
+    @{ startedServer = $false; save = $Save; profileDir = $profileDir; withPlayer = [bool]$WithPlayer; rehearsal = [bool]$Rehearsal } | ConvertTo-Json | Set-Content $stateFile
     Copy-SavesAside
     if ($LeftHanded) { Set-LeftHandedMode }
     if ($ownRigSave) {
@@ -748,23 +933,30 @@ try {
         Get-ChildItem -LiteralPath $ownRigSaves -File | Where-Object { $_.BaseName -eq $ownRigSave.BaseName } |
             ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $savesDir -Force }
     }
+    if ($WithPlayer) {
+        $playerSaveName = Copy-PlayerSave $playerProfileDir
+        if ($playerSaveName -eq $Save) { Write-Host 'Both games load the same save: the two characters have the same name.' -ForegroundColor Yellow }
+        if (-not (Test-Path -LiteralPath $twoGamesMarker)) { New-Item -ItemType File -Force -Path $twoGamesMarker | Out-Null; Add-RunState 'markerMade' $true }
+    }
     Set-RigConnect
-    Set-NullDriver $true
 
-    Start-Process 'steam://rungameid/250820'
-    # Steam can spend two minutes on install scripts before it starts SteamVR, as after an update of its common redistributables.
-    Wait-Until { Test-Running '^vrserver$' } 240 'SteamVR to start'
-    Start-Sleep -Seconds 12
+    if (-not $playersSteamVr) {
+        Set-NullDriver $true
+        Start-Process 'steam://rungameid/250820'
+        # Steam can spend two minutes on install scripts before it starts SteamVR, as after an update of its common redistributables.
+        Wait-Until { Test-Running '^vrserver$' } 240 'SteamVR to start'
+        Start-Sleep -Seconds 12
 
-    $vrLog = Join-Path $steamRoot 'logs\vrserver.txt'
-    $loaded = Select-String -Path $vrLog -Pattern "Driver 'null' finished adding tracked device with serial number 'CTRL2Serial'" -Quiet
-    if (-not $loaded) { throw "SteamVR is up, but the null driver did not add its controllers (see $vrLog). Is the built driver_null.dll still in place?" }
+        $vrLog = Join-Path $steamRoot 'logs\vrserver.txt'
+        $loaded = Select-String -Path $vrLog -Pattern "Driver 'null' finished adding tracked device with serial number 'CTRL2Serial'" -Quiet
+        if (-not $loaded) { throw "SteamVR is up, but the null driver did not add its controllers (see $vrLog). Is the built driver_null.dll still in place?" }
+    }
 
     if (-not $NoConnect -and -not $ServerAddress -and -not (Test-Running '^(urSovngardeServer|SkyrimTogetherServer)$')) {
         Set-RigServerPvp
         Start-Process -FilePath (Join-Path $release 'urSovngardeServer.exe') -WorkingDirectory $release -WindowStyle Hidden
         $startedServer = $true
-        @{ startedServer = $true; save = $Save; profileDir = $profileDir } | ConvertTo-Json | Set-Content $stateFile
+        Add-RunState 'startedServer' $true
         Start-Sleep -Seconds 4
     }
 
@@ -786,6 +978,17 @@ try {
     Wait-GameStart
 
     Wait-Until { (Invoke-Tool 'menu' @{ action = 'list' }).openMenus -contains 'Main Menu' } $MenuTimeout 'the main menu' -NeedsGame
+
+    # The player's game waits at the main menu, having read skyrimprefs.ini, while the rig's starts, loads and connects first.
+    if ($WithPlayer) {
+        $playerPid = @(Get-Process $gameProcess -ErrorAction SilentlyContinue)[0].Id
+        Add-RunState 'playerPid' $playerPid
+        Start-RigBesidePlayer $playerPid
+        Start-PlayerGame $playerSaveName $playerPid
+        Write-Host "Up with a player: their game (pid $playerPid, DevBench 8921) joined the rig's (pid $script:rigPid, DevBench 8922). Next: python Tools\VR\play-together.py" -ForegroundColor Green
+        Show-Status
+        return
+    }
 
     # A player's start-up command, as some setups run one at the main menu: the game is left where it takes it, not connected.
     if ($MainMenuCommand) {
@@ -850,23 +1053,7 @@ try {
         Write-Host 'Pressed F6 to connect.'
     }
 
-    # Connected: in this game session's part of the log (from its "Skyrim Together client, build" line), the last of
-    # "Connected: the server accepted" and "Disconnected from server" is the first.
-    Wait-Until {
-        # The empty message box the game shows at the end of a load (SkyrimVR.exe+0x168507) is dropped by the client
-        # while the loading screen is up; once it came a few milliseconds after (2026-10-03 11:18, loading
-        # STTest_Mistwatch), paused the game, and nobody was there to click it.
-        try {
-            if ((Invoke-Tool 'menu' @{ action = 'list' }).openMenus -contains 'MessageBoxMenu') {
-                Invoke-Tool 'menu' @{ action = 'close'; name = 'MessageBoxMenu' } | Out-Null
-                Write-Host 'Closed a message box left open after the load.' -ForegroundColor Yellow
-            }
-        } catch { }
-        $lines = @(Get-Content $clientLog)
-        $start = ($lines | Select-String -Pattern 'Skyrim Together client, build' | Select-Object -Last 1).LineNumber
-        $last = $lines | Select-Object -Skip ([int]$start) | Select-String -Pattern '(Connected: the server accepted|Disconnected from server)' | Select-Object -Last 1
-        [bool]($last -and $last.Matches[0].Groups[1].Value -like 'Connected*')
-    } 90 'the client to connect' -NeedsGame
+    Wait-Until { Close-LeftMessageBox; Test-Connected $clientLog } 90 'the client to connect' -NeedsGame
 
     Write-Host 'Up.' -ForegroundColor Green
     Show-Status

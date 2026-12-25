@@ -21,6 +21,8 @@ stay
 
 log DO god on
 log -- Lydia next to the player, this game's own follower
+# In a save from before the main quest gives the player Lydia, she is switched off.
+log DO papyrus ObjectReference Enable A2C94 b:false
 log DO papyrus ObjectReference MoveTo A2C94 14 f:100 f:0 f:0 b:false
 # Her follower as the client counts one: a teammate in the current-follower faction (Actor::IsPlayerFollower).
 # Set directly: the modlist's follower script on quest 750BA has no SetFollower.
