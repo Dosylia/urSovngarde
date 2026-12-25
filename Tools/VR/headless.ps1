@@ -225,6 +225,17 @@ function Set-NullDriver([bool]$on) {
 
 # A test that throws (a request timing out while the game is busy loading) counts as "not yet". With -NeedsGame the
 # wait ends at once if the game has gone, instead of sitting out its timeout on a process that crashed.
+# A save whose content is no longer all present asks at its load whether to go on, and the load waits for the answer.
+# E, the activate key, answers yes.
+function Confirm-LoadQuestion {
+    try {
+        if ((Invoke-Tool 'menu' @{ action = 'list' }).openMenus -contains 'MessageBoxMenu') {
+            Invoke-Tool 'input' @{ action = 'down'; device = 'keyboard'; key = 'e'; maxHoldMs = 200; owner = 'headless' } | Out-Null
+            Write-Host 'Answered the question the load asked.' -ForegroundColor Yellow
+        }
+    } catch { }
+}
+
 function Wait-Until([scriptblock]$test, [int]$seconds, [string]$what, [switch]$NeedsGame) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
@@ -787,7 +798,7 @@ try {
 
     if ($Save) { Invoke-Tool 'game' @{ action = 'load'; name = $Save } | Out-Null }
     else { Invoke-Tool 'game' @{ action = 'loadLast' } | Out-Null }
-    Wait-Until { $h = Get-Health; $h -and $h.lastLifecycle -eq 'postLoadGame' } $LoadTimeout 'the save to load' -NeedsGame
+    Wait-Until { Confirm-LoadQuestion; $h = Get-Health; $h -and $h.lastLifecycle -eq 'postLoadGame' } $LoadTimeout 'the save to load' -NeedsGame
 
     if ($StartCell) {
         Start-Sleep -Seconds 3
@@ -806,7 +817,7 @@ try {
         if ($StartCell -eq 'Tamriel 34 -9') {
             # With -AutoConnect the connection lands about now, and DevBench can drop a request while the game takes it in.
             $script:startY = $null
-            Wait-Until { $script:startY = (Invoke-Tool 'papyrus' @{ action = 'call'; script = 'ObjectReference'; function = 'GetPositionY'; self = @{ form = '0x14' } }).returned; $null -ne $script:startY } 60 'the player position' -NeedsGame
+            Wait-Until { Confirm-LoadQuestion; $script:startY = (Invoke-Tool 'papyrus' @{ action = 'call'; script = 'ObjectReference'; function = 'GetPositionY'; self = @{ form = '0x14' } }).returned; $null -ne $script:startY } 60 'the player position' -NeedsGame
             $y = $script:startY
             if ([math]::Abs($y + 32896) -gt 600) { throw "The player is not at the start: y $y, wanted about -32896." }
         }

@@ -20,6 +20,100 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
+- [ ] **The sync audit, step 1: each game reports what it shows, the server says where two players' games differ. Built, rig-tested, in play once (2026-12-25). A protocol change: every client and server update together.**
+  Each game sends a general report every 2 s (`RequestAuditReport`): its NPCs' cells, its hour, its weather, and events with their moments; what each kind means is in `common/AuditKinds.h`, outside the protocol, so later kinds need no protocol change.
+  The server compares each kind on its own watch (`AuditLedger`), matches events across games (`AuditEvents`), and checks by itself which NPCs each game should show and doubles of one NPC (`AuditService`).
+  Life, place and health from the presence report moved onto the same book, each on its own watch; the old `Drift:` lines are now `Audit:` lines.
+  It logs `Audit: differs` / `agrees again` / `still differed` / `missed`, a line per kind each minute, each game's report delay, and the session's totals when the last player leaves.
+  The server's log level from STServer.ini now takes effect (it was set before the file was read); a mistyped level keeps info.
+  Unit tests `[audit]` (ledger, events, rules, wire). Rig: `live-audit-time` (the bot plants 3 a.m., named in its game only), `live-audit-probe` (a test event the player's game never saw, named missed), `live-audit-quiet` (90 s, 30 hours compared, nothing opened); two games: `two-games-bugs.py audit` (the second game hides its copy: named missing there within 15 s).
+  Reports reach the server 4 to 36 ms after their moment on the rig (one PC); between two PCs, the minute lines will say.
+  Play check: play a session as usual, then read the report; check that what it calls different is what you saw.
+- [ ] **The sync audit, step 2: what each NPC shows, read in each game from its body. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Each game reads, for every NPC it runs fully (near its player), from the nodes its graph drew (`Audit/ShownBody`): how far the feet swing against the pelvis in the pelvis's own frame over 2 s (walking 25 and up, standing 8 and less), how high the pelvis is over the feet (standing, sitting, lying), the horse right under the pelvis at a rider's height (one standing on the saddle reads as on no horse), what hangs in the hand and shield nodes and the sheaths, its knock state, and the armour it is said to wear (a fingerprint of which pieces, the dead too).
+  The server compares each with the owner's game at the same mark, each kind on its own watch. Hostility was tried and dropped: one game asked about a player's copy, the other about the real player.
+  Unit tests `[audit]` (`audit_npcs.cpp`). Two games, `two-games-bugs.py audit-npcs` (a placed bandit): legs, posture, horse, knock and armour agreed through the quiet minute; the copy pushed down was named (two runs out of two); its walk started on the spot was named once out of two (the plant does not always take); a copy's armour and weapon cannot be planted, as the mod puts its gear back.
+  Play check: as for step 1; the report names what NPCs showed differently.
+- [ ] **The sync audit, step 3: a fight's attacks, hits, projectiles and deaths, seen in each game and matched across them. Built, rig-tested in part, in play once (2026-12-25). Same protocol as step 1.**
+  An attack, block, bash, recoil or stagger is noted by its owner's game with its moment, and by each copy as it plays, refuses or cannot play it (`Audit/FightAudit`); the server pairs them by the owner's moment and says which game refused or missed it, and how late the copies played it.
+  A hit is noted by every game that saw the contact; the server expects it in the game that decides it (the player's when an NPC hits a player, the hitter's when a player hits an NPC, the victim's owner's otherwise; between players none, as a blade and an arrow are decided in different games) and names a hit that game never saw (`AuditHits`).
+  A projectile is noted at its launch and at each replay (launched, refused, or not shown there); each game notes an NPC's death when it falls there.
+  Copies replaying their owner's last actions as they arrive, games out of the range actions are sent to, and events a game had to drop are kept out of the misses.
+  An action a VR player's copy refuses is not counted: the copy is posed by its owner's headset and hands, not by its animations.
+  Two games, a bandit fighting both players (`two-games-bugs.py audit-fights`), second run: 48 attacks matched, copies playing them 61 ms after their owner on average (72 at most); every one of 11 hits reached the game that decides it; the bandit's death seen in both games.
+  The first run's "hits the deciding game missed" came from the test itself: its players were in god mode, so their own game never ran the blow (the test now gives health instead).
+  Play check: a fight together; the report names attacks the other player's game would not show and hits that never reached the game that decides them.
+- [ ] **The sync audit, where spells and arrows land: the first impact of each projectile in its shooter's game and in each replay. Built, rig-tested in part, in play once (2026-12-25). VR only. Same protocol as step 1.**
+  The base `Projectile::AddImpact` is hooked on VR (checked against its first bytes at start-up, left alone otherwise); every projectile kind's impact ends in it.
+  Each game remembers the projectiles it launched or replayed and notes the first impact: the point, the actor hit, the collision layer (`Audit/ImpactAudit`).
+  One shot is known in every game by its shooter and the exact point it left from, as the replay launches from the point the shooter's game sent.
+  The server compares each game's impact with the shooter's game's: within half a metre on the same actor agrees; it logs how far apart they were, and a shot a copy launched by itself (its owner never fired it).
+  Flat games have no hook: they are not expected to report impacts, and a flat shooter's shots are not compared.
+  Unit tests `[audit]` (`audit_impacts.cpp`). Two games (`two-games-bugs.py audit-impacts`, the bandit to one side, no player in a line of fire): three runs, 9 impacts each (6 Firebolts, 3 from each player, and 3 arrows), all matched, 2 to 8 cm apart on average, 19 cm at most.
+  No difference can be planted on the rig: a copy moved or switched off in one game is put back where its owner has it before the bolt arrives (both hit it 1 to 3 cm apart). The differing side is covered by the unit tests only.
+  Play check: a fight with spells and bows; the report gives how far apart they landed and names the ones that hit something else.
+- [ ] **The sync audit, step 5: doors, locks, containers, objects used, and the civil war, in each game. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Each game reports the doors (open or shut; not load doors, not moving, not one its own script moved while it does not lead), the locks (level only when locked) and the container contents (quest items left out, only once its game made them) of the cell its player is in, as the mod syncs only that cell's objects; and who holds each hold and the war objectives, while its war quest runs.
+  The server compares a party member's game with the leader's for what both show, a little slower than other kinds (3 reports to open); a member ahead in the war is on purpose, and so are its holds then.
+  A use of an object is noted by the user's game and by each game replaying it (done, refused, not shown); the games reporting the object are expected to see it.
+  Unit tests `[audit]` (`audit_world.cpp`). Two games (`two-games-bugs.py audit-world`, both players through Mistwatch's door into the fort): 90 door and 210 lock comparisons alike, a jail door opened in the first game seen in the second 7 ms later, 270 hold and 660 objective comparisons alike, the hold the second game alone gave another owner named.
+  Play check: a session together; the report names doors, locks and chests that differ, uses one game missed, and the war where it differs.
+  Also which references the leader's scripts switch for the party are switched off in the player's cell, and the items lying there (placed ones and drops the server shares; no light sources, no quest items; stacks added up).
+  Two games, the same test (2026-12-25): 30 comparisons a minute of each; the chest the second game alone switched off was named, and agreed again once switched back on.
+- [ ] **A chest holds different gold in the two games (found by the audit, 2026-12-24, rig). Fixed, not in play.**
+  Mistwatch02's container 4496A: 84 gold in the first game, 70 in the second, the other two items alike, after both players entered (the rig's two games load different saves).
+  The mod gives a player entering a cell the server's contents (`OnAssignObjectsResponse`); why the gold stayed different is not known yet.
+  Seen again on 2026-12-25, both runs alike: as the first game enters, its log says `Announcing this cell again`, then `RemoveAllItems: 4496A still held items after its removals ran out; what is left stays`.
+  A cell announced twice gets its own list back from the server, so every container there is emptied and filled again; this one is not emptied fully, and what stays is added on top (70 + 14 gold). One player alone can meet it.
+  Ruled out by reading the code: loot tables rolled again (`AddOrRemoveItem` and `RemoveAllItems` both leave the base container's leveled lists alone).
+  Cause (rig, 2026-12-25): when all the items of an extra list are taken out, the game can leave that list on the item, counting below zero (50 coins taken, a list counting -50). The next emptying took it for one coin, so the pile went coin by coin (56 removals) until the allowed number ran out, with 14 left.
+  Fixed: a list used up by a removal is taken out of the item, and one counting zero or less counts as nothing, also in what is sent to the server. Rig, final build: 70 and 70 gold.
+- [ ] **An arrow on a fort's floor is an Iron Arrow in one game and a Nordic Arrow in the other (found by the audit, 2026-12-25, rig). Small, not planned.**
+  Mistwatch02's reference 92D4F is placed as a random arrow, and each game rolls it for itself; the player who picks it up gets their own game's arrow.
+- [ ] **A door locked in one game and open in the other while neither player is in its cell (found by the rig, 2026-12-24). Small, not planned.**
+  Mistwatch's wooden door 3F562 was locked in the second game only. The mod syncs a cell's doors and chests to a player who enters that cell, and a door is used from beside it, so in play this can only show for a door on the very edge of an outdoor cell; the rig used it from the next cell.
+- [ ] **The sync audit, step 6: where each VR player's neck, hands, hips and feet are, in their own game and where the other game draws them. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Both games read the joints for one same moment, every 2 s of the server's clock: the player's own body in the update that sends it, the copy as the last frame really drew it (`Audit/BodyAudit`), each blended from the two readings around that moment.
+  The server compares each joint on its own: 10 cm for neck, hands and hips, 20 cm for feet. Without a body-tracking plugin a copy walks by its own animation, so its feet are on purpose, and its hips and neck are compared sideways and by the neck's height over the hips.
+  The head is not compared: a player's own game pulls it into the neck, 1.8 units over it against 7.4 on the copy. Bodies are left out while a menu or the map is open. Flat players' bodies are not compared.
+  Unit tests `[audit]` (`audit_bodies.cpp`). Two games (`two-games-bugs.py audit-bodies`, standing, turning the hands and walking): neck, hands, hips and feet 1 to 2 cm off on average; at most 9 cm, but for one hand once at 17 (2026-12-25, final build).
+  Edge case seen: a player whose headset lies on the floor (head 43 units up, hands 7) has its copy's hands 24 to 30 cm off, as the copy's arms do not reach that far.
+  Play check: a session together; the report gives how far off each part was drawn at most.
+- [ ] **The sync audit, step 4: lines heard, quest stages, stages set, scenes and quest items, in each game. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Every line a game plays is noted (its own from the speak hook, a replayed one where it starts, and one dropped as too far, without 3D, dead, or never started), once even when the game starts it twice; the server matches them by speaker and voice file across the games showing the speaker.
+  Each game notes every stage of a party quest it sets (stage 0, the start, left out) with its moment; the server expects it in every game of the party within 35 s.
+  Only what changed this session is compared with the party leader: the stage of quests a stage was set of, the quest items each player got since connecting (a game lacking one is asked how many it holds in any stack, as an item handed over carries no quest mark), and the scenes of party quests playing while the two are in range.
+  Two games (`two-games-bugs.py audit-quests`, the Jagged Crown at stage 100 and its escort scene started in the first game): the stage set seen in both, the quest's stage alike in all 21 comparisons, the scene started in one game only named, lines matched 13 to 54 ms apart in this run and the fight's; one Mistwatch NPC's line the second game would not start, and one bandit taunt heard in its owner's game only.
+  Play check: a quest together; the report names stages one game did not reach, scenes playing in one game only, lines one player did not hear.
+- [ ] **An NPC's copy refused its owner's attacks, its weapon in its sheath while its owner had it in the hand (found by the audit, 2026-12-22 to 12-25). Fixed, rig-tested, not in play.**
+  Cause: a copy is given the drawn or sheathed state it came with twice, half a second and two seconds after it arrives. An NPC that drew in between played its owner's draw, then the second pass put the weapon away again; the game refuses attacks from there for the whole fight.
+  So every NPC who drew as a player came into range could stand there not swinging.
+  Fixed: once the copy has played its owner's own draw or sheathe since it arrived, nothing is forced; when its game refused that, the owner's newer state is given instead (`Services/WeaponDrawRules.h`). The server also takes the drawn state from the draw itself, not only from the twice-a-second report.
+  Unit tests `[weapon-draw]`. Two games (`two-games-bugs.py npc-draw`): a bandit drawing as its copy arrives had 28 attacks refused before and 1 after, its weapon in the hand in both games; one already fighting when the second game connected had its live attacks taken too, but for one of 13.
+  In the last run (2026-12-25, final build) that second bandit drew and sheathed but never attacked, so that run says nothing about its attacks; the test must ask for some.
+  A forced draw the game does not start is made again on VR (the put-away weapon entry below).
+  Play check: come into range of NPCs as a fight starts; they swing at both players, weapon in hand.
+- [ ] **The game crashes now and then with QuickLoot VR installed, as in the FUS list (rig, 2026-12-25 09:24, `SkyrimVR.exe+0x13548f8`). Fixed, not in play.**
+  The mod keeps a deleted node's memory aside for up to two minutes, as some plugins write to bones the game has deleted. QuickLoot VR keeps its `LootMenu` node after the game deleted it and goes on placing it, and the memory was given back while it still did.
+  In the crash a light's list pointer read 0xBD96000040A00000: the numbers -0.073 and 5.0, the z and y the plugin writes for that node (`freed node 'LootMenu' was written ... position (-10.000, 5.000, -0.094)`), at the very place in the memory.
+  FUS logs of 2026-12-20 show three more given back while still written; the MGO list has no such plugin. The character creation crashes at `+0x1354C40` below are of the same kind: a position written over a pointer.
+  The same position also turned up in other bodies' freed bones (12-20 and 12-25), so it can write there again long after, and the same value put back each frame could not be seen.
+  Fixed: memory found written even once, and the `LootMenu` node always, is never given back (`BoneHoldRules`), a few hundred bytes each; a freed node's position is changed by the smallest step, so the same value put back is seen. The log's minute line counts those `kept for good`.
+  Rig (2026-12-25, final build): two `LootMenu` nodes kept two minutes after they were freed, one written in 48 looks, the other in one only; no crash in the run.
+  Play check: long FUS sessions with looting; no crash in the lighting code, and `kept for good` in the log stays small.
+- [ ] **An NPC's put-away weapon does not show on its copy (found by the audit, one rig run, 2026-12-25). A likely cause fixed, not seen failing since.**
+  A bandit whose copy came with its weapon out put it away a few seconds later: both games then have it sheathed and their animations agree, but the copy shows the weapon neither in its hand nor in its sheath, while the owner's shows it in its sheath (`npc-held ... in hand 0, in a sheath 0 there, in hand 0, in a sheath 1`), for 36 s, until it left.
+  Seen once more on the rig: a copy made while a two-handed weapon was out had it neither drawn nor in a sheath, and said drawn once its owner had put it away. Twelve more tries were right.
+  Likely cause, from the log: of a copy's two forced draws the first can stop at "asked to draw" (2 of 5 arrivals); when an action of its owner writes "drawn" over that, the second is skipped, and the weapon never comes out.
+  Now the second is made again while the weapon, a bow too, still hangs in its sheath (`WeaponDrawRules::IsDrawDone`, VR only: a flat game cannot read the sheath yet), with unit tests. Reproduce: `two-games-bugs.py npc-sheathe`.
+  Rig (2026-12-25, final build): 12 of 12 alike, drawn and put away, five of the copies made while the weapon was out. A bow was not tried.
+  The test's earlier greens said little: out of a fight the bandit put its weapon back by itself before it was read. It is kept alerted now, and says NOT RUN when its own game does not have the weapon out.
+- [ ] **NPCs dead in one game's save and alive in the other's (found by the audit, 2026-12-22). They die at once now; a body one game no longer has is left.**
+  Read again on 2026-12-25: the game that has them dead sends their owner a killing blow, and all eight fell dead in the owner's game within 0.3 s (four outdoors as the second game connected, four in the fort), the server told each time.
+  What the audit still names (`npc-missing`) is the body: the first game's save has cleaned it away, so only the second player sees a corpse there. The first reading, that they still stood for minutes, was taken from that line and is not shown by any log.
+  To look at: one of them, killed while the second game was still loading the fort, stood dead and was laid down three times in 4 s (`BodyStand: dead C013E ... try 3`); whether it lay after that is not in the log.
+  Related: "Rejoin near bodies" below, and "Dead on one side". Reproduce: `two-games-bugs.py audit` on the rig's two saves.
+
 - [ ] **A sword equipped with the fists out stayed in the copy's sheath for about 7 s (play 2026-12-20 16:51). Fixed, rig-tested, not seen in play.**
   The step that moves a drawn copy's weapon from its sheath to its hand after a second (`PlayerCopyWeapon`) watched only players whose draw or sheathe had been relayed since their copy was made; a copy that arrived with its hands out was never watched, and the step never ran in that session's logs.
   Now a player's copy is watched from its arrival with the state the spawn carries (VR only); the entry waits for the copy's actor, and a re-sent spawn with the same state keeps the tries already made.
@@ -35,7 +129,7 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
       A protocol change: every client and the server need this build together. Built, 12 unit tests (`[drift]`), reviewed; not in any deployed folder.
       Rig, two real games on one PC: a quiet minute gave 254 comparisons of 20 characters, none differing; a copy's health lowered in the second game alone (10 against 50) opened a `Drift:` line within 4 s. A copy moved 600 units snapped back to its owner's place, so nothing to report there.
       Found on the way: a copy's health changed in its own game stays changed, as the owner sends health only when its own changes.
-      To see in play: a session together, then the server log's `Drift:` lines and summaries.
+      Since the sync audit these are `Audit:` lines, of the kinds for an NPC's life, place and health.
       First play, 2026-12-20 16:25-16:55 (MGO, build 4abe5821): 500 to 1100 comparisons a minute of 30 to 58 characters; place and life agreed but for a few 3-7 s gaps around hand-overs.
       What players saw go wrong was what NPCs did (walking on the spot, standing on a horse, gear gone), which the report does not carry yet: their action, mount and worn items are the next things to add.
 - [ ] **A copy's health that changes in its own game is never put right** (drift, 2026-12-20). Copies sat at 10 health against 35 at their owner for 96 s; the owner sends health only when its own changes. Seen on the rig too (a copy lowered to 10 stayed at 10 against 50).
@@ -45,12 +139,44 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 - [ ] **NPCs walk on the spot after the other player reconnects** (2026-12-20 16:29, the AP Helgen inn). On the disconnect every copy became the game's own for 4 s and its AI started a walk (`ActionFlood ... NPC_TurnToWalkRight90`); back as copies, the one `moveStop` sent was refused (`ReplayDiag: refused 'moveStop' on AAF99`), and since T-343 a copy's AI no longer ends a walk.
       The owner stood (`SceneSync: scene 8A2000FA has stood in phase 7`), so the copy walked against the wall until removed 2 minutes later.
       Likely fix, not built without a reproduction: the path that makes a reconnecting game's NPC a copy again (CharacterService, "its assignment went to another game") does not call `InterpolationSystem::WatchLostStride`, which the hand-over path does.
-      Not reproduced on the rig yet. The bot sends no movement for a standing NPC, unlike a real game (ten reports a second), so a bot test goes red for another reason; `two-games-bugs.py rejoin-walk` needs a reference of the save, as a placed NPC's copy is made anew on a reconnect, and Ralof, offline in the second game, did not walk at `KeepOffsetFromActor` (the placed mage did).
+      On the rig (2026-12-25, `two-games-bugs.py rejoin-walk`, final build): a bandit both saves have ran offline in the second game (feet swinging 44 to 63 units), and its copy stood after the reconnect in all three tries, told a speed of 0.
+      Its owner's is restrained, so it really stands: walking back to its post, or with its AI off mid-step, it still reports a walking speed, and earlier reds came from that.
+      Left as it is until it is seen failing: the likely fix is one line.
 - [ ] **A dead NPC's copy goes naked when its owner changes its gear after the death** (Lokir, 2026-12-20 16:34). The owner took the bound-hands item off the body and put three pieces on; each armor equip on the copy takes all worn armor off and puts it back (`InventoryService::OnNotifyEquipmentChanges`), three times in 24 ms on a fresh ragdoll.
-      Nothing repairs it: the naked NPC check skips the dead. Not covered by a rig test (`live-dead-copy-hands` checks weapons and arrows only).
+      Nothing repairs it: the naked NPC check skips the dead. `two-games-bugs.py dead-gear` puts three pieces on a dead NPC and has not shown it so far; `live-dead-copy-hands` checks weapons and arrows only.
 - [ ] **A beheading's second body falls without end after it changes owner** (2026-12-20 16:35, the first prisoner). Each game's beheading mod made its own body (known, line about the two bodies under "Helgen"), the server then swapped their owners, and the body player 2's game now owned fell to z -1195355: FallStop only catches copies.
 - [ ] **After a reconnect, the other player's copy has a changed skeleton and more of its pose left to the game** (2026-12-20, after the shared sleep). Player 2 reconnected 24 s after waking; every copy of player 1 made after it went from 168 nodes and 220 flattened bones to about 211 and 177 within 10 s, and "transforms not written again" tripled (6.8k-13.6k to 25k-39k per 10 s).
       The sleep itself left one 166-degree head step in player 1's own pose, sent once. Fits "player 2 saw player 1 weird" (T-9); not known yet whether player 2 reconnected because the body already looked wrong.
+
+- [ ] **Play 2026-12-25 on MGO (5ef3764, both players, 43 minutes): the sync audit's first real session.** Every fault the players noted was in the logs; none is fixed yet.
+  No fault in: who is alive, deaths, quest stages, doors, the war, the time of day, the weather. Locks and chests differed once each.
+  Of 246 attacks, blocks and staggers the other game should have shown, 6 were refused; 4 more were missed, all after player 1's crash. The QuickLoot VR crash was not tested: MGO does not have that mod.
+  The audit's false alarms: animals counted as naked or badly dressed (nearly all of `npc-dressed`), and hands and hips a few centimetres over the limit while moving.
+  To look at: until both entered Whiterun, player 2's copy in player 1's game hit every NPC around it twice a second (23697 `hit` events player 2's game never had), as an aura would.
+- [ ] **Player 1's game crashed at 12:02:59, after 20 s in which nothing new loaded (play 2026-12-25).** Not fixed.
+  From 12:02:36 player 1's game loaded no 3D for about 20 s after walking to Bleak Falls Barrow; the same had happened at 11:38 near Whiterun. Player 2's game loaded the same places in time. Why it stalled is not known.
+  The greatsword equipped at 12:02:40 showed in player 1's hand only at 12:02:59: that was the sword that could not be seen. Every other weapon that session took under 2 s.
+  The beheading mod (Next-Gen Decapitations) made a temporary actor for a bandit's head at 12:02:53 and removed it seconds later; it seems never to have got its 3D.
+  TheNewGentleman checks such an actor from its own thread for up to 10 s, by a bare pointer, and read it after it was freed: that is the crash (its public source shows the wait, and the dump the freed actor).
+  None of the actors this client deleted is the one in the crash. Possible guard: keep a removed temporary actor's memory for 30 s.
+- [ ] **An NPC that sits or lies down is not seen moving when a player whose game does not run it moves it (play 2026-12-25 11:30, Embry and Sigrid).** Cause known, not fixed.
+  Such an NPC is not taken over (`WhyHeldNpcStaysWithOwner`), as it could lose its seat, and only the game that runs an NPC sends its bones. The other way round works.
+- [ ] **A raised corpse that crumbled in its owner's game stayed a whole body in the other one (play 2026-12-25 11:57).** Not fixed.
+  The necromancer died, and 8 s later the body lost its 3D in player 1's game. Its character went to player 2's game, which still showed a body; the audit named it missing for 231 s. That the game turned it to ash is taken from how raised bodies end, not from a log line.
+- [ ] **A head cut off in one game floats in the other, over a body that keeps its own (play 2026-12-25 11:59).** Cause known, not fixed.
+  The beheading mod makes a second actor for the head. It is sent as an ordinary NPC, without what hides the rest of it, and the beheading itself is not sent. Related: "A beheading's second body falls without end".
+- [ ] **NPC copies walk on the spot, or glide with still legs (play 2026-12-25 11:49, Nelkir; `npc-legs`).** Cause not known.
+  157 times in the session, 55 of them over 10 s, the longest 118 s; 139 in player 2's game, as player 1's runs most NPCs. 88 glided while their owner's walked, 69 walked on the spot while their owner's stood.
+  Nelkir's copy refused a `moveStop` just before one of them, so a refused start or stop that is never made again is the first thing to check.
+- [ ] **Found by a review of the whole audit set (2026-12-25), by reading the code. None was seen in play or on the rig, none is fixed.**
+  First: the audit reads NPCs' bodies from the mod's own update, which runs beside other game threads (`ShownBody`, four times a second). A weapon or body swapped at that instant could crash the game. To do at the start of a frame instead, as `LayDownStandingBodies` does.
+  An NPC who draws while its copy still waits for its 3D: the draw can play before the inventory is given, and the queued one is then dropped (`RefreshQueuedDraw`, "nothing is forced"), so the weapon may stay in the sheath.
+  An NPC whose draw or sheathe is broken off: the server took the new state from the action (`KeepActions`) and its owner sends no correction, so a copy made later can come with the wrong one.
+  An NPC given its inventory by the mod loses the game's note that its leveled items were already rolled (`DropSpentList`); a script that then changes its outfit could give it a second set.
+  A chest or NPC with a quest item: a tempered or enchanted item put back there may come back plain (`RemoveNonQuestItems`). Older than this set.
+  The QuickLoot VR fix starts only once an NPC with a face is loaded: a save loaded in an empty house is not covered until then.
+  After a loading screen: `ShownBody` should forget the nodes it kept, and the skipped frame ends should be counted, or one false `body` line follows.
+  Rig tests that can pass without proving much: npc-draw and npc-sheathe do not check that the reconnect worked, audit-fights passes when every attack was refused, dead-gear does not check that the pieces went on. audit-quests can fail by reading the log too early.
 
 ### Next play session
 

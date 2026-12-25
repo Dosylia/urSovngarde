@@ -1,0 +1,32 @@
+# The sync audit names a game whose hour is not the server's, and only that game.
+#
+#   python Tools\VR\live-check.py live-audit-time
+#   python Tools\VR\live-check.py --expect-fail live-audit-time     on a build without the audit: must be RED
+#
+# The bot reports once, waits out the 10 s a joining game is given, then plants three reports of a game showing 3 in the morning, 2 s apart.
+# The server must open a game-time difference for the bot's game.
+# The player's own game reports its real hour every 2 s, which must never open one.
+log live audit time
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO logmark
+
+log -- a first report, then the 10 s a joining game is given before its hour counts
+audit time 3
+wait 11
+log -- the bot's game says it is 3 in the morning, three reports in a row
+audit time 3
+wait 2.1
+audit time 3
+wait 2.1
+audit time 3
+wait 3
+log CHECK server logged Audit: player \d+ is '
+log CHECK server logged Audit: differs kind=game-time tick=\d+ the game in player \d+ '[^']*''s game: its hour is 3\.00
+log CHECK server absent Audit: differs kind=game-time tick=\d+ the game in player \d+ '[^']*''s game: its hour is (?!3\.00)
+log CHECK game alive
+wait 2
+log done
+stop

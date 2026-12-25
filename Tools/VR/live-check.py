@@ -270,7 +270,7 @@ ALL = ['live-copy', 'live-npc', 'live-walk', 'live-equip',
        'live-journey', 'live-hand-height', 'live-load-inventory', 'live-offhand-bow', 'live-spell-drawn', 'live-body-judged',
        'live-copy-quiet', 'live-copy-removed', 'live-copy-bleedout', 'live-copy-knockdown', 'live-protected-copy-dies', 'live-protected-kill',
        'live-death', 'live-dead-stays-dead', 'live-corpse-moving', 'live-corpse-owner-alive', 'live-body-owner', 'live-body-take', 'live-body-hold',
-       'live-pvp-spell-perks', 'live-pvp-spell-elements', 'live-spell-hand-art', 'live-spell-heal-light', 'live-spell-swap-hand', 'live-sword-from-spell', 'live-sword-copy-arrived-drawn', 'live-revive-giveup', 'live-loss-playback', 'live-menu-hold', 'live-rename-load',
+       'live-pvp-spell-perks', 'live-pvp-spell-elements', 'live-spell-hand-art', 'live-spell-heal-light', 'live-spell-swap-hand', 'live-sword-from-spell', 'live-sword-copy-arrived-drawn', 'live-audit-time', 'live-audit-probe', 'live-audit-quiet', 'live-revive-giveup', 'live-loss-playback', 'live-menu-hold', 'live-rename-load',
        'live-map-marker', 'live-marker-not-relayed', 'live-quest-hold', 'live-quest-item-copy', 'live-quest-item', 'live-ref-enable-leader',
        'live-copy-door-race', 'live-copy-through-door', 'live-door-copy-load', 'live-door-range', 'live-npc-indoors',
        'live-teleport-far', 'live-world-object', 'live-npc-grace-outdoors', 'live-load', 'live-door-state']

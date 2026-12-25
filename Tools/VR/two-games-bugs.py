@@ -35,6 +35,8 @@ ANCHOR_LOG = os.path.join(tempfile.gettempdir(), 'two-games-anchor.log')
 OLD_ORC, BANDIT_MELEE, BANDIT_TANK, MAGE = '62128', 'F62D7', 'F62D9', '753CB'
 # Ralof, a reference of the save (not a base to place): a game keeps the same actor for him across a reconnect.
 RALOF = '0x0002BF9E'
+# A bandit by the rig's start, alive in both its saves.
+MISTWATCH_BANDIT = '0x000C00F8'
 # Tolfdir, another such reference, who stands in the College when not moved.
 TOLFDIR = '0x0001C1A1'
 ITEM = '12EB7'
@@ -1115,6 +1117,712 @@ def t_copy_health(r, n):
         g.set_ai(True)
 
 
+RIG_SERVER_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'build', 'windows', 'x64', 'release', 'logs', 'STServerOut.log')
+
+
+def server_log_from(offset):
+    """The rig server's log written since a byte offset, and the offset of its end; empty when it cannot be read."""
+    try:
+        with open(RIG_SERVER_LOG, 'rb') as f:
+            f.seek(offset)
+            text = f.read().decode('utf-8', 'replace')
+        return text, offset + len(text.encode('utf-8'))
+    except OSError:
+        return '', offset
+
+
+def wait_for_server(offset, patterns, limit):
+    """The rig server's log since a byte offset, as soon as every pattern is in it, and the offset of its end; after the limit, whatever is there."""
+    end = time.time() + limit
+    while True:
+        text, end_offset = server_log_from(offset)
+        if all(re.search(p, text) for p in patterns) or time.time() > end:
+            return text, end_offset
+        time.sleep(1)
+
+
+def minute_pattern(kind, what='compared'):
+    """A server minute line of that kind that counted something."""
+    return r'Audit: minute tick=\d+ kind=%s .*\b%s=[1-9]' % (kind, what)
+
+
+def t_audit(r, n):
+    """2026-12-22, the sync audit's first step: a quiet minute of two games must open no difference, and an NPC the second game hides must be named missing there.
+    The first game places an NPC; after a quiet minute the server's log must hold no "Audit: differs" line, and its minute lines must show reports compared.
+    Then the second game disables its copy; within 15 s the server must open an npc-missing difference for that NPC in the second game.
+    The note says PASS or FAIL for each, and lists every difference the quiet minute opened."""
+    for g in (r.a, r.b):
+        g.tough()
+        g.set_ai(False)
+    _, before = server_log_from(0)
+    r.both_at(gap=250)
+    form = r.a.spawn(MAGE)
+    time.sleep(8)
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
+    there = r.b.sids.get(sid) if sid else None
+    if not there:
+        n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
+    else:
+        _, offset = server_log_from(0)
+        time.sleep(70)
+        quiet, offset = server_log_from(offset)
+        since_start, _ = server_log_from(before)
+        # A difference still open in the quiet minute counts, whenever it opened: the minute lines say how many are open.
+        opened = [line.split('Audit: ', 1)[1][:220] for line in since_start.splitlines() if 'Audit: differs' in line]
+        minutes = [line.split('Audit: ', 1)[1] for line in quiet.splitlines() if 'Audit: minute' in line]
+        compared = [line for line in minutes if re.search(r'compared=[1-9]', line)]
+        still_open = [line for line in minutes if re.search(r'opennow=[1-9]', line)]
+        n.append('%s: the quiet minute had %d kind(s) with differences open, %d opened since the NPC was placed; %d minute line(s) compared something' % (
+            'PASS' if not still_open and compared else 'FAIL', len(still_open), len(opened), len(compared)))
+        for line in opened:
+            n.append('   opened: ' + line)
+        for line in minutes:
+            n.append('   minute: ' + line)
+        r.b.p.tool('papyrus', {'action': 'call', 'script': 'ObjectReference', 'function': 'Disable', 'self': {'form': there}, 'args': [False]})
+        time.sleep(15)
+        planted, _ = server_log_from(offset)
+        missing = [line.split('Audit: ', 1)[1][:220] for line in planted.splitlines() if 'Audit: differs kind=npc-missing' in line and ('actor %s ' % sid) in line]
+        n.append('%s: hiding the copy in the second game was named missing there (%d line(s))' % ('PASS' if missing else 'FAIL', len(missing)))
+        for line in missing:
+            n.append('   after the plant: ' + line)
+        r.b.p.tool('papyrus', {'action': 'call', 'script': 'ObjectReference', 'function': 'Enable', 'self': {'form': there}, 'args': [False]})
+    for g in (r.a, r.b):
+        g.set_ai(True)
+
+
+NPC_KINDS = ('npc-legs', 'npc-posture', 'npc-mount', 'npc-knock', 'npc-worn', 'npc-held', 'npc-dressed')
+
+
+def t_audit_npcs(r, n):
+    """2026-12-22, the sync audit's second step: what an NPC shows (legs, pelvis, horse, knock, armour, hands), read in each game, compared with its owner's.
+    The first game places a bandit; a quiet minute must open no difference of these kinds, and their minute lines must show the bandit compared.
+    Then the second game starts its copy's walk animation on the spot, and pushes it down: legs and knock must be named there.
+    A copy's armour and weapon cannot be planted: the mod puts its gear back and refuses its draw (tried 2026-12-22)."""
+    for g in (r.a, r.b):
+        g.tough()
+        g.set_ai(False)
+    _, before = server_log_from(0)
+    r.both_at(gap=250)
+    form = r.a.spawn(BANDIT_MELEE)
+    time.sleep(8)
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
+    there = r.b.sids.get(sid) if sid else None
+    if not there:
+        n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
+    else:
+        _, offset = server_log_from(0)
+        time.sleep(70)
+        quiet, offset = server_log_from(offset)
+        since_start, _ = server_log_from(before)
+        kinds = '|'.join(NPC_KINDS)
+        opened = [line.split('Audit: ', 1)[1][:260] for line in since_start.splitlines() if re.search(r'Audit: differs kind=(%s) ' % kinds, line)]
+        minutes = [line.split('Audit: ', 1)[1] for line in quiet.splitlines() if re.search(r'Audit: minute tick=\d+ kind=(%s) ' % kinds, line)]
+        compared = sorted({re.search(r'kind=([\w-]+)', line).group(1) for line in minutes if re.search(r'compared=[1-9]', line)})
+        n.append('%s: the quiet minute opened %d difference(s) of what NPCs show; kinds compared: %s' % ('PASS' if not opened and compared else 'FAIL', len(opened), ', '.join(compared) or 'none'))
+        for line in opened:
+            n.append('   opened: ' + line)
+        for line in minutes:
+            n.append('   minute: ' + line)
+
+        r.b.papyrus('Debug', 'SendAnimationEvent', None, [{'form': there}, 'moveStart'])
+        r.b.papyrus('ObjectReference', 'PushActorAway', '0x00000014', [{'form': there}, 10.0])
+        time.sleep(15)
+        planted, _ = server_log_from(offset)
+        named = {}
+        for line in planted.splitlines():
+            m = re.search(r'Audit: differs kind=(%s) tick=\d+ actor %s ' % (kinds, sid), line)
+            if m:
+                named.setdefault(m.group(1), line.split('Audit: ', 1)[1][:260])
+        for kind in ('npc-legs', 'npc-knock'):
+            n.append('%s: %s named after the plant in the second game' % ('PASS' if kind in named else 'FAIL', kind))
+        for line in named.values():
+            n.append('   after the plant: ' + line)
+    for g in (r.a, r.b):
+        g.set_ai(True)
+
+
+FIGHT_KINDS = ('action', 'hit', 'projectile', 'death')
+
+
+def t_audit_fights(r, n):
+    """2026-12-23, the sync audit's third step: a fight's attacks, hits, projectiles and death, seen in each game, matched across them.
+    The first game places a hostile bandit beside both players, its AI on; for a minute it fights them, and the server's minute lines must show its attacks matched.
+    Missed and refused events are listed: they may be real (an attack a copy would not play, a hit the deciding game never saw).
+    Then the first game kills it: its death must be seen in both games."""
+    # Lots of health, not god mode: a player in god mode takes no hit at all in its own game, which decides an NPC's blow on it.
+    for g in (r.a, r.b):
+        g.tough()
+    r.both_at(gap=150)
+    _, before = server_log_from(0)
+    form = r.a.spawn(BANDIT_MELEE)
+    time.sleep(8)
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
+    there = r.b.sids.get(sid) if sid else None
+    if not there:
+        n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
+    else:
+        time.sleep(65)
+        fight, offset = server_log_from(before)
+        kinds = '|'.join(FIGHT_KINDS)
+        minutes = [line.split('Audit: ', 1)[1] for line in fight.splitlines() if re.search(r'Audit: minute tick=\d+ kind=(%s) ' % kinds, line)]
+        matched = {re.search(r'kind=([\w-]+)', line).group(1) for line in minutes if re.search(r' events=[1-9]', line)}
+        problems = [line.split('Audit: ', 1)[1][:260] for line in fight.splitlines() if re.search(r'Audit: (missed|refused) kind=(%s) ' % kinds, line)]
+        n.append('%s: the fight\'s attacks were matched across the games; kinds with events: %s' % ('PASS' if 'action' in matched else 'FAIL', ', '.join(sorted(matched)) or 'none'))
+        n.append('INFO: %d missed or refused fight event line(s), the first ones below' % len(problems))
+        for line in problems[:12]:
+            n.append('   ' + line)
+        for line in minutes:
+            n.append('   minute: ' + line)
+        # Killed by the first game's player: DevBench refuses an empty killer.
+        r.a.papyrus('Actor', 'Kill', form, [{'form': '0x00000014'}])
+        time.sleep(16)
+        after, _ = server_log_from(offset)
+        missed_death = [line for line in after.splitlines() if re.search(r'Audit: missed kind=death tick=\d+ actor %s ' % sid, line)]
+        death_lines = [line for line in after.splitlines() if re.search(r'Audit: minute tick=\d+ kind=death .* events=[1-9]', line)]
+        n.append('%s: its death was seen in both games (%d miss line(s); %d death minute line(s) since)' % ('PASS' if not missed_death else 'FAIL', len(missed_death), len(death_lines)))
+        for line in missed_death:
+            n.append('   ' + line.split('Audit: ', 1)[1][:260])
+    for g in (r.a, r.b):
+        g.normal()
+
+
+LONG_BOW, IRON_ARROW = '0003B562', '0001397D'
+# How far to the first player's side the bandit stands, in game units.
+IMPACT_TARGET_SIDE = 300
+
+
+def impact_lines(log):
+    """The server's impact minute lines and its impact difference and miss lines, each without its lead."""
+    minutes = [line.split('Audit: ', 1)[1] for line in log.splitlines() if re.search(r'Audit: minute tick=\d+ kind=impact ', line)]
+    problems = [line.split('Audit: ', 1)[1][:400] for line in log.splitlines() if re.search(r'Audit: (differs|missed) kind=impact ', line)]
+    return minutes, problems
+
+
+def t_audit_impacts(r, n):
+    """2026-12-23, the sync audit's step 3b: where a spell lands in its caster's game and in the other game.
+    The first game places a bandit three metres to the first player's side, so neither player stands in the other's line of fire, its combat AI off in both games.
+    Each game's player casts Firebolt at it three times, and the first player shoots three arrows at it; the server must match the impacts across the games and measure how far apart they were.
+    Then the planted case: the second game's copy of the bandit is switched off and the first game casts again, so the second game's bolt flies on past where the copy stood.
+    That impact must be named as differing or missed. (Moving the copy plants nothing: the mod puts it back where its owner has it within a frame.)"""
+    for g in (r.a, r.b):
+        g.tough()
+    r.both_at(gap=150)
+    form = r.a.spawn(BANDIT_TANK)
+    me = r.a.p.position()
+    # The second player stands along x from the first, so the bandit goes along y: no player stands in a line of fire.
+    target_at = (me[0], me[1] + IMPACT_TARGET_SIDE, me[2])
+    if form:
+        r.a.papyrus('ObjectReference', 'SetPosition', form, list(target_at))
+        # Nine hits must not kill it before the planted case.
+        r.a.papyrus('Actor', 'SetActorValue', form, ['Health', 20000.0])
+        r.a.papyrus('Actor', 'RestoreActorValue', form, ['Health', 20000.0])
+    time.sleep(8)
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in r.a.sids.items() if f == form), None) if form else None
+    there = r.b.sids.get(sid) if sid else None
+    if not there:
+        n.append('NOT RUN: the first game placed %s, and the second has no copy of it' % form)
+        return
+    for g in (r.a, r.b):
+        g.set_ai(False)
+    _, before = server_log_from(0)
+    for caster, target in ((r.a, form), (r.b, there)):
+        for _ in range(3):
+            caster.papyrus('Spell', 'Cast', '0x' + FIREBOLT, [{'form': '0x00000014'}, {'form': target}])
+            time.sleep(2)
+    # Arrows fly the way the shooter faces.
+    r.a.p.console('player.additem %s 20' % IRON_ARROW)
+    r.a.look_at(target_at)
+    time.sleep(1)
+    for _ in range(3):
+        r.a.papyrus('Weapon', 'Fire', '0x' + LONG_BOW, [{'form': '0x00000014'}, {'form': '0x' + IRON_ARROW}])
+        time.sleep(2)
+    # Two report marks and the 5 s window, then the minute line.
+    time.sleep(70)
+    log, offset = server_log_from(before)
+    minutes, problems = impact_lines(log)
+    matched = [line for line in minutes if re.search(r' events=[1-9]', line) and re.search(r' compared=[1-9]', line)]
+    n.append('%s: the bolts\' impacts were matched across the games and measured (%d minute line(s) with impacts)' % ('PASS' if matched else 'FAIL', len(matched)))
+    for line in minutes:
+        n.append('   minute: ' + line)
+    n.append('INFO: %d impact difference or miss line(s) without a plant' % len(problems))
+    for line in problems[:8]:
+        n.append('   ' + line)
+
+    copy = r.b.actor(there)
+    if not copy:
+        n.append('NOT RUN: the planted case; the second game no longer shows the copy')
+    else:
+        r.b.papyrus('ObjectReference', 'Disable', there, [False])
+        time.sleep(0.5)
+        r.a.papyrus('Spell', 'Cast', '0x' + FIREBOLT, [{'form': '0x00000014'}, {'form': form}])
+        time.sleep(4)
+        r.b.papyrus('ObjectReference', 'Enable', there, [False])
+        time.sleep(8)
+        planted, _ = server_log_from(offset)
+        _, planted_problems = impact_lines(planted)
+        n.append('%s: the impact beside the moved copy was named (%d line(s))' % ('PASS' if planted_problems else 'FAIL', len(planted_problems)))
+        for line in planted_problems[:4]:
+            n.append('   ' + line)
+    for g in (r.a, r.b):
+        g.set_ai(True)
+        g.normal()
+
+
+def ids_known(r):
+    """The server ids the first game's log has named so far, for copy_in_other."""
+    r.a.read_log()
+    return set(r.a.sids)
+
+
+def copy_in_other(r, form, known, seconds=10):
+    """The server id of an actor just placed in the first game, and its copy's form id in the second game, waited for that long; None for each not found.
+    known holds the server ids from before it was placed (ids_known): the game gives a removed actor's form id to a new one, so an old server id can name another actor."""
+    end = time.time() + seconds
+    while True:
+        r.a.read_log()
+        r.b.read_log()
+        sid = next((s for s, f in r.a.sids.items() if f == form and s not in known), None)
+        there = r.b.sids.get(sid) if sid else None
+        if there or time.time() > end:
+            return sid, there
+        time.sleep(0.3)
+
+
+def draw_state(game, form):
+    """What that actor's weapon and animation graph say in this game: drawn, then the graph's own words for being armed, equipping and attacking; None for one the game cannot say."""
+    def ask(kind, name):
+        try:
+            return game.papyrus('ObjectReference', 'GetAnimationVariable' + kind, form, [name])
+        except Exception:
+            return None
+    try:
+        drawn = game.papyrus('Actor', 'IsWeaponDrawn', form)
+    except Exception:
+        drawn = None
+    return {'drawn': drawn, 'hand': ask('Int', 'iRightHandType'), 'state': ask('Int', 'iState'), 'equipping': ask('Bool', 'IsEquipping'), 'unequipping': ask('Bool', 'IsUnequipping'),
+            'attacking': ask('Bool', 'IsAttacking')}
+
+
+# The rig's start, outdoors by Mistwatch (headless.ps1).
+START_CELL = 'Tamriel 34 -9'
+
+
+def watch_fight(r, n, form, known, seconds, before, label):
+    """Reads a bandit's drawn state and graph beside its copy's for that long, then notes whether the second game took its actions and showed its weapon where its owner has it.
+    form is the bandit in the first game and known the server ids from before it was placed; before is where the server's log stood when the fight, or the copy, began."""
+    there, sid, seen, last = None, None, [], None
+    started = time.time()
+    urge = 0.0
+    while time.time() - started < seconds:
+        # A bandit that loses its target puts its weapon away, and there is no fight to judge.
+        if time.time() > urge:
+            urge = time.time() + 3
+            r.a.papyrus('Actor', 'StartCombat', form, [{'form': play.PLAYER_FORM}])
+        if not there:
+            sid, there = copy_in_other(r, form, known, 0)
+        states = (draw_state(r.a, form), draw_state(r.b, there) if there else None)
+        if states != last:
+            seen.append((round(time.time() - started, 1),) + states)
+            last = states
+        time.sleep(0.3)
+    attacks = sum(1 for (_, was, _), (_, owner, _) in zip(seen, seen[1:]) if owner['attacking'] and not was['attacking'])
+    if not there or attacks < 2:
+        n.append('NOT RUN: %s: %s' % (label, 'it attacked only %d time(s) in its owner\'s game' % attacks if there else 'the second game has no copy of %s (server id %s)' % (form, sid)))
+        for when, owner, copy in seen[:14]:
+            n.append('   %5.1f  %s  |  %s' % (when, owner, copy))
+        return
+    log, _ = server_log_from(before)
+    who = r'actor %s\b' % sid
+    refused = [line for line in log.splitlines() if re.search(r'Audit: refused kind=action .*%s' % who, line)]
+    held = [line.split('Audit: ', 1)[1][:260] for line in log.splitlines() if re.search(r'Audit: (differs|agrees again|still differed) kind=npc-held .*%s' % who, line)]
+    copy_id = there[-8:].lstrip('0x').upper()
+    # A copy made while its owner fights draws its weapon for its first two seconds, and refuses the blows that come meanwhile (3 measured, 1.0 to 2.1 s after it was made).
+    allowed = 4 if label.endswith('out') else 2
+    n.append('%s: %s: the second game refused %d of the bandit\'s attacks and staggers in %d s (at most %d)' % ('PASS' if len(refused) <= allowed else 'FAIL', label, len(refused), seconds, allowed))
+    n.append('%s: %s: the bandit\'s weapon was held alike in both games (%d difference line(s))' % ('PASS' if not held else 'FAIL', label, len(held)))
+    for line in held[:4] + [x[-230:] for x in r.b.lines_since(0, 'Weapon of copy %s|NpcHitDiag: .*%s' % (copy_id, copy_id))[-5:]]:
+        n.append('   ' + line)
+    n.append('   seconds, its owner\'s game, the copy:')
+    for when, owner, copy in seen[:14]:
+        n.append('   %5.1f  %s  |  %s' % (when, ' '.join('%s=%s' % x for x in owner.items()), ' '.join('%s=%s' % x for x in (copy or {}).items())))
+
+
+def t_npc_draw(r, n):
+    """2026-12-25, two findings of the audit with one cause: an NPC's copy refused its owner's attacks, and showed its weapon in its sheath while its owner had it in the hand.
+    A copy that arrived sheathed and played its owner's draw right after was sheathed again two seconds after it arrived, by the state it came with.
+    First a hostile bandit is placed between both players, so its copy arrives sheathed and it draws at once; then a second one fights the first player while the second game is offline,
+    and that game connects again mid-fight, so its copy arrives with the weapon out.
+    Each time the second game must take the bandit's attacks and show its weapon in its hand. The note says PASS or FAIL for each, and lists how both games' states went."""
+    for g in (r.a, r.b):
+        g.tough()
+    inside = any('Exterior' not in str((g.papyrus('ObjectReference', 'GetParentCell', '0x14') or {}).get('editorId')) for g in (r.a, r.b))
+    r.both_at(START_CELL if inside else None, gap=150)
+    for label in ('it draws as its copy arrives', 'its copy arrives with the weapon out'):
+        offline = label.endswith('out')
+        if offline:
+            toggle_connection(r.b, r.a)
+            time.sleep(3)
+        _, before = server_log_from(0)
+        known = ids_known(r)
+        form = r.a.spawn(BANDIT_MELEE)
+        if not form:
+            n.append('NOT RUN: %s: the first game could not place a bandit' % label)
+            continue
+        r.a.papyrus('Actor', 'StartCombat', form, [{'form': play.PLAYER_FORM}])
+        if offline:
+            time.sleep(6)
+            toggle_connection(r.b, r.a)
+            time.sleep(4)
+        watch_fight(r, n, form, known, 22, before, label)
+        r.a.papyrus('Actor', 'Kill', form, [{'form': '0x00000014'}])
+
+
+# Body slots by their mask, and three iron pieces to put on.
+WORN_SLOTS = (('body', 0x4), ('hands', 0x8), ('feet', 0x80), ('head', 0x2), ('circlet', 0x1000), ('shield', 0x200))
+IRON_PIECES = ('0x00012E49', '0x00012E46', '0x00012E4B')
+
+
+def worn_by(game, form):
+    """What that actor wears in this game, by slot: the armour's form id, none left out."""
+    out = {}
+    for slot, mask in WORN_SLOTS:
+        piece = game.papyrus('Actor', 'GetWornForm', form, [mask])
+        if isinstance(piece, dict) and piece.get('formId'):
+            out[slot] = piece['formId']
+    return out
+
+
+def t_dead_gear(r, n):
+    """2026-12-20 16:34, play: Lokir's body lay naked in the other game after his owner's game changed his gear once he was dead.
+    The first game places a bandit, kills it, and puts three iron pieces on the body in one go, as the intro did; then a living one gets the same.
+    Four seconds later both games must say it wears the same. The note says PASS or FAIL for each, with what each game says, and a picture of the copy."""
+    for g in (r.a, r.b):
+        g.tough()
+        g.set_ai(False)
+    r.both_at(gap=150)
+    for label, dead in (('a dead one', True), ('a living one', False)):
+        known = ids_known(r)
+        form = r.a.spawn(BANDIT_MELEE)
+        sid, there = copy_in_other(r, form, known) if form else (None, None)
+        if not there:
+            n.append('NOT RUN: %s: the second game has no copy of %s' % (label, form))
+            continue
+        time.sleep(2)
+        if dead:
+            r.a.papyrus('Actor', 'Kill', form, [{'form': '0x00000014'}])
+            time.sleep(4)
+        before = (worn_by(r.a, form), worn_by(r.b, there))
+        _, dressed = server_log_from(0)
+        for piece in IRON_PIECES:
+            r.a.papyrus('ObjectReference', 'AddItem', form, [{'form': piece}, 1, True])
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            list(pool.map(lambda piece: r.a.papyrus('Actor', 'EquipItem', form, [{'form': piece}, False, True]), IRON_PIECES))
+        time.sleep(4)
+        owner, copy = worn_by(r.a, form), worn_by(r.b, there)
+        time.sleep(6)
+        shown = [line.split('Audit: ', 1)[1][:260] for line in server_log_from(dressed)[0].splitlines() if re.search(r'Audit: (differs|agrees again|still differed) kind=npc-dressed .*actor %s\b' % sid, line)]
+        n.append('%s: %s: the models on its body are the same in both games (%d difference line(s))' % ('PASS' if not shown else 'FAIL', label, len(shown)))
+        for line in shown[:4]:
+            n.append('   ' + line)
+        n.append('%s: %s: both games say it wears the same after three pieces were put on it' % ('PASS' if owner == copy and owner else 'FAIL', label))
+        n.append('   before: its owner\'s %s, the copy %s' % before)
+        n.append('   after:  its owner\'s %s, the copy %s' % (owner, copy))
+        r.b.look_at(r.b.actor(there)['pos'] if r.b.actor(there) else r.b.p.position())
+        time.sleep(1)
+        r.picture(r.b, 'dead-gear-%s' % ('dead' if dead else 'living'), None)
+        r.a.papyrus('ObjectReference', 'Disable', form, [False])
+    for g in (r.a, r.b):
+        g.set_ai(True)
+
+
+# The two-handed weapon of the finding.
+TWO_HANDED = '0x00013980'
+WEAPON_NODES = ('WEAPON', 'WeaponSword', 'WeaponDagger', 'WeaponAxe', 'WeaponMace', 'WeaponBack', 'WeaponBow')
+
+
+def weapon_shown(game, form):
+    """Where that actor's right-hand weapon is drawn in this game: the weapon, whether its 3D exists on the body, and the hand or sheath node it is nearest to with the distance."""
+    weapon = game.papyrus('Actor', 'GetEquippedWeapon', form, [False])
+    weapon_id = weapon.get('formId') if isinstance(weapon, dict) else None
+    if not weapon_id:
+        return {'weapon': None}
+    def at(node):
+        got = [game.papyrus('NetImmerse', 'GetNodeWorldPosition' + axis, None, [{'form': form}, node, False]) for axis in 'XYZ']
+        return got if any(got) else None
+    name = 'Weapon  (%s)' % weapon_id[2:].upper()
+    out = {'weapon': weapon_id, 'has3d': bool(game.papyrus('NetImmerse', 'HasNode', None, [{'form': form}, name, False]))}
+    where = at(name)
+    nodes = [(node, at(node)) for node in WEAPON_NODES]
+    near = sorted((round(math.dist(where, spot), 1), node) for node, spot in nodes if where and spot)
+    out['near'] = near[0] if near else None
+    return out
+
+
+def settled_weapon(game, form):
+    """weapon_shown, read again up to three times until the weapon is within 5 units of a node: the places are read one by one, and a body that moves meanwhile reads as a gap."""
+    for _ in range(3):
+        shown = weapon_shown(game, form)
+        if (shown.get('near') or [0])[0] <= 5:
+            break
+        time.sleep(0.5)
+    return shown
+
+
+def hold_drawn(game, form, drawn):
+    """Have that game's own actor take its weapon out and keep it out, or put it away; True once its game says so, within 6 s. Out of a fight only an alerted actor keeps its weapon out."""
+    game.papyrus('Actor', 'SetAlert', form, [drawn])
+    for _ in range(6):
+        game.papyrus('Actor', 'DrawWeapon' if drawn else 'SheatheWeapon', form)
+        time.sleep(1)
+        if bool(game.papyrus('Actor', 'IsWeaponDrawn', form)) == drawn:
+            return True
+    return False
+
+
+def t_npc_sheathe(r, n):
+    """2026-12-25, an audit finding: an NPC that puts its weapon away showed it neither in the hand nor in a sheath on its copy, for as long as it was watched.
+    The first game places a bandit with its combat off, has it draw, then sheathe; then five times more with the second game connecting again while the weapon is out: that failed about one time in two.
+    After each step both games are asked whether the weapon's 3D is on the body and which hand or sheath node it hangs at. The note says PASS or FAIL for each step, and NOT RUN when the bandit's own game did not have it out, or away."""
+    for g in (r.a, r.b):
+        g.tough()
+        g.set_ai(False)
+    r.both_at(gap=150)
+    known = ids_known(r)
+    form = r.a.spawn(BANDIT_MELEE)
+    if not form:
+        n.append('NOT RUN: the first game could not place a bandit')
+        return
+    r.a.papyrus('ObjectReference', 'AddItem', form, [{'form': TWO_HANDED}, 1, True])
+    for label, reconnect, weapon in [('a two-handed weapon, its copy there all along', False, TWO_HANDED)] + [('a two-handed weapon, its copy made while it was out, time %d' % i, True, TWO_HANDED) for i in range(1, 6)]:
+        r.a.papyrus('Actor', 'EquipItem', form, [{'form': weapon}, True, True])
+        time.sleep(1)
+        if not hold_drawn(r.a, form, True):
+            n.append('NOT RUN: %s: the bandit did not draw in its own game' % label)
+            continue
+        if reconnect:
+            toggle_connection(r.b, r.a)
+            time.sleep(2)
+            toggle_connection(r.b, r.a)
+            time.sleep(3)
+        time.sleep(3)
+        _, there = copy_in_other(r, form, known)
+        if not there:
+            n.append('NOT RUN: %s: the second game has no copy' % label)
+            continue
+        for step in ('drawn', 'put away'):
+            if step == 'put away' and not hold_drawn(r.a, form, False):
+                n.append('NOT RUN: %s, %s: the bandit kept it out in its own game' % (label, step))
+                continue
+            time.sleep(3)
+            owner, copy = settled_weapon(r.a, form), settled_weapon(r.b, there)
+            in_hand = (owner.get('near') or [0, None])[1] == 'WEAPON'
+            if in_hand != (step == 'drawn'):
+                n.append('NOT RUN: %s, %s: in its own game the weapon is %s' % (label, step, owner))
+                continue
+            alike = owner.get('has3d') == copy.get('has3d') and (owner.get('near') or [0, None])[1] == (copy.get('near') or [0, None])[1]
+            n.append('%s: %s, %s: the weapon hangs at the same place in both games (its owner\'s %s; the copy %s; drawn %s and %s)' % (
+                'PASS' if alike else 'FAIL', label, step, owner, copy, r.a.papyrus('Actor', 'IsWeaponDrawn', form), r.b.papyrus('Actor', 'IsWeaponDrawn', there)))
+            if not alike:
+                r.b.look_at(r.b.actor(there)['pos'])
+                time.sleep(1)
+                r.picture(r.b, 'npc-sheathe-%s' % step.replace(' ', '-'), None)
+    r.a.papyrus('Actor', 'Kill', form, [{'form': '0x00000014'}])
+    for g in (r.a, r.b):
+        g.set_ai(True)
+
+
+BODY_KINDS = ('body-neck', 'body-hands', 'body-hips', 'body-feet')
+
+
+def t_audit_bodies(r, n):
+    """2026-12-25, the sync audit's sixth step: where each player's neck, hands and hips are, against where the other game drew them at the same moment.
+    Both players stand and turn their hands for 12 s, then the first walks to and fro past the second for 20 s: the server must compare neck, hands and hips of both, and lists how far apart they were.
+    The feet are compared when a body-tracking plugin runs, as in the rig's profile, and counted as on purpose without one, the copy then walking by itself.
+    The neck is compared and not the head: a player's own game pulls the head into the neck, 1.8 units over it against 7.4 on the copy (measured 2026-12-25).
+    The note says PASS or FAIL for each, and lists every joint that differed."""
+    for g in (r.a, r.b):
+        g.tough()
+    r.both_at(gap=200)
+    # Until a test holds the headsets up they lie dead, so the minute under way still holds other bodies: this test counts the one after it.
+    _, before = server_log_from(0)
+    _, before = wait_for_server(before, [minute_pattern('body-hands')], 65)
+    for hand, pitch in ((-40, 20), (30, -25), (0, 40), (45, 0)):
+        for g in (r.a, r.b):
+            g.body.hand_yaw = g.body.yaw + math.radians(hand)
+            g.body.pitch = math.radians(pitch)
+        time.sleep(3)
+    here, there = r.a.p.position(), r.b.p.position()
+    beyond = (here[0], here[1] + 600)
+    end = time.time() + 20
+    while time.time() < end:
+        for where in (beyond, here):
+            walk_to(r.a, where, seconds=max(1, min(10, end - time.time())))
+    log, offset = wait_for_server(before, [minute_pattern(k) for k in BODY_KINDS[:3]], 70)
+    minutes, problems = world_lines(log, BODY_KINDS)
+    compared = {re.search(r'kind=([\w-]+)', line).group(1) for line in minutes if re.search(r' (agreed|differed)=[1-9]', line)}
+    n.append('%s: neck, hands and hips were compared (kinds compared: %s)' % ('PASS' if set(BODY_KINDS[:3]) <= compared else 'FAIL', ', '.join(sorted(compared)) or 'none'))
+    feet = [line for line in minutes if 'kind=body-feet' in line and re.search(r' (agreed|onpurpose)=[1-9]', line)]
+    n.append('%s: the feet were compared, or counted as on purpose' % ('PASS' if feet else 'FAIL'))
+    apart = {re.search(r'kind=([\w-]+)', line).group(1): int(re.search(r'apartavgcm=(\d+)', line).group(1)) for line in minutes if 'apartavgcm' in line}
+    n.append('%s: on average no joint was drawn more than 5 cm off (%s)' % ('PASS' if apart and max(apart.values()) <= 5 else 'FAIL', ', '.join('%s %d cm' % x for x in sorted(apart.items())) or 'none measured'))
+    for line in minutes:
+        n.append('   minute: ' + line)
+    n.append('INFO: %d joint difference line(s) without a plant' % len(problems))
+    for line in problems[:10]:
+        n.append('   ' + line)
+
+
+# Mistwatch's wooden door into the fort, by the rig's start: console travel does not move a connected player.
+# The civil war's journal quest, the first hold and the keyword whose data says who holds it (WarState.h).
+MISTWATCH_DOOR = '0x0003F562'
+# A chest inside the fort, Mistwatch02.
+FORT_CHEST = '0x0004496A'
+WAR_QUEST, FIRST_HOLD, HOLD_OWNER_KEYWORD = '0x00029940', '0x00016770', '0x0002A456'
+WORLD_KINDS = ('door-open', 'lock', 'container', 'activation', 'hold-owner', 'war-objective')
+
+
+def world_lines(log, kinds):
+    """The server's minute lines and its difference and miss lines for these kinds, each without its lead."""
+    pattern = '|'.join(kinds)
+    minutes = [line.split('Audit: ', 1)[1] for line in log.splitlines() if re.search(r'Audit: minute tick=\d+ kind=(%s) ' % pattern, line)]
+    problems = [line.split('Audit: ', 1)[1][:300] for line in log.splitlines() if re.search(r'Audit: (differs|missed|refused) kind=(%s) ' % pattern, line)]
+    return minutes, problems
+
+
+def t_audit_world(r, n):
+    """2026-12-24, the sync audit's fifth step: the doors, locks and containers of the cell both players are in, a door used, and the civil war.
+    Both players go through Mistwatch's door into the fort; after 40 s the server must have compared its doors, locks and containers.
+    The first player opens an inner door: the use must be seen in both games.
+    What is switched off and what lies on the floor must be compared too, and the fort's chest switched off by the second game alone must be named.
+    Then the war's journal quest is started in both games and the second game alone gives the first hold another owner, which the mod never sends from a game:
+    with the second player a member, that must be named as differing, or put back by the leader's war, which a member's game follows every 30 s at most.
+    The fort's chest must hold the same gold in both games: its pile keeps an extra list, and emptying it coin by coin once left 14 of 70 under the server's contents (2026-12-25)."""
+    # A copy's use of a load door is not replayed, so each game takes its own player through.
+    def cell_of(g):
+        cell = g.papyrus('ObjectReference', 'GetParentCell', '0x14')
+        return cell.get('editorId') if isinstance(cell, dict) else cell
+    def outside(g):
+        return 'Exterior' in str(cell_of(g))
+    for _ in range(3):
+        for g in (r.a, r.b):
+            if outside(g):
+                # The rig's two saves differ: in one the door is locked, and its outdoor cell's objects are never synced to a player standing in the next cell.
+                g.papyrus('ObjectReference', 'Lock', MISTWATCH_DOOR, [False, False])
+                time.sleep(1)
+                g.papyrus('ObjectReference', 'Activate', MISTWATCH_DOOR, [{'form': '0x00000014'}, False])
+                time.sleep(3)
+                r.wait_for_load()
+        if not outside(r.a) and not outside(r.b):
+            break
+        time.sleep(5)
+    cells = [cell_of(g) for g in (r.a, r.b)]
+    n.append('INFO: the players are in %s' % cells)
+    time.sleep(10)
+    _, before = server_log_from(0)
+    # A minute line comes each minute; a container is compared only once both games made its contents, so it is not waited for.
+    log, offset = wait_for_server(before, [minute_pattern(k) for k in ('door-open', 'lock', 'switched-off', 'ground-items')], 75)
+    minutes, problems = world_lines(log, ('door-open', 'lock', 'container'))
+    compared = {re.search(r'kind=([\w-]+)', line).group(1) for line in minutes if re.search(r' compared=[1-9]', line)}
+    n.append('%s: the fort\'s doors, locks and containers were compared (kinds compared: %s)' % ('PASS' if {'door-open', 'lock'} <= compared else 'FAIL', ', '.join(sorted(compared)) or 'none'))
+    for line in minutes:
+        n.append('   minute: ' + line)
+    gold = [g.papyrus('ObjectReference', 'GetItemCount', FORT_CHEST, [{'form': '0x0000000F'}]) for g in (r.a, r.b)]
+    n.append('%s: the fort\'s chest holds the same gold in both games (%s and %s)' % ('PASS' if gold[0] == gold[1] and gold[0] else 'FAIL', gold[0], gold[1]))
+    n.append('INFO: %d door, lock or container difference line(s) without a plant' % len(problems))
+    for line in problems[:8]:
+        n.append('   ' + line)
+
+    refs = r.a.p.tool('inspect', {'kind': 'refs', 'formType': 'Door', 'radius': 0, 'limit': 200}).get('refs', [])
+    # DevBench gives no teleport flag for these doors; a load door's model says Load.
+    here = cell_of(r.a)
+    inner = [x for x in refs if x.get('cell', {}).get('editorId') == here and 'Door' in x.get('model', '') and 'Load' not in x.get('model', '')]
+    if not inner:
+        n.append('NOT RUN: the door use; the first game sees no inner door here')
+    else:
+        r.a.papyrus('ObjectReference', 'Activate', inner[0]['formId'], [{'form': '0x00000014'}, False])
+        used, offset = wait_for_server(offset, [minute_pattern('activation', 'events')], 75)
+        minutes, problems = world_lines(used, ('activation',))
+        seen = [line for line in minutes if re.search(r' events=[1-9]', line)]
+        n.append('%s: the door use was seen in both games (%d minute line(s) with uses, %d miss or refusal line(s))' % ('PASS' if seen and not problems else 'FAIL', len(seen), len(problems)))
+        for line in minutes + problems[:4]:
+            n.append('   ' + line)
+
+    minutes, _ = world_lines(log, ('switched-off', 'ground-items'))
+    compared = {re.search(r'kind=([\w-]+)', line).group(1) for line in minutes if re.search(r' compared=[1-9]', line)}
+    n.append('%s: what is switched off and what lies on the floor were compared (kinds compared: %s)' % ('PASS' if {'switched-off', 'ground-items'} <= compared else 'FAIL', ', '.join(sorted(compared)) or 'none'))
+    for line in minutes:
+        n.append('   minute: ' + line)
+    # Only the leader's switches are sent: the second game, a member, switching the fort's chest off alone must be named.
+    _, offset = server_log_from(0)
+    r.b.papyrus('ObjectReference', 'Disable', FORT_CHEST, [False])
+    switched, offset = wait_for_server(offset, [r'Audit: differs kind=switched-off'], 25)
+    _, problems = world_lines(switched, ('switched-off',))
+    n.append('%s: the chest the second game alone switched off was named (%d line(s))' % ('PASS' if problems else 'FAIL', len(problems)))
+    for line in problems[:3]:
+        n.append('   ' + line)
+    r.b.papyrus('ObjectReference', 'Enable', FORT_CHEST, [False])
+
+    for g in (r.a, r.b):
+        g.papyrus('Quest', 'Start', WAR_QUEST)
+    time.sleep(8)
+    owner = r.b.papyrus('Location', 'GetKeywordData', FIRST_HOLD, [{'form': HOLD_OWNER_KEYWORD}])
+    planted = 2.0 if owner != 2.0 else 1.0
+    war_log = r.b.log_size()
+    r.b.papyrus('Location', 'SetKeywordData', FIRST_HOLD, [{'form': HOLD_OWNER_KEYWORD}, planted])
+    war, _ = wait_for_server(offset, [r'Audit: differs kind=hold-owner'], 25)
+    minutes, problems = world_lines(war, ('hold-owner', 'war-objective'))
+    named = [line for line in problems if 'kind=hold-owner' in line]
+    followed = r.b.lines_since(war_log, 'following the leader.s war here')
+    n.append('%s: the hold the second game alone gave another owner (%s to %s) was named (%d line(s)) or put back by the leader\'s war (%d line(s))' % (
+        'PASS' if named or followed else 'FAIL', owner, planted, len(named), len(followed)))
+    for line in minutes + problems[:6]:
+        n.append('   ' + line)
+    r.b.papyrus('Location', 'SetKeywordData', FIRST_HOLD, [{'form': HOLD_OWNER_KEYWORD}, owner if isinstance(owner, (int, float)) else 0.0])
+
+
+JAGGED_CROWN, JAGGED_CROWN_ESCORT = '0x0002610B', '0x000A0E3D'
+
+
+def t_audit_quests(r, n):
+    """2026-12-23, the sync audit's fourth step: a quest stage set in one game must be set in the other, its stage agree, and the scene and its lines are measured.
+    After the 30 s a party's games are given once they join, the first game starts the Jagged Crown at stage 100 and its escort scene (as live-quest-hold).
+    The note says PASS or FAIL for the stage set seen in both games and the stage alike, and lists the scene and line results the server logged."""
+    r.both_at(gap=200)
+    time.sleep(32)
+    _, before = server_log_from(0)
+    r.a.papyrus('Quest', 'Start', JAGGED_CROWN)
+    time.sleep(3)
+    r.a.papyrus('Quest', 'SetCurrentStageID', JAGGED_CROWN, [100])
+    time.sleep(3)
+    r.a.papyrus('Scene', 'Start', JAGGED_CROWN_ESCORT)
+    time.sleep(75)
+    log, _ = server_log_from(before)
+    quest = r'quest [0-9A-F]*2610B'
+    missed_stage = [line.split('Audit: ', 1)[1][:260] for line in log.splitlines() if re.search(r'Audit: missed kind=quest-stage-set .*%s' % quest, line)]
+    stage_diff = [line.split('Audit: ', 1)[1][:260] for line in log.splitlines() if re.search(r'Audit: differs kind=quest-stage .*%s' % quest, line)]
+    stage_sets = [line for line in log.splitlines() if re.search(r'Audit: minute tick=\d+ kind=quest-stage-set .* events=[1-9]', line)]
+    n.append('%s: the stage set was seen in both games (%d miss line(s); %d minute line(s) with stage sets)' % ('PASS' if stage_sets and not missed_stage else 'FAIL', len(missed_stage), len(stage_sets)))
+    n.append('%s: the quest\'s stage agreed (%d difference line(s))' % ('PASS' if not stage_diff else 'FAIL', len(stage_diff)))
+    for line in missed_stage + stage_diff:
+        n.append('   ' + line)
+    for kind in ('scene', 'line', 'quest-stage', 'quest-item'):
+        for line in log.splitlines():
+            if re.search(r'Audit: minute tick=\d+ kind=%s ' % kind, line):
+                n.append('   minute: ' + line.split('Audit: ', 1)[1])
+    problems = [line.split('Audit: ', 1)[1][:260] for line in log.splitlines() if re.search(r'Audit: (differs|missed|refused) kind=(scene|line) ', line)]
+    n.append('INFO: %d scene or line difference(s), the first ones below' % len(problems))
+    for line in problems[:10]:
+        n.append('   ' + line)
+
+
 def feet_swing(game, form, seconds):
     """How far a foot swings against the pelvis, sideways, sampled that long in that game; None when the feet could not be read.
     Walking legs read 28-75 units, a body walking on the spot too, and standing ones about 3 (live-check's feet check): the graph's Speed cannot tell."""
@@ -1133,47 +1841,102 @@ def feet_swing(game, form, seconds):
     return max(spans) if spans else None
 
 
+def graph_speed(game, form):
+    """The walking speed that actor's animation is told in this game; what its owner's game reports of it, and what makes a copy walk."""
+    return game.papyrus('ObjectReference', 'GetAnimationVariableFloat', form, ['Speed'])
+
+
+def stands(game, form):
+    """Whether that actor stands in this game: told no speed, and its feet still for 2 s."""
+    swing = feet_swing(game, form, 2)
+    return graph_speed(game, form) < 1 and swing is not None and swing <= 8
+
+
+def keep_standing(game, form, seconds=20):
+    """Restrain that game's own actor and wait until it really stands. Its AI switched off instead would freeze it mid-step, still told its walking speed, and its copies would rightly walk."""
+    game.papyrus('Actor', 'SetRestrained', form, [True])
+    end = time.time() + seconds
+    while time.time() < end:
+        if stands(game, form):
+            return True
+    return False
+
+
 def t_rejoin_walk(r, n):
     """2026-12-20 16:29: after a reconnect an NPC walked on the spot against a wall while its owner's stood. Offline, the reconnecting game ran it and its AI began a walk; back as a copy, nothing ended it.
-    The first game runs Ralof, a reference of the save, and keeps him standing (its AI off); the second drops its connection, walks him by its own AI, and connects again mid-walk.
+    The first game runs a Mistwatch bandit both saves have alive, and keeps it standing (restrained). The second drops its connection, has it run at its own player from afar, and connects again mid-run.
     A placed NPC would not do: its copy is made anew on a reconnect, with a graph that never walked. Run it in fresh games: the walk is left on.
-    Its copy's legs must stand within 10 s, as its owner's do. The note says PASS or FAIL."""
+    Its copy's legs must stand within 6 s, as its owner's do. The note says PASS or FAIL."""
     r.a.tough()
     r.b.tough()
     r.a.set_ai(False)
-    r.b.set_ai(True)
     r.both_at(gap=250)
-    form = RALOF
+    form = MISTWATCH_BANDIT
+    try:
+        rejoin_walk_steps(r, n, form)
+    finally:
+        r.a.papyrus('Actor', 'SetRestrained', form, [False])
+        for g in (r.a, r.b):
+            g.set_ai(True)
+
+
+def rejoin_walk_steps(r, n, form):
+    """t_rejoin_walk's steps, once both players stand beside each other; whatever it changes in the games, its caller puts back."""
     r.a.papyrus('ObjectReference', 'MoveTo', form, [{'form': play.PLAYER_FORM}, 0.0, 200.0, 0.0, False])
-    time.sleep(10)
+    # Moved from its post it would walk back there in its own game.
+    stood = keep_standing(r.a, form)
+    time.sleep(2)
     r.a.read_log()
     r.b.read_log()
-    sid = next((s for s, f in r.a.sids.items() if f == form), None)
+    sid = next((s for s, f in reversed(list(r.a.sids.items())) if f == form), None)
     there = r.b.sids.get(sid) if sid else None
     if not there:
-        n.append('NOT RUN: the first game does not run Ralof (server id %s), or the second has no copy of him' % sid)
-        r.a.set_ai(True)
+        n.append('NOT RUN: the first game does not run the bandit (server id %s), or the second has no copy of it' % sid)
         return
+    if not stood:
+        n.append('NOT RUN: the bandit does not stand in its own game')
+        return
+    here = r.b.p.position()
     toggle_connection(r.b, r.a)
-    time.sleep(5)
-    r.b.papyrus('Actor', 'KeepOffsetFromActor', there, [{'form': play.PLAYER_FORM}, 0.0, -1500.0, 0.0, 0.0, 0.0, 0.0, 150.0, 75.0])
-    walking = feet_swing(r.b, there, 3)
-    if not r.b.connected() and walking is not None and walking >= 25:
-        toggle_connection(r.b, r.a)
-        time.sleep(15)
-        # The copy can come back under another id: the server's id says which it is now.
-        r.b.read_log()
-        copy = r.b.sids.get(sid) or there
-        copy_swing, owner_swing = feet_swing(r.b, copy, 6), feet_swing(r.a, form, 4)
-        verdict = 'NOT RUN (its feet could not be read)' if copy_swing is None else 'PASS' if copy_swing <= 8 else 'FAIL'
-        n.append('%s: offline the second game walked the NPC (feet swinging %.0f units); after the reconnect (connected %s) its copy %s\'s feet swing %s units, its owner\'s %s' % (
-            verdict, walking, r.b.connected(), copy, None if copy_swing is None else round(copy_swing), None if owner_swing is None else round(owner_swing)))
-    else:
-        n.append('NOT RUN: the second game was not offline with the NPC walking (connected %s, feet swinging %s)' % (r.b.connected(), walking))
+    time.sleep(2)
+    r.b.set_ai(True)
+    # The copy took over being restrained from its owner's.
+    r.b.papyrus('Actor', 'SetRestrained', there, [False])
+    # Far enough that it is still running when the game connects again.
+    r.b.p.console('player.setpos y %.0f' % (here[1] - 1800))
+    time.sleep(0.5)
+    walking = None
+    for _ in range(3):
+        r.b.papyrus('Actor', 'StartCombat', there, [{'form': play.PLAYER_FORM}])
+        walking = feet_swing(r.b, there, 1.5)
+        if walking is not None and walking >= 25:
+            break
+    if r.b.connected() or walking is None or walking < 25:
+        n.append('NOT RUN: the second game was not offline with the NPC running (connected %s, feet swinging %s)' % (r.b.connected(), walking))
         if not r.b.connected():
             toggle_connection(r.b, r.a)
-            time.sleep(15)
-    r.a.set_ai(True)
+        return
+    toggle_connection(r.b, r.a)
+    r.b.set_ai(False)
+    time.sleep(6)
+    # The copy can come back under another id: the server's id says which it is now.
+    r.a.read_log()
+    r.b.read_log()
+    sid = next((s for s, f in reversed(list(r.a.sids.items())) if f == form), sid)
+    copy = r.b.sids.get(sid) or there
+    # Read three times: a copy that only turns or slides to its owner's place swings its feet once, one that walks on the spot goes on.
+    swings = [feet_swing(r.b, copy, 3) for _ in range(3)]
+    copy_swing, owner_stands = None if None in swings else min(swings), stands(r.a, form)
+    if copy_swing is None:
+        verdict = 'NOT RUN (its feet could not be read)'
+    elif not owner_stands:
+        verdict = 'NOT RUN (its owner\'s did not stand)'
+    else:
+        verdict = 'PASS' if copy_swing <= 8 else 'FAIL'
+    n.append('%s: offline the second game ran the NPC (feet swinging %.0f units); 6 s after the reconnect (connected %s) its copy %s\'s feet swing %s units, told a speed of %.0f; its owner\'s stands %s' % (
+        verdict, walking, r.b.connected(), copy, ', then '.join('?' if s is None else str(round(s)) for s in swings), graph_speed(r.b, copy), owner_stands))
+    for line in r.b.lines_since(0, 'LostStride: .*%s|Takeover: .*%s' % (copy[-8:].lstrip('0x').upper(), copy[-8:].lstrip('0x').upper()))[-4:]:
+        n.append('   ' + line[-220:])
 
 
 def head_of(game, form):
@@ -1286,7 +2049,7 @@ def t_sword_pause(r, n):
     call(drawer, 'SheatheWeapon')
 
 
-TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
+TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'audit': t_audit, 'audit-npcs': t_audit_npcs, 'audit-fights': t_audit_fights, 'audit-quests': t_audit_quests, 'audit-impacts': t_audit_impacts, 'audit-world': t_audit_world, 'audit-bodies': t_audit_bodies, 'npc-draw': t_npc_draw, 'npc-sheathe': t_npc_sheathe, 'dead-gear': t_dead_gear, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
 
 
 def game_ids():
