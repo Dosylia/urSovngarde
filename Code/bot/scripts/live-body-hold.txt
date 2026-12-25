@@ -42,11 +42,20 @@ expect bonesago mynpc <= 600
 log REQUIRE moved walked atleast 100
 log REQUIRE held right npc
 
-log -- the player stands still, holding it: its bones must keep coming
+log -- the player stands still for a minute, holding it: its bones must keep coming
+# The search for its bones, every 5 s, can fall on the update that finds it lying still; a hold of a few seconds seldom shows whether that stops them.
 wait 14
+expect bonesago mynpc <= 600
+wait 15
+expect bonesago mynpc <= 600
+wait 15
+expect bonesago mynpc <= 600
+wait 16
 expect bonesago mynpc <= 600
 log REQUIRE held right npc
 log CHECK game alive
+# The next script finds the hand empty.
+log DO release right
 wait 3
 log done
 stop

@@ -159,12 +159,22 @@ for ($i = 0; $i -lt $batch.Count; $i++) {
                         '--x', '200', '--y', '0', '--max-runtime', $MaxRuntime)
     $null = $actor.Handle
 
-    $running += [pscustomobject]@{ Pair = $pair; Watcher = $watcher; Actor = $actor }
+    # A pair can have a third player beside its two, who only looks on: <pair>-third.txt.
+    $third = $null
+    if (Test-Path (Join-Path $release "scripts\$pair-third.txt")) {
+        $third = Start-Process -FilePath $bot -WorkingDirectory $release -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $release "logs\parallel-$pair-third.log") `
+            -ArgumentList @("scripts\$pair-third.txt", '--server', $Server, '--name', "T-$pair", '--worldspace', $ws,
+                            '--x', '400', '--y', '0', '--max-runtime', $MaxRuntime)
+        $null = $third.Handle
+    }
+
+    $running += [pscustomobject]@{ Pair = $pair; Watcher = $watcher; Actor = $actor; Third = $third }
     Write-Host "started $pair in worldspace $ws" -ForegroundColor DarkGray
 }
 
 foreach ($entry in $running) {
-    foreach ($half in @(@{ N = 'actor'; P = $entry.Actor }, @{ N = 'watcher'; P = $entry.Watcher })) {
+    foreach ($half in @(@{ N = 'actor'; P = $entry.Actor }, @{ N = 'watcher'; P = $entry.Watcher }, @{ N = 'third'; P = $entry.Third })) {
+        if (-not $half.P) { continue }
         if (-not $half.P.WaitForExit(($MaxRuntime + 120) * 1000)) {
             Write-Host "$($entry.Pair) $($half.N) never finished" -ForegroundColor Red
             Stop-Process -Id $half.P.Id -Force -ErrorAction SilentlyContinue

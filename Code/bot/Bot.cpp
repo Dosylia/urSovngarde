@@ -5033,12 +5033,16 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
 
     if (what == "bonesago")
     {
-        // bonesago <who> <op> <ms>: how long ago the actor's owner last sent its bones.
+        // bonesago <who> <op> <ms>: how long ago the server last sent the actor's bones.
+        // bonesago <who> never: the actor is known and its bones never came.
         uint32_t id = 0;
         float wanted = 0.f;
-        if (!parseId(1, id) || acArgs.size() < 4 || !ParseFloat(acArgs[3], wanted))
+        const bool cNever = acArgs.size() == 3 && acArgs[2] == "never";
+        if (!parseId(1, id) || (!cNever && (acArgs.size() < 4 || !ParseFloat(acArgs[3], wanted))))
             return std::nullopt;
         const KnownActor* pActor = id != kNoId ? findActor(id) : nullptr;
+        if (cNever && pActor && pActor->BonesAt == Clock::time_point{})
+            return true;
         if (!pActor || pActor->BonesAt == Clock::time_point{})
         {
             aOutWhy = pActor ? fmt::format("{:X}: no bones ever came", id) : std::string("no such actor known");
@@ -5046,6 +5050,8 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
         }
         const float cAgo = static_cast<float>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - pActor->BonesAt).count());
         aOutWhy = fmt::format("{:X}: bones last came {:.0f} ms ago", id, cAgo);
+        if (cNever)
+            return false;
         const std::string& op = acArgs[2];
         if (op == ">=") return cAgo >= wanted;
         if (op == "<=") return cAgo <= wanted;

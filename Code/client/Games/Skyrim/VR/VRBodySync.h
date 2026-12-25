@@ -120,6 +120,13 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept;
  * @return False, leaving the pose empty, when it has no humanoid skeleton.
  */
 bool CaptureHeldPose(Actor* apActor, VRPose& aOutPose) noexcept;
+/**
+ * Check whether an actor a hand moves has a human's bones, which are the only ones a pose can hold; a horse, a wolf or a spider has none.
+ *
+ * @param apActor The actor.
+ * @return False when it has none, or no 3D now.
+ */
+bool HasHumanoidSkeleton(Actor* apActor) noexcept;
 //! How long after a hand lets go of a living NPC its bones are still sent, while the body goes back to its animation.
 constexpr std::chrono::milliseconds cHeldPoseAfter{1000};
 /**

@@ -174,12 +174,21 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
   The watchdog writes a small dump in every load that long, with every thread held: 8 s in the session of 2026-12-25, 1 to 15 s in others.
 - [ ] **An NPC that sits or lies down was not seen moving when a player whose game does not run it moved it (play 2026-12-25 11:30, Embry and Sigrid). Fixed, rig-tested, not seen in play.**
   Such an NPC is not taken over (`WhyHeldNpcStaysWithOwner`), as it could lose its seat, and only the game that ran an NPC sent its bones.
-  Now the holder's game sends the bones of such an NPC too, the server passes them on, and the game that runs the NPC draws them. The same goes for another player's follower, a temporary NPC, a mount and a rider.
+  Now the holder's game sends the bones of such an NPC too, the server passes them on, and the game that runs the NPC draws them. The same goes for another player's follower, a temporary NPC and a rider.
+  Not for a creature without a human's skeleton, as a pose holds a human's bones: how a hand bends it is seen only by the player holding it.
+  One that stays with its owner (a horse, or a summoned wolf) is not sent at all; the holder's log ends `left to its owner, and only this player sees the hold`.
+  One that stands (a wild wolf, a spider) is taken over as before, and the others see where it goes; the holder's log ends `asking for it, so that this side sends where it is, not how it is bent, as it has no humanoid skeleton`.
+  An NPC that gets up from its seat in the hand is taken over once it has been on its feet for 2 s, so that a copy that reads as standing for a moment does not cost it its seat (`HeldClaimRule.h`).
   The protocol is unchanged, so old and new builds can play together, but it shows only when both games and the server have the new build.
-  Tests: bot pair `heldbones` red on the server before and green; rig on FUS (2026-12-25, build v1.9.83-106-g4d887261-dirty.bc1fb4f): `live-npc-held-elsewhere` ok (Lydia standing, the bones sent by the bot) and `live-npc-held` ok. A real hand on an NPC that sits can only be checked in play.
+  Tests: bot pair `heldbones` red on the server before and green; rig on FUS (2026-12-25, build v1.9.83-106-g4d887261-dirty.bc1fb4f): `live-npc-held-elsewhere` ok (Lydia standing, the bones sent by the bot) and `live-npc-held` ok; both ok again on v1.9.83-107-gfeed5cb9-dirty.9bb123b, with the 2 s wait. A real hand on an NPC that sits can only be checked in play.
   Play check: the player who joined the other one takes a sitting NPC by the arm or the head for some seconds and moves the hand; the other player sees it move, and it stays in its seat. Then the other way round.
   In the holder's log: `HeldActor: NPC <form> (server id <id>) is held here, but it sits or lies in furniture, which a takeover could make it leave; left to its owner, which is sent its bones`.
   In the other player's log: `HeldActor: NPC <form> (server id <id>), which this game runs, is in another player's hand; showing what the hand does to it`, and after the hold `is no longer shown in another player's hand, after <ms> ms`.
+- [ ] **A dead body held still in a hand could drop for the other player (rig, 2026-12-25). An older bug, fixed, rig-tested, not seen in play.**
+  Its game stopped sending it for good when the search for its bones, every 5 s, fell on the update that found it lying still: about half the holds of a minute.
+  Rig on FUS (2026-12-25, build v1.9.83-107-gfeed5cb9-dirty.7f58647): `live-body-hold`, which holds the body for a minute, ok three times.
+  Its neighbours on dirty.fc27337, where only a log line is newer: `live-copy-carried`, `live-corpse-dragged` and `live-npc-held` ok.
+  Play check: hold a dead body still for a minute; it stays in the hand on the other player's screen.
 - [ ] **A raised corpse that crumbled in its owner's game stayed a whole body in the other one (play 2026-12-25 11:57).** Not fixed.
   The necromancer died, and 8 s later the body lost its 3D in player 1's game. Its character went to player 2's game, which still showed a body; the audit named it missing for 231 s. That the game turned it to ash is taken from how raised bodies end, not from a log line.
 - [ ] **A head cut off in one game floats in the other, over a body that keeps its own (play 2026-12-25 11:59).** Cause known, not fixed.
@@ -1871,7 +1880,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       The holding game picks the actors near the player and their bodies at the frame end (`FindHeldActors`), reads HIGGS's constraints on them right before the physics step (`ReadHoldsBeforeStep`), and asks for an NPC another game runs once a hand has held it for 300 ms.
       The claim carries the new `Held` flag of `RequestOwnershipClaim` (protocol `8e297a1c`): the server gives the NPC to the holder at once, leader or not, as it gives a dragged body.
       The holder's game then sends the NPC's bones while the hand holds it and 1 s after; the other games pose their copy from them.
-      Left with its owner, whose game is sent the bones instead (bot pair `heldbones`, 2026-12-25): a temporary NPC (the server keeps a living one with its owner), a mount, another player's follower, a flying dragon.
+      Left with its owner, whose game is sent the bones instead (bot test `heldbones`, 2026-12-25): a temporary NPC (the server keeps a living one with its owner), another player's follower.
+      Left with its owner, so only the holder sees the hold: a mount and a flying dragon, whose skeletons a pose cannot hold.
       Also an NPC seated or in bed, or on a ride (a cart's seat, a moving horse), as the leader's claim waits for those: taken over there, it would lose its seat, or the cart would stop.
       After the hold the NPC stays with the holder's game, as a body a hand moved does; the leader's game takes it back only when it finds the NPC anew (a load, the leader coming back).
       Any player in reach can take a living NPC so, in a party or not, as with bodies.

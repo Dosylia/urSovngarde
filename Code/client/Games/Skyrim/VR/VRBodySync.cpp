@@ -7516,6 +7516,77 @@ bool IsRemoteBodyGrabbedHere(Actor* apActor, const glm::vec3& acOwnerPosition) n
     return cGrabbed;
 }
 
+/** The bones of an actor a hand moves, found once and kept, and what was last sent of it. */
+struct BodyCapture
+{
+    void* pRoot = nullptr;
+    BoneNodes Nodes{};
+    std::array<void*, VRPose::kBoneCount> VTables{};
+    std::chrono::steady_clock::time_point RefreshAt{};
+    std::array<Quaternion_NetQuantize, VRPose::kUpperBoneCount> LastSent{};
+    std::chrono::steady_clock::time_point LastChangeAt{};
+    std::chrono::steady_clock::time_point TouchedAt{};
+    glm::vec3 LastPosition{};
+    std::chrono::steady_clock::time_point MovedAt{};
+    bool Placed = false;
+    bool Sent = false;
+    bool Boneless = false; // a skeleton this bone search cannot read; the root position is sent on its own
+    bool LegsFound = false;
+};
+
+/**
+ * Get what is kept of an actor a hand moves, so that its skeleton is not searched at every send.
+ * The bones are searched again every 5 s, and when its 3D or one of its bones is another one.
+ * What is kept of an actor not asked for in 30 s is dropped.
+ *
+ * @param aFormId The actor.
+ * @param apRoot Its 3D root.
+ * @param aNow The time now.
+ * @return Its entry, with its bones, or marked as having no humanoid skeleton.
+ */
+static BodyCapture& KeptBody(const uint32_t aFormId, void* apRoot, const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    static std::unordered_map<uint32_t, BodyCapture> s_bodies;
+
+    for (auto it = s_bodies.begin(); it != s_bodies.end();)
+        it = aNow - it->second.TouchedAt > std::chrono::seconds(30) ? s_bodies.erase(it) : std::next(it);
+
+    BodyCapture& capture = s_bodies[aFormId];
+    capture.TouchedAt = aNow;
+
+    bool cached = capture.pRoot == apRoot && aNow < capture.RefreshAt;
+    for (uint32_t i = 0; cached && i < VRPose::kUpperBoneCount; ++i)
+        if (capture.Nodes[i] && *static_cast<void**>(capture.Nodes[i]) != capture.VTables[i])
+            cached = false;
+    if (cached)
+        return capture;
+
+    BoneNodes nodes;
+    bool legsFound = false;
+    if (!FindBones(apRoot, nodes, &legsFound))
+    {
+        // Not a person: the bone search uses human bone names, so a Dwarven sphere, a spider or a centurion fails it.
+        // Its position can still be sent, just not how it is bent (see VRPose::NoBones).
+        capture.Nodes = BoneNodes{};
+        capture.VTables = {};
+        capture.Boneless = true;
+    }
+    else
+    {
+        capture.Nodes = nodes;
+        capture.Boneless = false;
+        capture.LegsFound = legsFound;
+        for (uint32_t i = 0; i < VRPose::kBoneCount; ++i)
+            capture.VTables[i] = nodes[i] ? *static_cast<void**>(nodes[i]) : nullptr;
+    }
+    // Only another 3D is sent afresh: a body held still that no longer counts as sent, as its bones were merely searched again, could stop being sent for good.
+    if (capture.pRoot != apRoot)
+        capture.Sent = false;
+    capture.pRoot = apRoot;
+    capture.RefreshAt = aNow + std::chrono::seconds(5);
+    return capture;
+}
+
 /**
  * Read the pose of an actor a hand moves: a dead or knocked-down body this game runs, or a living actor in one of this player's hands, whichever game runs it.
  * A body is sent while it moves and for two seconds after; a held actor while the caller says it is held.
@@ -7536,65 +7607,8 @@ bool CaptureOwnedPose(Actor* apActor, VRPose& aOutPose, const bool aHeldAlive) n
     if (!pRoot)
         return false;
 
-    // Bones are cached per body, as for the local player, so the skeleton is not searched at every send.
-    // Entries for bodies not seen for 30 seconds are dropped.
-    struct BodyCapture
-    {
-        void* pRoot = nullptr;
-        BoneNodes Nodes{};
-        std::array<void*, VRPose::kBoneCount> VTables{};
-        std::chrono::steady_clock::time_point RefreshAt{};
-        std::array<Quaternion_NetQuantize, VRPose::kUpperBoneCount> LastSent{};
-        std::chrono::steady_clock::time_point LastChangeAt{};
-        std::chrono::steady_clock::time_point TouchedAt{};
-        glm::vec3 LastPosition{};
-        std::chrono::steady_clock::time_point MovedAt{};
-        bool Placed = false;
-        bool Sent = false;
-        bool Boneless = false; // a skeleton this bone search cannot read; the root position is sent on its own
-        bool LegsFound = false;
-    };
-    static std::unordered_map<uint32_t, BodyCapture> s_bodies;
-
     const auto now = std::chrono::steady_clock::now();
-    for (auto it = s_bodies.begin(); it != s_bodies.end();)
-        it = now - it->second.TouchedAt > std::chrono::seconds(30) ? s_bodies.erase(it) : std::next(it);
-
-    BodyCapture& capture = s_bodies[apActor->formID];
-    capture.TouchedAt = now;
-
-    bool cached = capture.pRoot == pRoot && now < capture.RefreshAt;
-    for (uint32_t i = 0; cached && i < VRPose::kUpperBoneCount; ++i)
-        if (capture.Nodes[i] && *static_cast<void**>(capture.Nodes[i]) != capture.VTables[i])
-            cached = false;
-
-    if (!cached)
-    {
-        BoneNodes nodes;
-        bool legsFound = false;
-        if (!FindBones(pRoot, nodes, &legsFound))
-        {
-            // Not a person: the bone search uses human bone names, so a Dwarven sphere, a spider or a centurion fails it.
-            // Its position can still be sent, just not how it is bent (see VRPose::NoBones).
-            capture.pRoot = pRoot;
-            capture.Nodes = BoneNodes{};
-            capture.VTables = {};
-            capture.Boneless = true;
-            capture.RefreshAt = now + std::chrono::seconds(5);
-            capture.Sent = false;
-        }
-        else
-        {
-            capture.pRoot = pRoot;
-            capture.Nodes = nodes;
-            capture.Boneless = false;
-            capture.LegsFound = legsFound;
-            for (uint32_t i = 0; i < VRPose::kBoneCount; ++i)
-                capture.VTables[i] = nodes[i] ? *static_cast<void**>(nodes[i]) : nullptr;
-            capture.RefreshAt = now + std::chrono::seconds(5);
-            capture.Sent = false;
-        }
-    }
+    BodyCapture& capture = KeptBody(apActor->formID, pRoot, now);
 
     // Being moved is detected from the 3D root's displacement, not from the bones.
     // A settling corpse or an actor still playing an animation changes its bones without anyone touching it.
@@ -7723,6 +7737,18 @@ bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept
 bool CaptureHeldPose(Actor* apActor, VRPose& aOutPose) noexcept
 {
     return CaptureOwnedPose(apActor, aOutPose, true);
+}
+
+/**
+ * Check whether an actor a hand moves has a human's bones, which are the only ones a pose can hold; a horse, a wolf or a spider has none.
+ *
+ * @param apActor The actor.
+ * @return False when it has none, or no 3D now.
+ */
+bool HasHumanoidSkeleton(Actor* apActor) noexcept
+{
+    void* pRoot = apActor->GetNiNode();
+    return pRoot && !KeptBody(apActor->formID, pRoot, std::chrono::steady_clock::now()).Boneless;
 }
 
 std::chrono::milliseconds HeldByThisPlayerFor(const uint32_t aFormId) noexcept

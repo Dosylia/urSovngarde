@@ -31,6 +31,7 @@
 #include <CrashHandler.h>
 #include <unordered_set>
 #include <Copies/CopyRemovalPolicy.h>
+#include <Copies/HeldClaimRule.h>
 #include <Copies/RiderClaimRule.h>
 
 #include <Games/References.h>
@@ -5471,7 +5472,7 @@ void CharacterService::LayDownStandingBodies() noexcept
 #endif
 
 /**
- * Find why a living NPC in this player's hand stays with the game that runs it, so that only this player sees the hold.
+ * Find why a living NPC in this player's hand stays with the game that runs it.
  *
  * @param apActor The NPC, another game's.
  * @param acInterpolation Its playback of its owner's reports, with the bones its owner sends.
@@ -5494,9 +5495,13 @@ static const char* WhyHeldNpcStaysWithOwner(Actor* apActor, const InterpolationC
     return nullptr;
 }
 
+// The living NPCs of other games that this player's hands hold or just let go of, by form id; kept up to date by AskForHeldNpc.
+static std::unordered_map<uint32_t, HeldClaimRule::Hold> s_heldNpcs;
+
 /**
  * Check whether this game sends the bones of another game's NPC that this player holds or just let go of, as the NPC stays with that game.
  * One its owner's hand moves too is left to its owner's bones, and one this game may ask for is shown once it has it (AskForHeldNpc).
+ * One with no humanoid skeleton has no bones to send.
  *
  * @param apActor The NPC, another game's, in this player's hand.
  * @param acInterpolation Its playback of its owner's reports, with the bones its owner sends.
@@ -5505,15 +5510,16 @@ static const char* WhyHeldNpcStaysWithOwner(Actor* apActor, const InterpolationC
 static bool SendsBonesToOwner(Actor* apActor, const InterpolationComponent& acInterpolation) noexcept
 {
     const auto& state = apActor->actorState;
-    if (apActor->GetExtension()->IsRemotePlayer() || state.IsDeadOrDying() || state.IsBleedingOut() || state.IsInKnockRagdoll())
+    if (apActor->GetExtension()->IsRemotePlayer() || state.IsDeadOrDying() || state.IsBleedingOut() || state.IsInKnockRagdoll() || acInterpolation.InterpolatedVRPose.HasData)
         return false;
-    return !acInterpolation.InterpolatedVRPose.HasData && WhyHeldNpcStaysWithOwner(apActor, acInterpolation) != nullptr;
+    const auto it = s_heldNpcs.find(apActor->formID);
+    return it != s_heldNpcs.end() && HeldClaimRule::StaysWithOwner(it->second, std::chrono::steady_clock::now()) && VRBodySync::HasHumanoidSkeleton(apActor);
 }
 
 /**
  * Ask for a living NPC another game runs once one of this player's HIGGS hands has held it for a moment, as a body in a hand is asked for.
  * Only the game that runs an NPC sends its movement, so the others see what the hand does to it once this game runs it.
- * Once per hold, and not while it stays with its owner (WhyHeldNpcStaysWithOwner): one that gets up from its chair in the hand is asked for then.
+ * Once per hold, and not while it stays with its owner (WhyHeldNpcStaysWithOwner): one that gets up from its chair in the hand is asked for a while after (HeldClaimRule).
  *
  * @param aEntity The NPC's entity.
  * @param apActor The NPC.
@@ -5522,37 +5528,31 @@ static bool SendsBonesToOwner(Actor* apActor, const InterpolationComponent& acIn
  */
 void CharacterService::AskForHeldNpc(const entt::entity aEntity, Actor* apActor, const RemoteComponent& acRemote, const InterpolationComponent& acInterpolation) const noexcept
 {
-    // Held a third of a second, as for a body, so that a hand passing through does not ask.
-    constexpr auto cHeldBeforeAsking = 300ms;
-    // What was done about the hold going on now; a hold that ended is forgotten, so the next one asks again.
-    struct Answer
-    {
-        bool Asked = false;
-        bool SaidItStays = false;
-    };
-    static std::unordered_map<uint32_t, Answer> s_holdsNow;
-
     const auto cHeldFor = VRBodySync::HeldByThisPlayerFor(apActor->formID);
     if (cHeldFor == 0ms)
     {
-        s_holdsNow.erase(apActor->formID);
+        const auto it = s_heldNpcs.find(apActor->formID);
+        if (it == s_heldNpcs.end())
+            return;
+        // Its bones still go to its owner for a moment after the hand let go (SendsBonesToOwner).
+        if (VRBodySync::WasHeldByThisPlayerWithin(apActor->formID, VRBodySync::cHeldPoseAfter))
+            HeldClaimRule::EndHold(it->second);
+        else
+            s_heldNpcs.erase(it);
         return;
     }
-    if (cHeldFor < cHeldBeforeAsking || apActor->IsDead())
-        return;
-    Answer& answer = s_holdsNow[apActor->formID];
-    if (answer.Asked)
+    if (apActor->IsDead())
         return;
 
-    if (const char* pStaysBecause = WhyHeldNpcStaysWithOwner(apActor, acInterpolation))
-    {
-        if (!std::exchange(answer.SaidItStays, true))
-            spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here, but {}; left to its owner, {}", apActor->formID, acRemote.Id, pStaysBecause,
-                         SendsBonesToOwner(apActor, acInterpolation) ? "which is sent its bones" : "and only this player sees the hold");
+    const char* pStaysBecause = WhyHeldNpcStaysWithOwner(apActor, acInterpolation);
+    const HeldClaimRule::Step cStep = HeldClaimRule::NextStep(s_heldNpcs[apActor->formID], std::chrono::steady_clock::now(), cHeldFor, pStaysBecause != nullptr);
+    if (cStep == HeldClaimRule::Step::SayItStays)
+        spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here, but {}; left to its owner, {}", apActor->formID, acRemote.Id, pStaysBecause,
+                     SendsBonesToOwner(apActor, acInterpolation) ? "which is sent its bones" : "and only this player sees the hold");
+    if (cStep != HeldClaimRule::Step::Ask)
         return;
-    }
-    answer.Asked = true;
-    spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here; asking for it, so that this side sends its bones", apActor->formID, acRemote.Id);
+    spdlog::info("HeldActor: NPC {:X} (server id {:X}) is held here; asking for it, so that this side sends {}", apActor->formID, acRemote.Id,
+                 VRBodySync::HasHumanoidSkeleton(apActor) ? "its bones" : "where it is, not how it is bent, as it has no humanoid skeleton");
     if (!RequestOwnership(apActor->formID, acRemote.Id, aEntity, ClaimReason::Held))
         spdlog::info("HeldActor: NPC {:X}: not asked after all (ownership epoch {} known here)", apActor->formID, acRemote.OwnershipEpoch);
 }
