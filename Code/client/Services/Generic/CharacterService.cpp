@@ -5393,7 +5393,11 @@ void CharacterService::LayDownStandingBodies() noexcept
         if (height < cStandingHeight)
         {
             if (found != s_standing.end())
+            {
+                if (found->second.Tries > 0)
+                    spdlog::info("BodyStand: dead {:X} lies now, its pelvis {:.0f} over its feet, after {} tries", pActor->formID, height, std::min(found->second.Tries, cTries));
                 s_standing.erase(found);
+            }
             continue;
         }
         if (found == s_standing.end())
@@ -5404,10 +5408,15 @@ void CharacterService::LayDownStandingBodies() noexcept
         Standing& standing = s_standing[pActor->formID];
         const bool cStill = glm::distance(pelvis, standing.Pelvis) < cStillDistance;
         standing.Pelvis = pelvis;
-        if (!cStill || standing.Tries >= cTries)
+        if (!cStill || standing.Tries > cTries)
             continue;
 
         ++standing.Tries;
+        if (standing.Tries > cTries)
+        {
+            spdlog::warn("BodyStand: dead {:X} still stands after {} tries, its pelvis {:.0f} over its feet; left so", pActor->formID, cTries, height);
+            continue;
+        }
         const auto* pNpc = Cast<TESNPC>(pActor->baseForm);
         LayDownBody(pActor);
         spdlog::info("BodyStand: dead {:X} ({}) stands, its pelvis {:.0f} over its feet, with no ragdoll; laid down (try {})", pActor->formID,
