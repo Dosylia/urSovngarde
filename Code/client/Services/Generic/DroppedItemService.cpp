@@ -28,6 +28,7 @@
 #include <Forms/TESWorldSpace.h>
 #include <PlayerCharacter.h>
 #include <ExtraData/ExtraCount.h>
+#include <Services/SyncedObjects.h>
 
 #include <Games/Overrides.h>
 
@@ -43,7 +44,14 @@ constexpr float kLoadedRadius = 8192.f;
 
 const Vector<FormType> kItemTypes{FormType::Weapon, FormType::Armor, FormType::Ammo, FormType::Book, FormType::Ingredient, FormType::Alchemy,
                                   FormType::Misc, FormType::Key, FormType::SoulGem, FormType::Scroll, FormType::Light};
+} // namespace
 
+/**
+ * Tell whether a reference is an item lying in the world, of a kind a player can pick up.
+ *
+ * @param apRef The reference.
+ * @return True for a weapon, armour, ammunition, book, ingredient, potion, misc item, key, soul gem, scroll or light.
+ */
 bool IsItem(const TESObjectREFR* apRef) noexcept
 {
     if (!apRef || !apRef->baseForm)
@@ -53,6 +61,9 @@ bool IsItem(const TESObjectREFR* apRef) noexcept
             return true;
     return false;
 }
+
+namespace
+{
 
 float DistanceTo(const TESObjectREFR* apRef, const glm::vec3& acPosition) noexcept
 {

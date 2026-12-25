@@ -85,6 +85,7 @@ enum ClientOpcode : unsigned char
     kTradeResumeRequest,
     kRequestSceneActionDone,
     kRequestSetOwnInventory,
+    kRequestAuditReport,
     kClientOpcodeMax
 };
 
@@ -167,5 +168,6 @@ enum ServerOpcode : unsigned char
     kNotifyTradeHandOver,
     kNotifyTradeEnd,
     kNotifySceneActionDone,
+    kNotifyAuditAsk,
     kServerOpcodeMax
 };

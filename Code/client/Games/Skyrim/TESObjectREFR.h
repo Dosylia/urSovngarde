@@ -14,6 +14,7 @@
 #include <ExtraData/ExtraDataList.h>
 
 struct AnimationVariables;
+struct BipedAnim;
 struct TESWorldSpace;
 struct TESBoundObject;
 struct TESActorBase;
@@ -154,7 +155,13 @@ struct TESObjectREFR : TESForm
     virtual void sub_7B();
     virtual void sub_7C();
     virtual void sub_7D();
-    virtual void* sub_7E(bool aUnk);
+    /**
+     * Get what this reference's body shows, slot by slot (CommonLib's GetBiped1).
+     *
+     * @param aFirstPerson True for the player's first-person body.
+     * @return Where the game keeps the pointer; the pointer is null for a reference without a body or 3D.
+     */
+    virtual BipedAnim** GetBiped(bool aFirstPerson);
     virtual void sub_7F();
     virtual void sub_80();
     virtual void sub_81();

@@ -35,6 +35,8 @@ struct Player
     void SetUsername(String aUsername) noexcept;
     void SetMods(Vector<String> aMods) noexcept;
     [[nodiscard]] const Vector<String>& GetMods() const noexcept { return m_mods; }
+    //! The server mod ids of the plugins this player's game has, as it said when connecting.
+    [[nodiscard]] const Vector<uint16_t>& GetModIds() const noexcept { return m_modIds; }
     //! The plugins of its game that add or change NPCs (RequestNpcPlugins); empty until it says.
     void SetNpcPlugins(Vector<String> aPlugins) noexcept { m_npcPlugins = std::move(aPlugins); }
     [[nodiscard]] const Vector<String>& GetNpcPlugins() const noexcept { return m_npcPlugins; }

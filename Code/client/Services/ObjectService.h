@@ -32,6 +32,14 @@ public:
     // The leader's switch of a placed actor another plugin handed over, for every game of the party.
     void SwitchActor(uint32_t aFormId, bool aEnabled) noexcept;
 
+    /**
+     * Tell whether this game's scripts moved a door while it does not lead the party, so the door stays where they put it here.
+     *
+     * @param aFormId The door's form id.
+     * @return True for such a door.
+     */
+    [[nodiscard]] bool IsDoorMovedHere(uint32_t aFormId) const noexcept { return m_doorsMovedHere.contains(aFormId); }
+
 private:
     void OnDisconnected(const DisconnectedEvent&) noexcept;
     void OnCellChange(const CellChangeEvent&) noexcept;

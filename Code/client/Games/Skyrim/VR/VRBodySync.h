@@ -172,8 +172,14 @@ void EndWeaponTouch() noexcept;
 
 //! TEMPORARY: a pose as it arrives for a remote player's copy, for the PoseFlipDiag line (a copy flipping between two poses).
 void NoteReceivedPose(uint32_t aFormId, uint64_t aTick, const VRPose& acPose) noexcept;
-//! A pose without data clears the actor's pose.
-void SetRemotePose(Actor* apActor, const VRPose& acPose) noexcept;
+/**
+ * Give a copy the pose its owner had, drawn at each frame end until the next one; a pose without data clears it.
+ *
+ * @param apActor The copy.
+ * @param acPose The pose.
+ * @param aShownTick The moment of its owner's game the pose is of, on the server's clock.
+ */
+void SetRemotePose(Actor* apActor, const VRPose& acPose, double aShownTick) noexcept;
 void ClearRemotePose(uint32_t aFormId) noexcept;
 
 //! Where this player's held spell goes now, in the game's angles.

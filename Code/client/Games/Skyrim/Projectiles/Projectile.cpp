@@ -12,6 +12,7 @@
 #include <Helpers/PatchCheck.h>
 #include <Games/Skyrim/VR/VRBodySync.h>
 #include <PlayerCharacter.h>
+#include <Audit/ImpactAudit.h>
 #include <atomic>
 
 TP_THIS_FUNCTION(TLaunch, BSPointerHandle<Projectile>*, BSPointerHandle<Projectile>, Projectile::LaunchData& arData);
@@ -346,6 +347,71 @@ static void SwapHandAimCalls(const HandAimCalls& acCalls) noexcept
 }
 #endif
 
+#ifdef SKYRIMVR
+// Returned as a pointer: whatever the game leaves in RAX is passed back to its caller.
+TP_THIS_FUNCTION(TAddImpact, void*, Projectile, TESObjectREFR* apHit, const NiPoint3& acWhere, const NiPoint3& acVelocity, void* apCollidable, int32_t aShape, uint32_t aFlags);
+static TAddImpact* RealAddImpact = nullptr;
+
+//! The base Projectile::AddImpact (SE 43012); every projectile kind's own impact ends in it.
+constexpr uint32_t kAddImpactId = 43012;
+//! Where the collision filter sits in Havok's collidable.
+constexpr size_t kCollidableFilterOffset = 0x2C;
+//! The collision layer, in the filter's low seven bits.
+constexpr uint32_t kLayerMask = 0x7F;
+
+/**
+ * Read the collision layer of what a projectile hit.
+ *
+ * @param apCollidable Havok's collidable hit, or null.
+ * @return The layer; 0 when there is no collidable, or its filter cannot be read.
+ */
+static uint32_t LayerOf(const void* apCollidable) noexcept
+{
+    const auto* pFilter = apCollidable ? static_cast<const uint8_t*>(apCollidable) + kCollidableFilterOffset : nullptr;
+    if (!pFilter || !ReadableMemory::IsReadable(pFilter, sizeof(uint32_t)))
+        return 0;
+    return *reinterpret_cast<const uint32_t*>(pFilter) & kLayerMask;
+}
+
+/**
+ * Tell the sync audit where a projectile hit, then let the game make the impact.
+ * The game may call it off the main thread, so the audit only copies what it needs under its lock.
+ *
+ * @param apThis The projectile.
+ * @param apHit The reference hit, or null for the ground.
+ * @param acWhere The impact point.
+ * @param acVelocity The projectile's velocity.
+ * @param apCollidable Havok's collidable hit, or null.
+ * @param aShape The game's own sixth argument, passed on.
+ * @param aFlags The game's own seventh argument, passed on.
+ * @return What the game's impact returns.
+ */
+static void* TP_MAKE_THISCALL(HookAddImpact, Projectile, TESObjectREFR* apHit, const NiPoint3& acWhere, const NiPoint3& acVelocity, void* apCollidable, int32_t aShape,
+                             uint32_t aFlags)
+{
+    ImpactAudit::NoteLanded(apThis, apThis->baseForm, apHit ? apHit->formID : 0, acWhere, LayerOf(apCollidable));
+    return TiltedPhoques::ThisCall(RealAddImpact, apThis, apHit, acWhere, acVelocity, apCollidable, aShape, aFlags);
+}
+
+/**
+ * Hook where projectiles hit, for the sync audit, unless the function is not the expected one.
+ */
+static void HookImpacts() noexcept
+{
+    const VersionDbPtr<uint8_t> addImpact(kAddImpactId);
+    uint8_t* pFunction = addImpact.Get();
+    // mov r11, rsp; push rbp, rsi, rdi, r12, r13, r14, r15.
+    if (!PatchCheck::Is(pFunction, {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57}))
+    {
+        spdlog::warn("Projectile: {} is not the impact function ({}); the sync audit will not see where projectiles land", fmt::ptr(pFunction), PatchCheck::Bytes(pFunction, 14));
+        return;
+    }
+    RealAddImpact = reinterpret_cast<TAddImpact*>(pFunction);
+    TP_HOOK(&RealAddImpact, HookAddImpact);
+    ImpactAudit::NoteHooked();
+}
+#endif
+
 /**
  * Give another player's copy its owner's held-spell aim, on VR and on flat, by swapping the game's calls to the actor's aim in the flame's and the beam's updates.
  * On VR the calls that turn this player's own spell to its hand are swapped too, so its aim travels with its pose.
@@ -464,6 +530,8 @@ BSPointerHandle<Projectile>* TP_MAKE_THISCALL(HookLaunch, BSPointerHandle<Projec
     TP_ASSERT(pProjectile, "No projectile found.");
 
     Event.Power = pProjectile->fPower;
+    // A copy the mod has no extension for (most creatures) can launch here too; its impact says so, and the server names it.
+    ImpactAudit::NoteLaunched(pProjectile, pProjectile->baseForm, Event.ShooterID, Event.Origin, true);
 
     // Projectiles can launch before the World exists (main menu scene).
     if (entt::locator<World>::has_value())
@@ -482,6 +550,9 @@ static TiltedPhoques::Initializer s_projectileHooks(
         TP_HOOK(&RealLaunch, HookLaunch);
 
         HookHeldSpellAim();
+#ifdef SKYRIMVR
+        HookImpacts();
+#endif
 
         // A null projectile handle read from the stack here crashes the game; the stub re-reads it and returns false.
         // SE 33672 / VR 0x554980 reads it at +0x397 ([rsp+0x58], 0x158 frame); AE 34452 at +0x374 ([rsp+0x50], 0x138 frame).

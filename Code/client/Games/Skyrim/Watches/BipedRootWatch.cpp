@@ -7,6 +7,7 @@
 #include <Games/Skyrim/NetImmerse/NiLayout.h>
 #include <Games/References.h>
 #include <Copies/RecentModelChanges.h>
+#include <Games/Skyrim/Misc/BipedAnim.h>
 #include <Helpers/GuardedRead.h>
 #include <Helpers/ModuleImage.h>
 #include <Helpers/PatchCheck.h>
@@ -33,11 +34,11 @@ constexpr uintptr_t kRemoveObject = 0x1D6690;
 // Its first bytes, as the game has them.
 constexpr std::initializer_list<uint8_t> kRemoveObjectStart = {0x44, 0x89, 0x4C, 0x24, 0x20, 0x44, 0x88, 0x44, 0x24, 0x18, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54};
 // BipedAnim's fields (CommonLibVR-NG): the actor's 3D root, and the actor's handle.
-constexpr size_t kRootOffset = 0x8;
+constexpr size_t kRootOffset = offsetof(BipedAnim, pRoot);
 constexpr size_t kActorHandleOffset = 0x2770;
 // A part's fields (BIPOBJECT): its item, and its 3D.
-constexpr size_t kPartItemOffset = 0x0;
-constexpr size_t kPartModelOffset = 0x20;
+constexpr size_t kPartItemOffset = offsetof(BipedAnim::Part, pItem);
+constexpr size_t kPartModelOffset = offsetof(BipedAnim::Part, pShown3D);
 // TESObjectWEAP::weaponData.animationType, the byte the game's part removal reads.
 constexpr size_t kWeaponTypeOffset = 0x19D;
 // Where a type information record names its own place, as an offset from the image's start.

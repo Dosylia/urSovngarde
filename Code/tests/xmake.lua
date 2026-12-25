@@ -22,6 +22,11 @@ target("TPTests")
     add_files("../server/HourMove.cpp")
     -- When a copy differs from its owner's game (DriftRules): plain values in and out.
     add_files("../server/DriftRules.cpp")
+    -- The sync audit's book, event matching and rules: plain values in and out.
+    add_files("../server/AuditLedger.cpp")
+    add_files("../server/AuditEvents.cpp")
+    add_files("../server/AuditRules.cpp")
+    add_files("../server/AuditHits.cpp")
     -- The server's trade rules.
     add_files("../server/TradeBook.cpp")
     -- This game's escrow of a trade's exchange.

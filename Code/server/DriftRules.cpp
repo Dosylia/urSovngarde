@@ -89,49 +89,4 @@ std::optional<Finding> Compare(const Sample& acOwner, const Sample& acCopy, cons
         finding.Kinds |= kHealth;
     return finding;
 }
-
-/**
- * Count one more comparison into a copy's streak.
- *
- * @param aStreak The streak, updated.
- * @param aDiffers Whether this comparison found a difference.
- * @return Whether a drift opened or closed with it.
- */
-Change Step(Streak& aStreak, const bool aDiffers) noexcept
-{
-    if (aDiffers)
-    {
-        aStreak.Agreeing = 0;
-        if (aStreak.Differing < kReportsToChange)
-            ++aStreak.Differing;
-        if (!aStreak.Open && aStreak.Differing >= kReportsToChange)
-        {
-            aStreak.Open = true;
-            return Change::kOpened;
-        }
-        return Change::kNone;
-    }
-
-    aStreak.Differing = 0;
-    if (aStreak.Agreeing < kReportsToChange)
-        ++aStreak.Agreeing;
-    if (aStreak.Open && aStreak.Agreeing >= kReportsToChange)
-    {
-        aStreak.Open = false;
-        return Change::kClosed;
-    }
-    return Change::kNone;
-}
-
-/**
- * Name the ways a finding differs, for the log.
- *
- * @param aKinds Kind bits.
- * @return "life", "place", "health" joined by commas; "none" for 0.
- */
-const char* DescribeKinds(const uint8_t aKinds) noexcept
-{
-    static constexpr const char* s_names[8] = {"none", "life", "place", "life, place", "health", "life, health", "place, health", "life, place, health"};
-    return s_names[aKinds & 7];
-}
 } // namespace DriftRules

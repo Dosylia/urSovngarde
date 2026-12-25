@@ -9,6 +9,7 @@
 #include <Services/CalendarService.h>
 #include <Services/SleepVoteService.h>
 #include <Services/QuestService.h>
+#include <Services/AuditService.h>
 #include <Services/ScriptService.h>
 
 #include "Game/PlayerManager.h"
@@ -39,6 +40,8 @@ struct World : entt::registry
     const CalendarService& GetCalendarService() const noexcept { return ctx().at<const CalendarService>(); }
     SleepVoteService& GetSleepVoteService() noexcept { return ctx().at<SleepVoteService>(); }
     const SleepVoteService& GetSleepVoteService() const noexcept { return ctx().at<const SleepVoteService>(); }
+    AuditService& GetAuditService() noexcept { return ctx().at<AuditService>(); }
+    const AuditService& GetAuditService() const noexcept { return ctx().at<const AuditService>(); }
     QuestService& GetQuestService() noexcept { return ctx().at<QuestService>(); }
     const QuestService& GetQuestService() const noexcept { return ctx().at<const QuestService>(); }
     PlayerManager& GetPlayerManager() noexcept { return m_playerManager; }

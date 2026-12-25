@@ -56,6 +56,22 @@ public:
     ~QuestService() = default;
 
     static bool IsNonSyncableQuest(TESQuest* apQuest);
+
+    /**
+     * Tell whether a quest is of a kind each player has for themselves: untyped and miscellaneous quests, which the server shares only when told to.
+     *
+     * @param apQuest The quest.
+     * @return True for such a quest.
+     */
+    static bool IsPlayersOwnKind(const TESQuest* apQuest) noexcept;
+
+    /**
+     * Read the civil war as this game has it: who holds each hold, and the war quest's objectives.
+     *
+     * @param aState Where it goes.
+     * @return False while nothing can be read: a load running, the main menu, the war quest not running here, a war form missing.
+     */
+    static bool ReadWar(WarState& aState) noexcept;
     static void DebugDumpQuests();
     static bool StopQuest(uint32_t aformId);
 

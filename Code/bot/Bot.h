@@ -323,6 +323,13 @@ private:
      */
     void SendWeaponDrawn(bool aDrawn) noexcept;
     void SendHealth(float aHealth) noexcept;
+    /**
+     * Send an audit report a test plants: an hour this bot's game shows, or a test event it saw now.
+     *
+     * @param acArgs "time <hour>" or "probe <hex subject>".
+     * @return True: the script goes on whatever happened.
+     */
+    bool RunAuditCommand(const std::vector<std::string>& acArgs) noexcept;
     void SendPresence() noexcept;
     void SendDeath(bool aDead) noexcept;
     //! An NPC this bot owns dies or comes back to life, as its owner's game reports it (death state and health).

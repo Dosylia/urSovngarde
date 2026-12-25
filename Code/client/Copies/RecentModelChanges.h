@@ -45,4 +45,13 @@ void Report(const uint64_t* apRegisters, size_t aRegisterCount, const uint64_t* 
  * @return Such as "equipped 1913 ms ago", or "none noted" when the ring holds none for it.
  */
 std::string DescribeNewestChange(const Actor* apActor) noexcept;
+
+/**
+ * Find when this client last moved, rebuilt, switched off or deleted one actor's 3D, as far as the ring still holds.
+ * Code that keeps pointers into an actor's 3D drops them when this moves on.
+ *
+ * @param apActor The actor.
+ * @return That change's moment in steady_clock ticks; 0 when the ring holds none.
+ */
+uint64_t NewestRebuildStamp(const Actor* apActor) noexcept;
 } // namespace RecentModelChanges

@@ -25,6 +25,7 @@
 #include <Events/DialogueEvent.h>
 #include <Games/Misc/MenuTopicManager.h>
 #include <Events/HitEvent.h>
+#include <Audit/SpeechAudit.h>
 #include <Services/ActorValueService.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
 #ifdef SKYRIMVR
@@ -1881,6 +1882,11 @@ float TP_MAKE_THISCALL(HookSpeakSoundFunction, Actor, const char* apName, uint32
         sceneId = pScene->formID;
         scenePhase = pScene->currentPhaseIndex;
     }
+
+    // The sync audit hears the lines this game starts and sends, and a copy's lines in a scene of its own; a copy's own bark is never sent, so it is not heard.
+    // Lines replayed from another game start in StartLine.
+    if (cShouldSync || (sceneId && pSpeakerExtension && pSpeakerExtension->IsRemote()))
+        SpeechAudit::NoteLine(apThis->formID, apName, SpeechAudit::kPlayed);
 
     if (cShouldSync)
         World::Get().GetRunner().Trigger(DialogueEvent(apThis->formID, apName, sceneId, scenePhase));

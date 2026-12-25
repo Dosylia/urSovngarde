@@ -13,8 +13,6 @@
 
 #include "MessageRoundTrip.h"
 
-#include <cstring>
-
 namespace
 {
 /**
@@ -111,30 +109,4 @@ TEST_CASE("reports of different moments, or without one, are not compared", "[dr
 {
     REQUIRE_FALSE(DriftRules::Compare(Alive(0.f, 0.f, 100.f, 10000), Alive(0.f, 0.f, 100.f, 12000), false));
     REQUIRE_FALSE(DriftRules::Compare(Alive(0.f, 0.f, 100.f, 0), Alive(0.f, 0.f, 100.f, 0), false));
-}
-
-TEST_CASE("a drift opens after two differing reports and closes after two agreeing ones", "[drift]")
-{
-    DriftRules::Streak streak{};
-    REQUIRE(DriftRules::Step(streak, true) == DriftRules::Change::kNone);
-    REQUIRE(DriftRules::Step(streak, true) == DriftRules::Change::kOpened);
-    REQUIRE(DriftRules::Step(streak, true) == DriftRules::Change::kNone);
-    REQUIRE(DriftRules::Step(streak, false) == DriftRules::Change::kNone);
-    REQUIRE(DriftRules::Step(streak, false) == DriftRules::Change::kClosed);
-    REQUIRE_FALSE(streak.Open);
-}
-
-TEST_CASE("one late report neither opens nor closes a drift", "[drift]")
-{
-    DriftRules::Streak streak{};
-    DriftRules::Step(streak, true);
-    REQUIRE(DriftRules::Step(streak, false) == DriftRules::Change::kNone);
-    REQUIRE(DriftRules::Step(streak, true) == DriftRules::Change::kNone);
-    REQUIRE_FALSE(streak.Open);
-}
-
-TEST_CASE("the ways a drift differs are named for the log", "[drift]")
-{
-    REQUIRE(std::strcmp(DriftRules::DescribeKinds(0), "none") == 0);
-    REQUIRE(std::strcmp(DriftRules::DescribeKinds(DriftRules::kLife | DriftRules::kHealth), "life, health") == 0);
 }

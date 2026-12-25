@@ -1,4 +1,7 @@
 #include <Services/ObjectService.h>
+#include <Services/SyncedObjects.h>
+#include <Services/AuditService.h>
+#include <AuditKinds.h>
 
 #include <World.h>
 #include <Helpers/GameScreens.h>
@@ -69,6 +72,16 @@ bool FindServerCellId(const ModSystem& aModSystem, const TESObjectREFR& acObject
 
     return true;
 }
+/**
+ * Tell the sync audit what this game did with another game's activation.
+ *
+ * @param acMessage The activation.
+ * @param aOutcome Done, refused or not shown here.
+ */
+void NoteActivationReplay(const NotifyActivate& acMessage, const int64_t aOutcome) noexcept
+{
+    AuditService::NoteEvent(AuditKinds::kActivation, AuditKinds::PackGameId(acMessage.Id.ModId, acMessage.Id.BaseId), acMessage.ActivatorId, {aOutcome});
+}
 } // namespace
 
 ObjectService::ObjectService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport)
@@ -92,14 +105,20 @@ ObjectService::ObjectService(World& aWorld, entt::dispatcher& aDispatcher, Trans
     EventDispatcherManager::Get()->activateEvent.RegisterSink(this);
 }
 
-bool IsPlayerHome(const TESObjectCELL* pCell) noexcept
+/**
+ * Tell whether a cell is a player home: its contents are not synced, unless the server says so, as chests there are the player's own storage.
+ *
+ * @param apCell The cell.
+ * @return True for a cell in the no-reset zone, but for one known exception.
+ */
+bool IsPlayerHome(const TESObjectCELL* apCell) noexcept
 {
-    if (pCell && pCell->loadedCellData && pCell->loadedCellData->encounterZone)
+    if (apCell && apCell->loadedCellData && apCell->loadedCellData->encounterZone)
     {
         // Only return true if cell has the NoResetZone encounter zone
-        if (pCell->loadedCellData->encounterZone->formID == 0xf90b1)
+        if (apCell->loadedCellData->encounterZone->formID == 0xf90b1)
         {
-            switch (pCell->formID)
+            switch (apCell->formID)
             {
             case 0xeec55: // one known exception: Sinderion's Field Lab
                 return false;
@@ -111,9 +130,11 @@ bool IsPlayerHome(const TESObjectCELL* pCell) noexcept
     return false;
 }
 
-// Find each loaded faction's containers for a jailed player's belongings and stolen items.
-// Do not sync them: each player's items must stay separate (#700).
-// Only compare the container pointers; never read through them.
+/**
+ * Find each loaded faction's containers for a jailed player's belongings and stolen items, which are never synced: each player's items stay apart (#700).
+ *
+ * @return The containers; only compared by address, never read through.
+ */
 Set<const TESObjectREFR*> GetPlayerStashContainers() noexcept
 {
     Set<const TESObjectREFR*> containers{};
@@ -137,6 +158,13 @@ Set<const TESObjectREFR*> GetPlayerStashContainers() noexcept
     return containers;
 }
 
+/**
+ * Tell whether a door or container is synced between the games.
+ *
+ * @param apObject The object.
+ * @param acPlayerStashContainers The stash containers (GetPlayerStashContainers).
+ * @return False for a stash container and the quest chests that take the player's whole inventory.
+ */
 bool ShouldSyncObject(const TESObjectREFR* apObject, const Set<const TESObjectREFR*>& acPlayerStashContainers) noexcept
 {
     if (!apObject)
@@ -421,6 +449,7 @@ void ObjectService::OnActivate(const ActivateEvent& acEvent) noexcept
     request.PreActivationOpenState = acEvent.PreActivationOpenState;
 
     m_transport.Send(request);
+    AuditService::NoteEvent(AuditKinds::kActivation, AuditKinds::PackGameId(request.Id.ModId, request.Id.BaseId), request.ActivatorId, {AuditKinds::kEventDone});
 
     if (pObject->baseForm && pObject->baseForm->formType == FormType::Door)
         spdlog::info("Door {:X} ({:X}:{:X}) activated by {:X} from state {}; sent to the players in cell {:X}:{:X}", pObject->formID, request.Id.ModId, request.Id.BaseId,
@@ -445,6 +474,7 @@ void ObjectService::OnActivateNotify(const NotifyActivate& acMessage) noexcept
     {
         spdlog::error("Failed to retrieve object to activate: {:X}:{:X} (form {:X} here), activated by server id {:X}", acMessage.Id.ModId, acMessage.Id.BaseId, cObjectId,
                       acMessage.ActivatorId);
+        NoteActivationReplay(acMessage, AuditKinds::kEventNotShownHere);
         return;
     }
 
@@ -457,6 +487,7 @@ void ObjectService::OnActivateNotify(const NotifyActivate& acMessage) noexcept
     if (!pCell || !pCell->IsAttached())
     {
         spdlog::info("Activation of {:X}, activated by server id {:X}: its cell is not loaded here; not done", pObject->formID, acMessage.ActivatorId);
+        NoteActivationReplay(acMessage, AuditKinds::kEventNotShownHere);
         return;
     }
 
@@ -477,6 +508,7 @@ void ObjectService::OnActivateNotify(const NotifyActivate& acMessage) noexcept
         if (cLocal == cRemoteAfter || cLocal == (cOpen ? TESObjectREFR::kOpening : TESObjectREFR::kClosing))
         {
             spdlog::info("Door {:X}: {} in another game (by {}); already {} here", pObject->formID, cOpen ? "opened" : "closed", cBy, static_cast<int>(cLocal));
+            NoteActivationReplay(acMessage, AuditKinds::kEventDone);
             return;
         }
 
@@ -484,12 +516,14 @@ void ObjectService::OnActivateNotify(const NotifyActivate& acMessage) noexcept
         pObject->SetOpen(cOpen);
         spdlog::info("Door {:X}: {} in another game (by {}, from state {}); set {} here from state {}{}", pObject->formID, cOpen ? "opened" : "closed", cBy,
                      static_cast<int>(cRemoteBefore), cOpen ? "open" : "closed", static_cast<int>(cLocal), cLockedHere && cOpen ? ", and unlocked: it was locked here" : "");
+        NoteActivationReplay(acMessage, AuditKinds::kEventDone);
         return;
     }
 
     if (!pActor)
     {
         spdlog::error("{}: could not find actor server id {:X} (object {:X})", __FUNCTION__, acMessage.ActivatorId, pObject->formID);
+        NoteActivationReplay(acMessage, AuditKinds::kEventNotShownHere);
         return;
     }
 
@@ -506,6 +540,7 @@ void ObjectService::OnActivateNotify(const NotifyActivate& acMessage) noexcept
             // it'll just continue to be unsynced (open remotely, closed locally and vice versa)
             spdlog::info("Door {:X}: {:X} activated it in another game from state {}, here it is in state {}{}; left as it is", pObject->formID, pActor->formID,
                          static_cast<int>(remotePreActivationState), static_cast<int>(localState), cLockedHere ? " and locked" : "");
+            NoteActivationReplay(acMessage, AuditKinds::kEventRefused);
             return;
         }
 
@@ -517,6 +552,7 @@ void ObjectService::OnActivateNotify(const NotifyActivate& acMessage) noexcept
     // unsure if these flags are the best, but these are passed with the papyrus Activate fn
     // might be an idea to have the client send the flags through NotifyActivate
     pObject->Activate(pActor, 0, nullptr, 1, 0);
+    NoteActivationReplay(acMessage, AuditKinds::kEventDone);
 }
 
 void ObjectService::OnScriptDoorEvent(const ScriptDoorEvent& acEvent) noexcept
@@ -552,6 +588,7 @@ void ObjectService::OnScriptDoorEvent(const ScriptDoorEvent& acEvent) noexcept
     request.ActivatorId = view.get<LocalComponent>(*cPlayerEntity).Id;
     request.PreActivationOpenState = acEvent.Open ? DoorState::kClosed : DoorState::kOpen;
     m_transport.Send(request);
+    AuditService::NoteEvent(AuditKinds::kActivation, AuditKinds::PackGameId(request.Id.ModId, request.Id.BaseId), request.ActivatorId, {AuditKinds::kEventDone});
 
     spdlog::info("Door {:X} ({:X}:{:X}) {} by a script here; sent to the players in cell {:X}:{:X}", pDoor->formID, request.Id.ModId, request.Id.BaseId,
                  acEvent.Open ? "opened" : "closed", request.CellId.ModId, request.CellId.BaseId);
@@ -739,6 +776,14 @@ bool IsTriggerVolume(const TESObjectREFR* apRef) noexcept
     return apRef && apRef->baseForm && static_cast<uint8_t>(apRef->baseForm->formType) == 24 && apRef->extraData.Contains(ExtraDataType::Primitive);
 }
 
+} // namespace
+
+/**
+ * Tell whether a reference is of a kind the party leader's scripts switch on and off for the whole party.
+ *
+ * @param apRef The reference.
+ * @return True for markers and other statics, activators, containers, doors, trees, plants and furniture; false for a temporary reference, the mod's and DynDOLOD's own, and a trigger box.
+ */
 bool IsSharedSwitchKind(const TESObjectREFR* apRef) noexcept
 {
     if (!apRef || !apRef->baseForm || apRef->IsTemporary() || IsOwnPluginReference(apRef->formID) || IsTriggerVolume(apRef))
@@ -758,6 +803,9 @@ bool IsSharedSwitchKind(const TESObjectREFR* apRef) noexcept
     default: return false;
     }
 }
+
+namespace
+{
 
 // An actor reaches the leader's switches only through ObjectService::SwitchActor.
 // So one arriving here was handed over by a plugin, and the game's own scripts never send one.

@@ -163,4 +163,28 @@ std::string DescribeNewestChange(const Actor* apActor) noexcept
     }
     return "none noted";
 }
+
+/**
+ * Find when this client last moved, rebuilt, switched off or deleted one actor's 3D, as far as the ring still holds.
+ * Code that keeps pointers into an actor's 3D drops them when this moves on.
+ *
+ * @param apActor The actor.
+ * @return That change's moment in steady_clock ticks; 0 when the ring holds none.
+ */
+uint64_t NewestRebuildStamp(const Actor* apActor) noexcept
+{
+    const uint32_t cWritten = s_next.load(std::memory_order_relaxed);
+    if (!apActor || cWritten == 0)
+        return 0;
+    const uint64_t cAddress = reinterpret_cast<uint64_t>(apActor);
+    const uint32_t cHeld = cWritten < kCount ? cWritten : static_cast<uint32_t>(kCount);
+    for (uint32_t i = 1; i <= cHeld; ++i)
+    {
+        const Entry& entry = s_ring[(cWritten - i) % kCount];
+        const bool cDropsThe3D = entry.What == Kind::Moved || entry.What == Kind::Rebuilt || entry.What == Kind::Disable || entry.What == Kind::Deleted;
+        if (entry.Address == cAddress && entry.FormId == apActor->formID && cDropsThe3D)
+            return entry.Stamp;
+    }
+    return 0;
+}
 } // namespace RecentModelChanges

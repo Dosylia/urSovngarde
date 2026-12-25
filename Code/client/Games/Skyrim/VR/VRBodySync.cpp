@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Games/Skyrim/VR/VRBodySync.h>
+#include <Audit/BodyAudit.h>
 #include <Games/Skyrim/VR/BodyScale.h>
 #include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
@@ -578,6 +579,8 @@ struct RemotePose
     // Not kept, so a copy's spell goes back to following its body when the owner stops sending.
     bool HasSpellAim = false;
     float SpellAim[2]{};
+    // The moment of its owner's game this pose is of, on the server's clock, for the sync audit (BodyAudit).
+    double ShownTick = 0.0;
 };
 
 std::shared_mutex s_posesLock;
@@ -799,6 +802,10 @@ struct Rig
     // TEMPORARY (PoseKeepDiag): where a frame end last left the pelvis, and which frame end that was.
     glm::vec3 PelvisLeft{};
     uint64_t PelvisLeftAt = 0;
+    // The last pose written: the moment of its owner's game it is of, whether it drives the legs, and which frame end wrote it, for the sync audit (TellAuditOfDrawnCopy).
+    double PosedTick = 0.0;
+    bool PosedLegs = false;
+    uint64_t PosedAt = 0;
 };
 
 std::unordered_map<uint32_t, Rig> s_rigs; // frame end only
@@ -4640,6 +4647,27 @@ std::optional<glm::vec3> PlaceOf(const RigBone& acBone) noexcept
 }
 
 /**
+ * Tell the sync audit where the last frame drew a player's copy, with the moment of the pose it was given then (BodyAudit::NoteCopy).
+ *
+ * @param aFormId The copy.
+ * @param acRig Its skeleton, intact, before this frame end writes it.
+ */
+void TellAuditOfDrawnCopy(const uint32_t aFormId, const Rig& acRig) noexcept
+{
+    constexpr std::array<VRPose::Bone, BodyMark::kJointCount> cBoneOfJoint{VRPose::kNeck,   VRPose::kLeftHand, VRPose::kRightHand,
+                                                                           VRPose::kPelvis, VRPose::kLeftFoot, VRPose::kRightFoot};
+    BodyMark::Frame drawn{acRig.PosedTick, {}};
+    for (size_t joint = 0; joint < cBoneOfJoint.size(); ++joint)
+    {
+        const std::optional<glm::vec3> cPlace = PlaceOf(acRig.Bones[cBoneOfJoint[joint]]);
+        if (!cPlace)
+            return;
+        drawn.Joints[joint] = *cPlace;
+    }
+    BodyAudit::NoteCopy(aFormId, drawn, acRig.PosedLegs);
+}
+
+/**
  * Keep the farther of a distance measured before and a new one.
  *
  * @param aFarthest The distance so far, in units; empty when nothing was measured.
@@ -5197,6 +5225,10 @@ void OnFrameEnd() noexcept
         const bool cPosedJustBefore = cWatchKeep && rig.PelvisLeftAt != 0 && rig.PelvisLeftAt + 1 == s_frameEndNumber;
         const bool cStillWhereLeft = cPosedJustBefore && glm::distance(OnRoot(pRoot, keptPelvis.World().translate), rig.PelvisLeft) < cLeftAloneWithin;
 
+        // The bones hold what the last frame drew of the pose the last frame end wrote, until this one writes the next.
+        if (pCount && !isBody && rig.PosedAt != 0 && rig.PosedAt + 1 == s_frameEndNumber)
+            TellAuditOfDrawnCopy(formId, rig);
+
         // TEMPORARY (LegLocalDiag): whether the walk animation still moves the legs underneath the replay, read before the pose is written.
         if (pCount && !isBody)
         {
@@ -5277,6 +5309,9 @@ void OnFrameEnd() noexcept
         const std::array<BladeExtent, 2> bladeExtents = MeasureCopyBlades(pActor, rig);
 #endif
         PoseActor(rig, pose, worldOffset);
+        rig.PosedTick = pose.ShownTick;
+        rig.PosedLegs = pose.HasLegs;
+        rig.PosedAt = s_frameEndNumber;
         if (pCount)
             ++pCount->Posed;
         // TEMPORARY (LegLocalDiag): the foot against the pelvis as this frame end leaves them, which the replay draws.
@@ -7821,7 +7856,14 @@ void NoteReceivedPose(const uint32_t aFormId, const uint64_t aTick, const VRPose
     WatchPoseSteps(aFormId, aTick, ReadingOf(acPose), nullptr, "copy", std::chrono::seconds(10));
 }
 
-void SetRemotePose(Actor* apActor, const VRPose& acPose) noexcept
+/**
+ * Give a copy the pose its owner had, drawn at each frame end until the next one; a pose without data clears it.
+ *
+ * @param apActor The copy.
+ * @param acPose The pose.
+ * @param aShownTick The moment of its owner's game the pose is of, on the server's clock.
+ */
+void SetRemotePose(Actor* apActor, const VRPose& acPose, const double aShownTick) noexcept
 {
     if (!apActor)
         return;
@@ -7880,6 +7922,7 @@ void SetRemotePose(Actor* apActor, const VRPose& acPose) noexcept
 
     std::unique_lock lock(s_posesLock);
     RemotePose& pose = s_poses[apActor->formID];
+    pose.ShownTick = aShownTick;
     pose.NoBones = acPose.NoBones;
     pose.HasLegs = acPose.NoBones ? false : acPose.HasLegs;
     if (!acPose.NoBones)

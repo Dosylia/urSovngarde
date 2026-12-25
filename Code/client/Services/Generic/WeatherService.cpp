@@ -76,7 +76,7 @@ void WeatherService::OnPartyJoinedEvent(const PartyJoinedEvent& acEvent) noexcep
         m_cachedWeatherId = pWeather->formID;
 
         // This is the map weather, should not be synced.
-        if (pWeather->formID == 0xA6858)
+        if (pWeather->formID == kMapWeatherId)
             return;
 
         RequestWeatherChange request{};
@@ -178,7 +178,7 @@ void WeatherService::RunWeatherUpdates(const double acDelta) noexcept
     }
 
     // This is the map weather, should not be synced.
-    if (pWeather->formID == 0xA6858)
+    if (pWeather->formID == kMapWeatherId)
         return;
 
     // Have to manually check each frame because there's no singular SetWeather being used in-game.

@@ -1,4 +1,7 @@
 #include <Services/DriftService.h>
+#include <Services/AuditService.h>
+
+#include <AuditKinds.h>
 
 #include <Components.h>
 #include <GameServer.h>
@@ -13,10 +16,8 @@ namespace
 {
 //! How often the copies are compared; games report every 2 s, so more often finds nothing new.
 constexpr auto cPassEvery = std::chrono::milliseconds(250);
-//! A copy not compared for this long is forgotten: its character unloaded, changed hands or is gone.
-constexpr auto cStaleAfter = std::chrono::seconds(30);
-//! How often the summary is logged.
-constexpr auto cSummaryEvery = std::chrono::minutes(1);
+//! A copy's last compared report older than this is forgotten: its character unloaded, changed hands or is gone.
+constexpr uint64_t cForgetAfterMs = 60000;
 
 /**
  * Take what a game reported of a character as a sample for the rules, with how fast it moved there.
@@ -57,38 +58,27 @@ uint64_t WatchKey(const uint32_t aCharacter, const uint32_t aPlayerId) noexcept
 }
 
 /**
- * Read the character of a watch's key.
+ * Tell whether a key is of a game.
  *
  * @param aKey The key (WatchKey).
- * @return The character's server id.
+ * @param aPlayerId The game's player id.
+ * @return True when it is that game's.
  */
-uint32_t CharacterOf(const uint64_t aKey) noexcept
+bool IsOfGame(const uint64_t aKey, const uint32_t aPlayerId) noexcept
 {
-    return static_cast<uint32_t>(aKey >> 32);
+    return static_cast<uint32_t>(aKey) == aPlayerId;
 }
 
-/**
- * Read the game of a watch's key.
- *
- * @param aKey The key (WatchKey).
- * @return The game's player id.
- */
-uint32_t PlayerOf(const uint64_t aKey) noexcept
+/** One way a copy can differ, as the drift rules and the audit name it. */
+struct DriftKind
 {
-    return static_cast<uint32_t>(aKey);
-}
+    uint16_t AuditKind;
+    uint8_t Bit;
+};
 
-/**
- * Count whole seconds since a moment.
- *
- * @param aSince The moment.
- * @param aNow Now.
- * @return The seconds.
- */
-long long SecondsSince(const std::chrono::steady_clock::time_point aSince, const std::chrono::steady_clock::time_point aNow) noexcept
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(aNow - aSince).count();
-}
+//! Life, place and health, each on its own watch.
+constexpr std::array<DriftKind, 3> cDriftKinds{DriftKind{AuditKinds::kNpcLife, DriftRules::kLife}, DriftKind{AuditKinds::kNpcPlace, DriftRules::kPlace},
+                                                DriftKind{AuditKinds::kNpcHealth, DriftRules::kHealth}};
 
 /**
  * Name how a game has a character loaded, for the log.
@@ -126,6 +116,7 @@ void DriftService::OnUpdate(const UpdateEvent&) noexcept
     if (cNow < m_nextPass)
         return;
     m_nextPass = cNow + cPassEvery;
+    const uint64_t cNowMs = AuditService::NowMs();
 
     const auto view = m_world.view<PresenceComponent, OwnerComponent>();
     for (const auto cEntity : view)
@@ -135,7 +126,7 @@ void DriftService::OnUpdate(const UpdateEvent&) noexcept
             continue;
         const uint32_t cCharacter = World::ToInteger(cEntity);
         const uint32_t cOwnerId = pOwner->GetId();
-        EndWatchOfNewOwner(cCharacter, cOwnerId, cNow);
+        EndWatchOfNewOwner(cCharacter, cOwnerId, cNowMs);
 
         const auto& seenBy = view.get<PresenceComponent>(cEntity).SeenBy;
         const auto cOwnerIt = std::find_if(seenBy.begin(), seenBy.end(), [cOwnerId](const PresenceComponent::Seen& acSeen) { return acSeen.PlayerId == cOwnerId; });
@@ -146,185 +137,90 @@ void DriftService::OnUpdate(const UpdateEvent&) noexcept
         for (const PresenceComponent::Seen& acSeen : seenBy)
         {
             if (acSeen.PlayerId != cOwnerId && acSeen.Kind != ActorPresenceKind::Own && Comparable(acSeen, cNow))
-                CompareCopy(cCharacter, cOwnerSample, cOwnerId, CopyReport{acSeen.PlayerId, acSeen.Kind, ToSample(acSeen)}, cNow);
+                CompareCopy(cCharacter, cOwnerSample, cOwnerId, CopyReport{acSeen.PlayerId, acSeen.Kind, ToSample(acSeen)}, cNowMs);
         }
     }
 
-    ForgetStaleWatches(cNow);
-    LogSummaryWhenDue(cNow);
+    // The audit forgets the watches themselves; only which report was compared is kept here.
+    for (auto it = m_lastTicks.begin(); it != m_lastTicks.end();)
+        it = it->second + cForgetAfterMs < cNowMs ? m_lastTicks.erase(it) : std::next(it);
 }
 
 /**
- * Forget a departing player's copies, saying which still differed.
+ * Forget a departing player's reports compared.
  *
  * @param acEvent The player who disconnected.
  */
 void DriftService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) noexcept
 {
     const uint32_t cPlayerId = acEvent.pPlayer->GetId();
-    const auto cNow = std::chrono::steady_clock::now();
-    for (auto it = m_watches.begin(); it != m_watches.end();)
-    {
-        if (PlayerOf(it->first) != cPlayerId)
-        {
-            ++it;
-            continue;
-        }
-        if (it->second.Streak.Open)
-            spdlog::info("Drift: {} in {}'s game: still differed when they left, after {} s ({})", NameCharacter(CharacterOf(it->first)), NamePlayer(cPlayerId),
-                         SecondsSince(it->second.OpenedAt, cNow), DriftRules::DescribeKinds(it->second.KindsWhileOpen));
-        it = m_watches.erase(it);
-    }
+    for (auto it = m_lastTicks.begin(); it != m_lastTicks.end();)
+        it = IsOfGame(it->first, cPlayerId) ? m_lastTicks.erase(it) : std::next(it);
 }
 
 /**
- * Forget the watch of a game that now owns the character it had a copy of, saying whether it still differed.
+ * Forget the watches of a game that now owns the character it had a copy of, saying whether they still differed.
  *
  * @param aCharacter The character's server id.
  * @param aOwnerId Its owner's player id now.
- * @param aNow Now.
+ * @param aNowMs Now, on the server's clock.
  */
-void DriftService::EndWatchOfNewOwner(const uint32_t aCharacter, const uint32_t aOwnerId, const std::chrono::steady_clock::time_point aNow) noexcept
+void DriftService::EndWatchOfNewOwner(const uint32_t aCharacter, const uint32_t aOwnerId, const uint64_t aNowMs) noexcept
 {
-    const auto cIt = m_watches.find(WatchKey(aCharacter, aOwnerId));
-    if (cIt == m_watches.end())
+    if (m_lastTicks.erase(WatchKey(aCharacter, aOwnerId)) == 0)
         return;
-    if (cIt->second.Streak.Open)
-        spdlog::info("Drift: {} was handed to {}'s game while its copy there still differed, after {} s ({})", NameCharacter(aCharacter), NamePlayer(aOwnerId),
-                     SecondsSince(cIt->second.OpenedAt, aNow), DriftRules::DescribeKinds(cIt->second.KindsWhileOpen));
-    m_watches.erase(cIt);
+    AuditService& audit = m_world.GetAuditService();
+    for (const DriftKind& acKind : cDriftKinds)
+        audit.LogForgotten(audit.Book().Forget(acKind.AuditKind, aCharacter, aOwnerId, aNowMs), "handed to that game while its copy there still differed");
 }
 
 /**
- * Compare one game's copy with the owner's game, and log a drift that opens or closes.
+ * Compare one game's copy with the owner's game, and count each way it differs on its own watch.
  *
  * @param aCharacter The character's server id.
  * @param acOwner What the owner's game shows, with its speed.
  * @param aOwnerId The owner's player id.
  * @param acCopy The other game's report.
- * @param aNow Now.
+ * @param aNowMs Now, on the server's clock.
  */
-void DriftService::CompareCopy(const uint32_t aCharacter, const DriftRules::Sample& acOwner, const uint32_t aOwnerId, const CopyReport& acCopy,
-                               const std::chrono::steady_clock::time_point aNow) noexcept
+void DriftService::CompareCopy(const uint32_t aCharacter, const DriftRules::Sample& acOwner, const uint32_t aOwnerId, const CopyReport& acCopy, const uint64_t aNowMs) noexcept
 {
     const uint64_t cKey = WatchKey(aCharacter, acCopy.PlayerId);
-    auto found = m_watches.find(cKey);
     // Each report is counted once: the server passes more often than games report.
-    if (found != m_watches.end() && found->second.LastTick == acCopy.Sample.Tick)
+    const auto cLast = m_lastTicks.find(cKey);
+    if (cLast != m_lastTicks.end() && cLast->second == acCopy.Sample.Tick)
         return;
-    const auto cFinding = DriftRules::Compare(acOwner, acCopy.Sample, found != m_watches.end() && found->second.Streak.Open);
-    if (!cFinding)
+    // An open difference ends only well inside the limits, so each way is judged with its own watch's margin.
+    const auto cWhileAgreeing = DriftRules::Compare(acOwner, acCopy.Sample, false);
+    const auto cWhileOpen = DriftRules::Compare(acOwner, acCopy.Sample, true);
+    if (!cWhileAgreeing || !cWhileOpen)
         return;
+    m_lastTicks[cKey] = acCopy.Sample.Tick;
 
-    Watch& watch = found != m_watches.end() ? found.value() : m_watches[cKey];
-    watch.LastTick = acCopy.Sample.Tick;
-    watch.LastCompared = aNow;
-    ++m_minute.Comparisons;
-    m_minute.Characters.insert(aCharacter);
-
-    if (watch.Streak.Open)
+    AuditService& audit = m_world.GetAuditService();
+    for (const DriftKind& acKind : cDriftKinds)
     {
-        watch.KindsWhileOpen |= cFinding->Kinds;
-        watch.FarthestWhileOpen = std::max(watch.FarthestWhileOpen, cFinding->Distance);
-    }
-
-    switch (DriftRules::Step(watch.Streak, cFinding->Kinds != 0))
-    {
-    case DriftRules::Change::kOpened:
-        ++m_minute.Opened;
-        watch.OpenedAt = aNow;
-        watch.KindsWhileOpen = cFinding->Kinds;
-        watch.FarthestWhileOpen = cFinding->Distance;
-        spdlog::info("Drift: {} differs as a {} in {}'s game from its owner {}'s: {}; {} there, {} at its owner; {:.0f} units apart ({:.0f} allowed at its speed of "
-                     "{:.0f} a second); health {:.0f}, {:.0f} at its owner",
-                     NameCharacter(aCharacter), CopyKindName(acCopy.Kind), NamePlayer(acCopy.PlayerId), NamePlayer(aOwnerId), DriftRules::DescribeKinds(cFinding->Kinds),
-                     acCopy.Sample.Dead ? "dead" : "alive", acOwner.Dead ? "dead" : "alive", cFinding->Distance, cFinding->Allowed, acOwner.Speed, acCopy.Sample.Health,
-                     acOwner.Health);
-        break;
-    case DriftRules::Change::kClosed:
-        ++m_minute.Closed;
-        spdlog::info("Drift: {} agrees again in {}'s game with its owner {}'s, after {} s; it differed in {}, at most {:.0f} units apart", NameCharacter(aCharacter),
-                     NamePlayer(acCopy.PlayerId), NamePlayer(aOwnerId), SecondsSince(watch.OpenedAt, aNow), DriftRules::DescribeKinds(watch.KindsWhileOpen),
-                     watch.FarthestWhileOpen);
-        break;
-    case DriftRules::Change::kNone: break;
+        const bool cOpen = audit.Book().OpenForMs(acKind.AuditKind, aCharacter, acCopy.PlayerId, aNowMs) != 0;
+        const DriftRules::Finding& cFinding = cOpen ? *cWhileOpen : *cWhileAgreeing;
+        const auto cVerdict = (cFinding.Kinds & acKind.Bit) != 0 ? AuditLedger::Verdict::kDiffers : AuditLedger::Verdict::kAgrees;
+        const auto cChange = audit.Book().Note(acKind.AuditKind, aCharacter, acCopy.PlayerId, cVerdict, aNowMs);
+        if (cChange != AuditLedger::Change::kNone)
+            audit.LogChange(cChange, acKind.AuditKind, aCharacter, acCopy.PlayerId, DescribeDrift(acOwner, aOwnerId, acCopy, cFinding), aNowMs);
     }
 }
 
 /**
- * Forget copies not compared for a while: the character unloaded, changed hands or is gone.
+ * Say how a copy differs from its owner's character, for the line that opens a difference.
  *
- * @param aNow Now.
+ * @param acOwner What the owner's game shows, with its speed.
+ * @param aOwnerId The owner's player id.
+ * @param acCopy The other game's report.
+ * @param acFinding What the comparison found.
+ * @return The words.
  */
-void DriftService::ForgetStaleWatches(const std::chrono::steady_clock::time_point aNow) noexcept
+std::string DriftService::DescribeDrift(const DriftRules::Sample& acOwner, const uint32_t aOwnerId, const CopyReport& acCopy, const DriftRules::Finding& acFinding) const noexcept
 {
-    for (auto it = m_watches.begin(); it != m_watches.end();)
-    {
-        if (aNow - it->second.LastCompared <= cStaleAfter)
-        {
-            ++it;
-            continue;
-        }
-        if (it->second.Streak.Open)
-            spdlog::info("Drift: {} in {}'s game: no longer compared after {} s of differing ({}); unloaded or gone", NameCharacter(CharacterOf(it->first)),
-                         NamePlayer(PlayerOf(it->first)), SecondsSince(it->second.OpenedAt, aNow), DriftRules::DescribeKinds(it->second.KindsWhileOpen));
-        it = m_watches.erase(it);
-    }
-}
-
-/**
- * Log the minute's summary, then start a new minute.
- *
- * @param aNow Now.
- */
-void DriftService::LogSummaryWhenDue(const std::chrono::steady_clock::time_point aNow) noexcept
-{
-    if (aNow < m_minuteEnds)
-        return;
-    m_minuteEnds = aNow + cSummaryEvery;
-
-    uint32_t open = 0;
-    long long longest = 0;
-    for (const auto& [cKey, cWatch] : m_watches)
-    {
-        if (!cWatch.Streak.Open)
-            continue;
-        ++open;
-        longest = std::max(longest, SecondsSince(cWatch.OpenedAt, aNow));
-    }
-    // Quiet when nobody shares a character: one player alone has nothing to compare.
-    if (m_minute.Comparisons != 0 || open != 0)
-        spdlog::info("Drift: last minute, {} comparisons of {} characters shown in two games or more; {} differ now (the longest for {} s); {} began, {} ended",
-                     m_minute.Comparisons, m_minute.Characters.size(), open, longest, m_minute.Opened, m_minute.Closed);
-    m_minute = Minute{};
-}
-
-/**
- * Name a player for the log.
- *
- * @param aPlayerId The player's id.
- * @return "player 3 'name'", or "player 3" when they have left.
- */
-std::string DriftService::NamePlayer(const uint32_t aPlayerId) const noexcept
-{
-    if (const Player* pPlayer = m_world.GetPlayerManager().GetById(aPlayerId))
-        return fmt::format("player {} '{}'", aPlayerId, pPlayer->GetUsername().c_str());
-    return fmt::format("player {}", aPlayerId);
-}
-
-/**
- * Name a character for the log, by its server id and its form.
- *
- * @param aCharacter The character's server id.
- * @return "actor 1A (form 1000A2C8E)", or "actor 1A" when it is gone.
- */
-std::string DriftService::NameCharacter(const uint32_t aCharacter) const noexcept
-{
-    const auto cEntity = static_cast<entt::entity>(aCharacter);
-    if (m_world.valid(cEntity))
-    {
-        if (const auto* pFormId = m_world.try_get<FormIdComponent>(cEntity))
-            return fmt::format("actor {:X} (form {:X})", aCharacter, pFormId->Id.LogFormat());
-    }
-    return fmt::format("actor {:X}", aCharacter);
+    return fmt::format("as a {}, {} there, {} at its owner {}; {:.0f} units apart ({:.0f} allowed at its speed of {:.0f} a second); health {:.0f}, {:.0f} at its owner",
+                       CopyKindName(acCopy.Kind), acCopy.Sample.Dead ? "dead" : "alive", acOwner.Dead ? "dead" : "alive", m_world.GetAuditService().NamePlayer(aOwnerId),
+                       acFinding.Distance, acFinding.Allowed, acOwner.Speed, acCopy.Sample.Health, acOwner.Health);
 }

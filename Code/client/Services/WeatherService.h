@@ -15,6 +15,9 @@ struct NotifyWeatherChange;
 struct WeatherService
 {
     WeatherService(World& aWorld, TransportService& aTransport, entt::dispatcher& aDispatcher);
+
+    //! The world map's own weather (Skyrim.esm), shown while the map is open: never synced.
+    static constexpr uint32_t kMapWeatherId = 0xA6858;
     ~WeatherService() noexcept = default;
 
     TP_NOCOPYMOVE(WeatherService);

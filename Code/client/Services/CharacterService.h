@@ -119,6 +119,11 @@ struct CharacterService
     void OnCharacterSpawn(const CharacterSpawnRequest& acMessage) const noexcept;
     void OnReferencesMoveRequest(const ServerReferencesMoveRequest& acMessage) const noexcept;
     void OnNotifyActionEvents(const NotifyActionEvents& acMessage) const noexcept;
+    /**
+     * Keep an action this game's actor performed, to send with its next movement, or before the actor has its animation component, in its early buffer.
+     *
+     * @param acActionEvent The action, with its moment on the server's clock.
+     */
     void OnActionEvent(const ActionEvent& acActionEvent) const noexcept;
     void OnFactionsChanges(const NotifyFactionsChanges& acEvent) const noexcept;
     void OnOwnershipTransfer(const NotifyOwnershipTransfer& acMessage) noexcept;

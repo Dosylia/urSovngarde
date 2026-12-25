@@ -638,7 +638,7 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
 
     // A VR player's arms, hands and weapons (VRBodySync::OnFrameEnd), in VR builds and on flat screens.
     // On flat only another player's copy is posed; an NPC body's pose stays unused there.
-    VRBodySync::SetRemotePose(apActor, vrPose);
+    VRBodySync::SetRemotePose(apActor, vrPose, cRenderTick);
 
     if (!apActor)
         return;

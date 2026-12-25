@@ -7,6 +7,7 @@
 #include <Events/UpdateEvent.h>
 
 #include <Services/QuestService.h>
+#include <Audit/QuestAudit.h>
 #include <Services/ImguiService.h>
 #include <Services/WarFollow.h>
 
@@ -132,6 +133,20 @@ static bool ReadWarState(const TESQuest* apQuest, WarState& aState) noexcept
     return true;
 }
 
+/**
+ * Read the civil war as this game has it: who holds each hold, and the war quest's objectives.
+ *
+ * @param aState Where it goes.
+ * @return False while nothing can be read: a load running, the main menu, the war quest not running here, a war form missing.
+ */
+bool QuestService::ReadWar(WarState& aState) noexcept
+{
+    if (!IsWarReadable())
+        return false;
+    const TESQuest* pQuest = Cast<TESQuest>(TESForm::GetById(WarState::kObjectiveQuest));
+    return pQuest && !pQuest->IsStopped() && ReadWarState(pQuest, aState);
+}
+
 void QuestService::SendWarState() noexcept
 {
     constexpr auto cCheckEvery = 2s;
@@ -143,13 +158,12 @@ void QuestService::SendWarState() noexcept
     m_nextWarCheck = cNow + cCheckEvery;
 
     auto& partyService = m_world.GetPartyService();
-    if (!partyService.IsInParty() || !partyService.IsLeader() || !m_world.GetTransport().IsConnected() || !IsWarReadable())
+    if (!partyService.IsInParty() || !partyService.IsLeader() || !m_world.GetTransport().IsConnected())
         return;
 
     // A leader not in the war yet leaves its members' war alone.
-    const TESQuest* pQuest = Cast<TESQuest>(TESForm::GetById(WarState::kObjectiveQuest));
     WarState state{};
-    if (!pQuest || pQuest->IsStopped() || !ReadWarState(pQuest, state))
+    if (!ReadWar(state))
         return;
 
     const bool cChanged = !(state == m_sentWarState);
@@ -423,7 +437,7 @@ BSTEventResult QuestService::OnEvent(const TESQuestStartStopEvent* apEvent, cons
         if (IsNonSyncableQuest(pQuest))
             return BSTEventResult::kOk;
      
-        if (pQuest->type == TESQuest::Type::None || pQuest->type == TESQuest::Type::Miscellaneous)
+        if (IsPlayersOwnKind(pQuest))
         {
             // Perhaps redundant, but necessary. We need the logging and
             // the lambda coming up is queued and runs later
@@ -461,6 +475,9 @@ BSTEventResult QuestService::OnEvent(const TESQuestStartStopEvent* apEvent, cons
 
 BSTEventResult QuestService::OnEvent(const TESQuestStageEvent* apEvent, const EventDispatcher<TESQuestStageEvent>*)
 {
+    // The sync audit hears every stage set here, a stage the party relayed too, so it can say when each game reached it.
+    QuestAudit::NoteStageSet(apEvent->formId, apEvent->stageId);
+
     if (ScopedQuestOverride::IsOverriden())
         return BSTEventResult::kOk;
 
@@ -475,7 +492,7 @@ BSTEventResult QuestService::OnEvent(const TESQuestStageEvent* apEvent, const Ev
         if (IsNonSyncableQuest(pQuest))
             return BSTEventResult::kOk;
 
-        if (pQuest->type == TESQuest::Type::None || pQuest->type == TESQuest::Type::Miscellaneous)
+        if (IsPlayersOwnKind(pQuest))
         {
             // Perhaps redundant, but necessary. We need the logging and
             // the lambda coming up is queued and runs later
@@ -911,7 +928,7 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         ApplyHeldStages(pQuest, *pHeld, pHeld->Stages.size());
     }
 
-    if (pQuest->type == TESQuest::Type::None || pQuest->type == TESQuest::Type::Miscellaneous)
+    if (IsPlayersOwnKind(pQuest))
     {
         spdlog::info(__FUNCTION__ ": receiving type none/misc quest update gameId {:X} questStage {} questStatus {} questType {} formId {:X} name {}",
                      aUpdate.Id.LogFormat(), aUpdate.Stage, aUpdate.Status,
@@ -975,6 +992,17 @@ static constexpr std::array kNonSyncableQuestIds = std::to_array<uint32_t>({
     // 0xFE014801,  // Unknown dynamic ID, kept as note, maybe lookup correct ID this game?
     0xF2593 // Skill experience quest
 });
+
+/**
+ * Tell whether a quest is of a kind each player has for themselves: untyped and miscellaneous quests, which the server shares only when told to.
+ *
+ * @param apQuest The quest.
+ * @return True for such a quest.
+ */
+bool QuestService::IsPlayersOwnKind(const TESQuest* apQuest) noexcept
+{
+    return apQuest->type == TESQuest::Type::None || apQuest->type == TESQuest::Type::Miscellaneous;
+}
 
 bool QuestService::IsNonSyncableQuest(TESQuest* apQuest)
 {

@@ -25,6 +25,7 @@
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWorldSpace.h>
 #include <NetImmerse/NiTransform.h>
+#include <Audit/FightAudit.h>
 #include <WeaponDrawEvents.h>
 
 #ifdef SKYRIMVR
@@ -53,6 +54,8 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
     if (aAnimationComponent.ForeignGraph)
     {
         // The owner's actions belong to another creature's graph (see MarkForeignGraph); nothing here fits.
+        for (const ActionEvent& acAction : actions)
+            FightAudit::NoteReplay(apActor->formID, acAction, FightAudit::kNotShownHere);
         actions.clear();
         return;
     }
@@ -70,6 +73,8 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         // The owner's actions are replayed 300 ms late, so ones recorded while it was alive still arrive after it died here.
         if (apActor->actorState.IsDead())
         {
+            if (it->Tick > aAnimationComponent.HistoryTick)
+                FightAudit::NoteReplay(apActor->formID, *it, FightAudit::kNotPlayedDead);
             aAnimationComponent.LastRanAction = *it;
             if (aAnimationComponent.ReplayCount > 0)
                 aAnimationComponent.ReplayCount--;
@@ -138,6 +143,9 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
 
         const auto result = ActorMediator::Get()->ForceAction(&actionData);
+        // The history a copy comes with is played before its weapon is drawn, and is no moment of this fight.
+        if (first.Tick > aAnimationComponent.HistoryTick)
+            FightAudit::NoteReplay(apActor->formID, first, result ? FightAudit::kPlayed : FightAudit::kRefused);
         if (result && WeaponDrawEvents::DrawsWeapon(first.EventName.c_str()))
             aAnimationComponent.LastDrawPlayedTick = first.Tick;
 

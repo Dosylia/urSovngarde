@@ -28,9 +28,6 @@ constexpr float kHealthApartShare = 0.1f;
 /** An open drift ends only inside this share of the limits, so a value hovering at a limit does not open and end it over and over. */
 constexpr float kEndInsideShare = 0.75f;
 
-/** Differences seen this many reports in a row open a drift, and as many agreeing reports end it: one late report is not a drift. */
-constexpr uint8_t kReportsToChange = 2;
-
 /** What one game shows of a character at one report. */
 struct Sample
 {
@@ -82,40 +79,4 @@ float SpeedBetween(const Sample& acBefore, const Sample& acNow) noexcept;
  * @return What differs; nothing when the reports are not one moment or a sender gave no time.
  */
 std::optional<Finding> Compare(const Sample& acOwner, const Sample& acCopy, bool aOpen) noexcept;
-
-/** A copy's run of agreeing or differing reports, and whether a drift is open. */
-struct Streak
-{
-    //! Differing reports in a row, up to kReportsToChange.
-    uint8_t Differing{};
-    //! Agreeing reports in a row, up to kReportsToChange.
-    uint8_t Agreeing{};
-    //! Whether a drift is open.
-    bool Open{};
-};
-
-/** What one more report did to a streak. */
-enum class Change : uint8_t
-{
-    kNone,
-    kOpened,
-    kClosed,
-};
-
-/**
- * Count one more comparison into a copy's streak.
- *
- * @param aStreak The streak, updated.
- * @param aDiffers Whether this comparison found a difference.
- * @return Whether a drift opened or closed with it.
- */
-Change Step(Streak& aStreak, bool aDiffers) noexcept;
-
-/**
- * Name the ways a finding differs, for the log.
- *
- * @param aKinds Kind bits.
- * @return "life", "place", "health" joined by commas; "none" for 0.
- */
-const char* DescribeKinds(uint8_t aKinds) noexcept;
 } // namespace DriftRules

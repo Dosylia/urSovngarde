@@ -15,6 +15,8 @@
 
 #include <Services/CharacterService.h>
 #include <Services/WeaponDrawRules.h>
+#include <Audit/FightAudit.h>
+#include <Audit/SpeechAudit.h>
 #include <Services/CombatService.h>
 #include <Services/QuestService.h>
 #include <Services/TransportService.h>
@@ -259,7 +261,11 @@ bool StartLine(Actor* apActor, const char* acpFile) noexcept
     constexpr uint32_t cNoSound = 0xFFFFFFFF;
     uint32_t soundHandle[3]{};
     apActor->SpeakSound(acpFile, soundHandle);
-    return soundHandle[0] != cNoSound;
+    const bool cStarted = soundHandle[0] != cNoSound;
+    // The speak hook does not see a replayed line, so the sync audit hears it here.
+    if (cStarted)
+        SpeechAudit::NoteLine(apActor->formID, acpFile, SpeechAudit::kPlayed);
+    return cStarted;
 }
 
 // Reads the load state of the actor's lip file the way the game's own dialogue does (0x14066da92).
@@ -310,6 +316,9 @@ void RunPendingLines() noexcept
         Actor* pActor = Utils::GetByServerId<Actor>(it->first);
         if (!pActor || !pActor->GetNiNode() || pActor->actorState.IsDeadOrDying() || IsLineVoicedByLocalScene(pActor, cLine.SceneId, cLine.ScenePhase))
         {
+            // A line this game's own scene voices is heard there through the speak hook.
+            if (pActor && (!pActor->GetNiNode() || pActor->actorState.IsDeadOrDying()))
+                SpeechAudit::NoteLine(pActor->formID, cLine.File.c_str(), SpeechAudit::kNotHeardHere);
             it = s_pendingLines.erase(it);
             continue;
         }
@@ -329,6 +338,7 @@ void RunPendingLines() noexcept
         else if (cWaited > cGiveUpAfter)
         {
             spdlog::warn("Dialogue: {:X} says {}; the game had not started it after {} ms, so it is dropped", pActor->formID, cLine.File.c_str(), cWaited.count());
+            SpeechAudit::NoteLine(pActor->formID, cLine.File.c_str(), SpeechAudit::kNotStarted);
             it = s_pendingLines.erase(it);
         }
         else
@@ -383,6 +393,7 @@ void RunSceneLines() noexcept
         }
 
         const PlayerCharacter* pPlayer = PlayerCharacter::Get();
+        bool said = false;
         if (pActor && pPlayer && pActor->GetNiNode() && !pActor->actorState.IsDeadOrDying())
         {
             const float cDistance = glm::distance(static_cast<glm::vec3>(pActor->position), static_cast<glm::vec3>(pPlayer->position));
@@ -392,8 +403,11 @@ void RunSceneLines() noexcept
                              std::chrono::duration_cast<std::chrono::milliseconds>(cWaited).count());
                 s_silentScenes[cLine.SceneId] = cNow;
                 SayOnCopy(pActor, it->first, cLine.File);
+                said = true;
             }
         }
+        if (pActor && !said)
+            SpeechAudit::NoteLine(pActor->formID, cLine.File.c_str(), SpeechAudit::kNotHeardHere);
         it = s_sceneLines.erase(it);
     }
 }
@@ -2746,6 +2760,11 @@ void CharacterService::OnNotifyActionEvents(const NotifyActionEvents& acMessage)
     }
 }
 
+/**
+ * Keep an action this game's actor performed, to send with its next movement, or before the actor has its animation component, in its early buffer.
+ *
+ * @param acActionEvent The action, with its moment on the server's clock.
+ */
 void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noexcept
 {
     auto view = m_world.view<LocalAnimationComponent, FormIdComponent>();
@@ -2753,6 +2772,9 @@ void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noe
 
     if (cActorEntity)
     {
+        // The sync audit follows a fight's actions: each copy in the other games must play them too.
+        // Only an actor this game runs and sends: one still buffered before its owner is known may go to another game.
+        FightAudit::NoteOwnAction(acActionEvent);
         auto& localComponent = view.get<LocalAnimationComponent>(*cActorEntity);
 
         localComponent.Append(acActionEvent);
@@ -3604,6 +3626,8 @@ void CharacterService::OnNotifyDialogue(const NotifyDialogue& acMessage) noexcep
     // The game refuses an actor too far to hear every time, so one past a cell away is not asked again.
     constexpr float cVoiceReach = 4096.f;
     const bool cWaits = !cStarted && cDistance < cVoiceReach;
+    if (!cStarted && !cWaits)
+        SpeechAudit::NoteLine(pActor->formID, acMessage.SoundFilename.c_str(), SpeechAudit::kNotHeardHere);
     if (cWaits)
         s_pendingLines[acMessage.ServerId] = PendingLine{acMessage.SoundFilename, acMessage.SceneId, acMessage.ScenePhase, std::chrono::steady_clock::now()};
 

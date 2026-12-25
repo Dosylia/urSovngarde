@@ -25,6 +25,7 @@
 #include <Services/SleepVoteService.h>
 #include <Services/HourMoveService.h>
 #include <Services/TradeService.h>
+#include <Services/AuditService.h>
 #include <Services/DriftService.h>
 
 #include <es_loader/ESLoader.h>
@@ -65,6 +66,7 @@ World::World()
     ctx().emplace<SleepVoteService>(*this, m_dispatcher);
     ctx().emplace<HourMoveService>(*this, m_dispatcher);
     ctx().emplace<TradeService>(*this, m_dispatcher);
+    ctx().emplace<AuditService>(*this, m_dispatcher);
     ctx().emplace<DriftService>(*this, m_dispatcher);
 
     ESLoader::ESLoader loader;

@@ -147,6 +147,7 @@ static constexpr VRAddressOverrideEntry kVRAddressOverrides[] = {
     { 40536u, 0x06c7630u }, // SE 39459 PlayerCharacter::RemoveWaypoint
     { 42345u, 0x072c0a0u }, // SE 41266 PlayerControls::SetEnabled
     { 42704u, 0x0743170u }, // SE 41626 Actor::UpdateDetectionState
+    { 43012u, 0x077cf50u }, // SE 43012 Projectile::AddImpact
     { 47196u, 0x07e1ac0u }, // SE 45923 combat target validity check
     { 47303u, 0x07e7e90u }, // SE 46039 Actor::HasEquippedRangedWeapon
     { 47307u, 0x07e8020u }, // SE 46043 Actor world location check

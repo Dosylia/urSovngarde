@@ -37,6 +37,8 @@
 #include <Messages/RequestTimeSkip.h>
 #include <Messages/RequestOwnershipClaim.h>
 #include <Messages/RequestActorPresence.h>
+#include <Messages/RequestAuditReport.h>
+#include "../common/AuditKinds.h"
 #include <Messages/RequestFollowerState.h>
 #include <Messages/RequestPlayerHealthUpdate.h>
 #include <Messages/MountRequest.h>
@@ -534,6 +536,38 @@ void Bot::ApplyFakeNetwork() noexcept
     pUtils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketReorder_Send, cReorder);
     pUtils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketReorder_Time, 40);
     spdlog::info("Fake network on what this bot sends: {:.0f} ms lag, {:.1f}% lost, {:.1f}% 40 ms late", cLag, cLoss, cReorder);
+}
+
+/**
+ * Send an audit report a test plants: an hour this bot's game shows, or a test event it saw now.
+ *
+ * @param acArgs "time <hour>" or "probe <hex subject>".
+ * @return True: the script goes on whatever happened.
+ */
+bool Bot::RunAuditCommand(const std::vector<std::string>& acArgs) noexcept
+{
+    RequestAuditReport report{};
+    report.SampleTick = GetClock().GetCurrentTick();
+    // Without the server's clock a probe would read as a state, and a state as of no moment.
+    if (report.SampleTick == 0)
+    {
+        spdlog::error("[script] audit: this bot has no server clock yet");
+        return true;
+    }
+    float hour = 0.f;
+    uint32_t subject = 0;
+    if (acArgs.size() >= 2 && acArgs[0] == "time" && ParseFloat(acArgs[1], hour))
+        report.Records.push_back(AuditRecord{AuditKinds::kGameTime, 0, 0, 0, {static_cast<int64_t>(std::lround(hour * 1000.f)), 0}});
+    else if (acArgs.size() >= 2 && acArgs[0] == "probe" && ParseHex(acArgs[1], subject))
+        report.Records.push_back(AuditRecord{AuditKinds::kProbe, subject, 0, report.SampleTick, {}});
+    else
+    {
+        spdlog::error("[script] audit needs 'time <hour>' or 'probe <hex subject>'");
+        return true;
+    }
+    SendMsg(report);
+    spdlog::info("[script] audit {} sent at tick {}", acArgs[0], report.SampleTick);
+    return true;
 }
 
 // The NPCs this bot runs, as a game reports what it has loaded, with whom they fight ("npc fights").
@@ -3901,6 +3935,11 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         spdlog::info("[script] clash sent against {} ({} weapon)", id, request.OtherSide ? "right" : "left");
         return true;
     }
+
+    // "audit time <hour>": this bot's game shows that hour, as a game's audit report says it (RequestAuditReport), so the server's hour check is tested.
+    // "audit probe <hex subject>": this bot saw a test event now, which no other game sees, so the server names the games that missed it.
+    if (name == "audit")
+        return RunAuditCommand(args);
 
     // "draw on|off": this character's weapon drawn or sheathed, as a client says it (DrawWeaponRequest).
     // The server keeps it for the next spawn of the character and passes a player's on to the others live.
