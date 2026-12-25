@@ -167,6 +167,8 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
   The greatsword equipped at 12:02:40 showed in player 1's hand only at 12:02:59. Every other weapon that session took under 2 s.
   Not the disk (137 MB/s read, no read over 36 ms, no error), not memory running out, not the frame rate (about 30 fps meanwhile).
   A lead only: a thread of Extended Projected Materials Framework (XPMF.dll, part of MGO) was fully busy around both stalls, but also between them.
+  313cc6c logs where every thread is when a character close by or this player's weapon has waited 5 s for its model: `SlowLoad:` and `Threads:` lines, three times a session at most (temporary).
+  Rig: no `SlowLoad` line in two games that loaded normally; the `Threads:` report, triggered by hand, took half a second and the game ran on. A real stall was not reproduced.
   Play check: when a weapon or an NPC cannot be seen for some seconds, note the time and keep the log.
 - [ ] **A loading screen over 25 s is made longer by this client's own freeze report.** Known from the logs, not changed.
   The watchdog writes a small dump in every load that long, with every thread held: 8 s in the session of 2026-12-25, 1 to 15 s in others.

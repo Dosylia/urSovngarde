@@ -1,6 +1,7 @@
 #include <Games/Skyrim/VR/VRBodySync.h>
 #include <Games/Skyrim/Watches/BoneHold.h>
 #include <Games/Skyrim/Watches/EyeBoneWatch.h>
+#include <Games/Skyrim/Watches/SlowLoadWatch.h>
 #include <Services/AuditService.h>
 #include <Services/CharacterService.h>
 #include <World.h>
@@ -107,7 +108,7 @@ int TP_MAKE_THISCALL(HookVMUpdate, GameVM, float a2)
 }
 
 /**
- * Do our work that reads many characters at once, between frames: the sync audit's report.
+ * Do our work that reads many characters at once, between frames: the sync audit's report, and the watch for models that stop loading.
  */
 static void ReadWorldBetweenFrames() noexcept
 {
@@ -117,6 +118,7 @@ static void ReadWorldBetweenFrames() noexcept
     if (!cTurn)
         return;
     World::Get().ctx().at<AuditService>().ReportBetweenFrames();
+    SlowLoadWatch::Update();
 }
 
 short TP_MAKE_THISCALL(HookMainUpdate, Main)
