@@ -64,25 +64,6 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept;
  * @param aFormId The copy.
  */
 void ForgetCorpse(uint32_t aFormId) noexcept;
-/**
- * List the names of the nodes in an actor's 3D whose name contains a part, in any case, for checks that cannot look at the screen (the rig).
- *
- * @param apActor The actor.
- * @param acpPart The part of the name to look for.
- * @param aMax The most names listed.
- * @param aCount Receives how many nodes have such a name in all.
- * @return The names, comma separated; empty when there is none.
- */
-std::string NodesNamedLike(Actor* apActor, const char* acpPart, size_t aMax, size_t& aCount) noexcept;
-/**
- * Log the local player's nodes named like an arrow (VR, first and third person) when their names, parents or hidden flags change.
- * Measurement only: where the game keeps the arrow taken from the quiver and the one on the string.
- * It walks the nodes at most every 200 ms.
- *
- * @param apPlayer The local player.
- * @param aAttackState The player's attack state, written in the line.
- */
-void LogLocalArrowNodes(PlayerCharacter* apPlayer, uint32_t aAttackState) noexcept;
 //! Measurement: the heading sent for this player against the headset's yaw and the VRIK body's facing (from the thighs).
 //! Sampled ten times a second, one `HeadingDiag:` line every 30 s.
 void NoteHeading(PlayerCharacter* apPlayer) noexcept;
@@ -188,9 +169,6 @@ void NoteSpellAim(float aZAngle, float aXAngle) noexcept;
 //! Where the held spell of another player's copy goes, if its owner sends that. From any thread.
 bool CopySpellAim(uint32_t aFormId, float& aZAngle, float& aXAngle) noexcept;
 
-//! A cheap fingerprint of the local transforms of the first nodes below an actor's 3D root; 0 when the actor has no 3D.
-//! Equal fingerprints across frames on a moving body mean its animation graph is not advancing.
-uint64_t SkeletonMotionFingerprint(Actor* apActor) noexcept;
 /**
  * Work out how far a position is from where the player is looking, to tell whether they are looking at it.
  *

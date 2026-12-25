@@ -2584,14 +2584,6 @@ void WeaponBodyTarget(const WeaponBody& acBody, const float aHavokScale, float* 
     apRotation[3] = quaternion.w;
 }
 
-// hkMotionState::transform's rotation: three hkVector4 columns.
-glm::quat BodyRotation(const uint8_t* apHavok) noexcept
-{
-    const float* pColumns = reinterpret_cast<const float*>(apHavok + kBodyTransformOffset);
-    const glm::mat3 rotation{glm::vec3{pColumns[0], pColumns[1], pColumns[2]}, glm::vec3{pColumns[4], pColumns[5], pColumns[6]}, glm::vec3{pColumns[8], pColumns[9], pColumns[10]}};
-    return glm::normalize(glm::quat_cast(rotation));
-}
-
 float DegreesBetween(const glm::quat& acA, const glm::quat& acB) noexcept
 {
     const float cosHalf = std::min(1.f, std::fabs(glm::dot(acA, acB)));
@@ -3285,24 +3277,6 @@ void FindHeldActors() noexcept
     // A look no step answered, as while the game is paused, says nothing of the holds.
     if (answered)
         NoteHolds(seen, seenCount, cNow);
-
-    // TEMPORARY: what a look with actors near costs the main thread, the slowest of every 30 s.
-    static double s_slowestMs = 0.0;
-    static size_t s_looksNear = 0;
-    static std::chrono::steady_clock::time_point s_windowStart = cNow;
-    if (candidateCount > 0)
-    {
-        s_slowestMs = std::max(s_slowestMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cNow).count());
-        ++s_looksNear;
-    }
-    if (cNow - s_windowStart >= std::chrono::seconds(30))
-    {
-        if (s_looksNear > 0)
-            spdlog::info("HeldActor: TEMPORARY the slowest of {} looks with actors near took {:.3f} ms", s_looksNear, s_slowestMs);
-        s_slowestMs = 0.0;
-        s_looksNear = 0;
-        s_windowStart = cNow;
-    }
 }
 #endif
 
@@ -4269,9 +4243,8 @@ std::vector<void*> ArrowNodesOf(void* apRoot) noexcept
     return out;
 }
 
-// The arrow model's length axis in its own frame, pointing from the nock to the head.
-// The model's origin is the arrowhead; the nock lies about 64 units back along -y (the vanilla iron arrow mesh).
-constexpr glm::vec3 kArrowForward{0.f, 1.f, 0.f};
+// The arrow model points from the nock to the head along its own +y.
+// Its origin is the arrowhead; the nock lies about 64 units back along -y (the vanilla iron arrow mesh).
 constexpr float kArrowNockDistance = 64.f;
 
 /**
@@ -4357,7 +4330,7 @@ void PlaceNockedArrows() noexcept
                 up = glm::vec3{1.f, 0.f, 0.f};
             const glm::vec3 cRight = glm::normalize(glm::cross(cForward, up));
             const glm::vec3 cUp = glm::cross(cRight, cForward);
-            // Columns are where the arrow's own x, y and z axes go: y along the shot (kArrowForward).
+            // Columns are where the arrow's own x, y and z axes go: y along the shot.
             wanted = glm::mat3(cRight, cForward, cUp);
             // The origin is the head, so it goes one arrow length ahead of the string hand and the nock lands on the string.
             wantedAt = cStringAt + cForward * (kArrowNockDistance * current.scale);
@@ -6475,42 +6448,6 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
     return moved > 0;
 }
 
-/**
- * List the names of the nodes in an actor's 3D whose name contains a part, in any case, for checks that cannot look at the screen (the rig).
- *
- * @param apActor The actor.
- * @param acpPart The part of the name to look for.
- * @param aMax The most names listed.
- * @param aCount Receives how many nodes have such a name in all.
- * @return The names, comma separated; empty when there is none.
- */
-std::string NodesNamedLike(Actor* apActor, const char* acpPart, size_t aMax, size_t& aCount) noexcept
-{
-    aCount = 0;
-    std::string out;
-    void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
-    if (!pRoot || !acpPart)
-        return out;
-    std::string part(acpPart);
-    std::transform(part.begin(), part.end(), part.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-    VisitTree(pRoot, 4096, [&](void* pObject) {
-        const char* pName = GetName(pObject);
-        if (!pName)
-            return;
-        std::string name(pName);
-        std::string lower = name;
-        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (lower.find(part) != std::string::npos)
-        {
-            if (aCount < aMax)
-                out += (out.empty() ? "" : ", ") + name;
-            ++aCount;
-        }
-    });
-    return out;
-}
-
 // The VR nodes (bow aim, arrow snap and hold) hang below PlayerWorldNode, found up from the headset node.
 void* LocalWorldNode(PlayerCharacter* apPlayer) noexcept
 {
@@ -6521,96 +6458,6 @@ void* LocalWorldNode(PlayerCharacter* apPlayer) noexcept
         if (const char* pName = GetName(pNode); pName && std::strcmp(pName, "PlayerWorldNode") == 0)
             return pNode;
     return nullptr;
-}
-
-/**
- * Log the local player's nodes named like an arrow (VR, first and third person) when their names, parents or hidden flags change.
- * Measurement only: where the game keeps the arrow taken from the quiver and the one on the string.
- * It walks the nodes at most every 200 ms.
- *
- * @param apPlayer The local player.
- * @param aAttackState The player's attack state, written in the line.
- */
-void LogLocalArrowNodes(PlayerCharacter* apPlayer, uint32_t aAttackState) noexcept
-{
-#ifdef SKYRIMVR
-    constexpr uint32_t cFlagsOffset = 0x10C; // NiAVObject::flags on VR, bit 0 hidden (as SpawnReveal)
-    constexpr size_t cMaxNodes = 8192;
-    constexpr size_t cMaxListed = 24;
-
-    static std::chrono::steady_clock::time_point s_nextWalk{};
-    static std::string s_last;
-    const auto now = std::chrono::steady_clock::now();
-    if (!apPlayer || now < s_nextWalk)
-        return;
-    s_nextWalk = now + std::chrono::milliseconds(200);
-
-    void* pWorldNode = LocalWorldNode(apPlayer);
-
-    // The first-person skeleton, from its root bone's parent, in case it does not hang below PlayerWorldNode.
-    void* pFirstPerson = nullptr;
-    {
-        void* pNode = FirstPersonHand(apPlayer, 1);
-        for (int depth = 0; pNode && depth < 32 && !pFirstPerson; ++depth, pNode = At<void*>(pNode, kParentOffset))
-            if (const char* pName = GetName(pNode); pName && std::strcmp(pName, "NPC Root [Root]") == 0)
-                pFirstPerson = At<void*>(pNode, kParentOffset);
-    }
-
-    std::array<glm::vec3, 2> hands{};
-    std::array<bool, 2> hasHand{};
-    for (size_t side = 0; side < 2; ++side)
-        if (void* pHand = FirstPersonHand(apPlayer, side))
-        {
-            hands[side] = ToGlm(At<NiTransform>(pHand, kWorldOffset).translate);
-            hasHand[side] = true;
-        }
-
-    // What decides a new line: names, parents and hidden flags. Where the nodes are is only reported.
-    std::string signature;
-    std::string details;
-    size_t count = 0;
-    // Its own walk, not VisitTree: three roots share one queue, and a node reached from two of them is listed once.
-    std::unordered_set<void*> seen;
-    std::vector<void*> queue;
-    for (void* pRoot : {pWorldNode, pFirstPerson, static_cast<void*>(apPlayer->GetNiNode())})
-        if (pRoot)
-            queue.push_back(pRoot);
-    for (size_t head = 0; head < queue.size() && head < cMaxNodes; ++head)
-    {
-        void* pObject = queue[head];
-        if (!seen.insert(pObject).second)
-            continue;
-        if (const char* pName = GetName(pObject))
-        {
-            std::string lower(pName);
-            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (lower.find("arrow") != std::string::npos && ++count <= cMaxListed)
-            {
-                void* pParent = At<void*>(pObject, kParentOffset);
-                const char* pParentName = pParent ? GetName(pParent) : nullptr;
-                const bool cHidden = (At<uint32_t>(pObject, cFlagsOffset) & 1u) != 0;
-                const NiTransform& world = At<NiTransform>(pObject, kWorldOffset);
-                const std::string cEntry = fmt::format("'{}' under '{}'{}{}", pName, pParentName ? pParentName : "none", cHidden ? " hidden" : "", world.scale < 0.01f ? " scale 0" : "");
-                signature += cEntry + ";";
-                const glm::vec3 cAt = ToGlm(world.translate);
-                details += fmt::format("{}[{}, right hand {:.0f}, left hand {:.0f}]", details.empty() ? "" : " ", cEntry, hasHand[1] ? glm::distance(cAt, hands[1]) : -1.f,
-                                       hasHand[0] ? glm::distance(cAt, hands[0]) : -1.f);
-            }
-        }
-        if (void* pNode = AsNode(pObject))
-            ForEachChild(pNode, [&queue](void* pChild) { queue.push_back(pChild); });
-    }
-
-    signature += fmt::format("world node {}, first person {}", pWorldNode != nullptr, pFirstPerson != nullptr);
-    if (signature == s_last)
-        return;
-    s_last = signature;
-    spdlog::info("ArrowDiag: local attack state {}, world node {}, first-person skeleton {}, {} node(s) named like an arrow: {}", aAttackState, pWorldNode ? "found" : "missing",
-                 pFirstPerson ? "found" : "missing", count, details.empty() ? "none" : details);
-#else
-    (void)apPlayer;
-    (void)aAttackState;
-#endif
 }
 
 // The heading the last pose capture sent: the body's facing, or the game's heading when the body was not found.
@@ -8029,30 +7876,5 @@ void ClearRemotePose(uint32_t aFormId) noexcept
 {
     std::unique_lock lock(s_posesLock);
     s_poses.erase(aFormId);
-}
-uint64_t SkeletonMotionFingerprint(Actor* apActor) noexcept
-{
-    void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
-    if (!pRoot)
-        return 0;
-
-    // The same walk the pose code uses; every NiAVObject below the root carries a local transform at kLocalOffset.
-    std::vector<void*> nodes;
-    CollectNodeDescendants(pRoot, nodes);
-
-    uint64_t hash = 1469598103934665603ull;
-    size_t hashed = 0;
-    for (void* pNode : nodes)
-    {
-        const auto* pBytes = reinterpret_cast<const uint8_t*>(&At<NiTransform>(pNode, kLocalOffset));
-        for (size_t i = 0; i < sizeof(NiTransform); ++i)
-        {
-            hash ^= pBytes[i];
-            hash *= 1099511628211ull;
-        }
-        if (++hashed >= 64)
-            break;
-    }
-    return hash;
 }
 } // namespace VRBodySync

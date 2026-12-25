@@ -26,3 +26,20 @@ inline void ReportEpochMiss(const char* apWhat, uint32_t aServerId, uint32_t aMe
     spdlog::warn("EpochMiss: dropped {} for character {:X} -- the message is epoch {} and this copy is epoch {}. {} of these since the last line.", apWhat, aServerId, aMessageEpoch, aCopyEpoch, count);
     count = 0;
 }
+
+/**
+ * Check whether a message about a character was sent under another ownership than the copy here has, and log it when it was.
+ *
+ * @param apWhat What the message is, for the log line: "an actor value change".
+ * @param aServerId The character's id on the server.
+ * @param aMessageEpoch The message's ownership epoch; 0 matches no copy.
+ * @param aCopyEpoch The ownership epoch of the copy here.
+ * @return True when the message is to be dropped.
+ */
+inline bool IsFromOtherEpoch(const char* apWhat, uint32_t aServerId, uint32_t aMessageEpoch, uint32_t aCopyEpoch) noexcept
+{
+    if (aMessageEpoch != 0 && aCopyEpoch == aMessageEpoch)
+        return false;
+    ReportEpochMiss(apWhat, aServerId, aMessageEpoch, aCopyEpoch);
+    return true;
+}

@@ -89,7 +89,7 @@ void ReviveService::OnUpdate(const UpdateEvent&) noexcept
     for (const uint32_t cPlayerId : m_downed)
     {
         float distance = -1.f;
-        const int cHand = TouchingHand(FindCopy(cPlayerId), cPlayerId == m_holdTarget, distance);
+        const int cHand = TouchingHand(Utils::FindPlayerActor(m_world, cPlayerId), cPlayerId == m_holdTarget, distance);
         if (cPlayerId == m_holdTarget)
             m_holdDistance = distance;
         if (cHand >= 0 && !touched)
@@ -213,15 +213,6 @@ void ReviveService::OnNotifyDownedState(const NotifyDownedState& acMessage) noex
     }
 }
 
-Actor* ReviveService::FindCopy(const uint32_t aPlayerId) const noexcept
-{
-    auto view = m_world.view<FormIdComponent, PlayerComponent>();
-    for (const auto cEntity : view)
-        if (view.get<PlayerComponent>(cEntity).Id == aPlayerId)
-            return Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(cEntity).Id));
-    return nullptr;
-}
-
 int ReviveService::TouchingHand(Actor* apCopy, const bool aHeld, float& aDistance) const noexcept
 {
     aDistance = -1.f;
@@ -273,7 +264,7 @@ void ReviveService::LogRevivedCopies(const std::chrono::steady_clock::time_point
         }
         const uint32_t cPlayerId = it->first;
         it = m_revivedChecks.erase(it);
-        Actor* pCopy = FindCopy(cPlayerId);
+        Actor* pCopy = Utils::FindPlayerActor(m_world, cPlayerId);
         if (!pCopy)
         {
             spdlog::info("Revive: player {} '{}' 5 s after the revive: no copy of them here", cPlayerId, NameOf(cPlayerId).c_str());

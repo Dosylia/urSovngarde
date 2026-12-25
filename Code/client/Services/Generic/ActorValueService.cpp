@@ -781,20 +781,8 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
 {
     auto view = m_world.view<FormIdComponent, RemoteComponent>();
 
-    // Separated from the epoch test so a stale epoch can be told apart from a character we simply do not have.
     const auto cActorEntity = Utils::FindById<RemoteComponent>(view, acMessage.Id);
-
-    if (cActorEntity)
-    {
-        const auto& remoteFound = view.get<RemoteComponent>(*cActorEntity);
-        if (acMessage.OwnershipEpoch == 0 || remoteFound.OwnershipEpoch != acMessage.OwnershipEpoch)
-        {
-            ReportEpochMiss("an actor value change", acMessage.Id, acMessage.OwnershipEpoch, remoteFound.OwnershipEpoch);
-            return;
-        }
-    }
-
-    if (!cActorEntity)
+    if (!cActorEntity || IsFromOtherEpoch("an actor value change", acMessage.Id, acMessage.OwnershipEpoch, view.get<RemoteComponent>(*cActorEntity).OwnershipEpoch))
         return;
 
     auto& formIdComponent = view.get<FormIdComponent>(*cActorEntity);
@@ -882,20 +870,8 @@ void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges&
 {
     auto view = m_world.view<FormIdComponent, RemoteComponent>();
 
-    // Separated from the epoch test so a stale epoch can be told apart from a character we simply do not have.
     const auto cActorEntity = Utils::FindById<RemoteComponent>(view, acMessage.Id);
-
-    if (cActorEntity)
-    {
-        const auto& remoteFound = view.get<RemoteComponent>(*cActorEntity);
-        if (acMessage.OwnershipEpoch == 0 || remoteFound.OwnershipEpoch != acMessage.OwnershipEpoch)
-        {
-            ReportEpochMiss("a health broadcast", acMessage.Id, acMessage.OwnershipEpoch, remoteFound.OwnershipEpoch);
-            return;
-        }
-    }
-
-    if (!cActorEntity)
+    if (!cActorEntity || IsFromOtherEpoch("a health broadcast", acMessage.Id, acMessage.OwnershipEpoch, view.get<RemoteComponent>(*cActorEntity).OwnershipEpoch))
         return;
 
     auto& formIdComponent = view.get<FormIdComponent>(*cActorEntity);
@@ -920,18 +896,9 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
     // A copy still waiting to be made, or for its 3D, has no form id yet or no body to kill, but it must not miss the death.
     auto view = m_world.view<RemoteComponent>();
 
-    // Separated from the epoch test so a stale epoch can be told apart from a character we simply do not have.
     const auto cActorEntity = Utils::FindById<RemoteComponent>(view, acMessage.Id);
-
-    if (cActorEntity)
-    {
-        const auto& remoteFound = view.get<RemoteComponent>(*cActorEntity);
-        if (acMessage.OwnershipEpoch == 0 || remoteFound.OwnershipEpoch != acMessage.OwnershipEpoch)
-        {
-            ReportEpochMiss("a death state change", acMessage.Id, acMessage.OwnershipEpoch, remoteFound.OwnershipEpoch);
-            return;
-        }
-    }
+    if (cActorEntity && IsFromOtherEpoch("a death state change", acMessage.Id, acMessage.OwnershipEpoch, view.get<RemoteComponent>(*cActorEntity).OwnershipEpoch))
+        return;
 
     // Every exit below logs why: "no copy here", "no actor" and "already dead here" are different bugs.
     // Rate limited; a death arrives once per actor, so this is a handful of lines per session.

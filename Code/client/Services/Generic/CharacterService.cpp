@@ -4991,10 +4991,6 @@ void CharacterService::RunLocalUpdates() const noexcept
         // Measurement: whether the heading sent for this player follows the headset or the body.
         VRBodySync::NoteHeading(pPlayer);
 
-        // Measurement: where the game keeps this player's own arrow, in the hand and on the string, and whether it is drawn.
-        if (pPlayer->actorState.IsWeaponDrawn())
-            VRBodySync::LogLocalArrowNodes(pPlayer, attackState);
-
         // Sent to the others when the arrow goes on and comes off, so their copy of this player shows it.
         static bool s_nockedSent = false;
         // Nocked from state 9 (the arrow on the string, pulled or not) until the bow is shot or put away (0).
@@ -6218,8 +6214,6 @@ void CharacterService::OnNotifyArrowNocked(const NotifyArrowNocked& acMessage) c
     if (!pBipedHolder || !*static_cast<void**>(pBipedHolder))
         return;
 #ifdef SKYRIMVR
-    size_t before = 0;
-    VRBodySync::NodesNamedLike(pActor, "arrow", 0, before);
     // An arrow going from the hand to the string, or back, is the same arrow: only how it is held changes.
     const bool cHad = VRBodySync::HasCopyArrow(pActor->formID);
     VRBodySync::ArrowHold hold{};
@@ -6235,10 +6229,4 @@ void CharacterService::OnNotifyArrowNocked(const NotifyArrowNocked& acMessage) c
 #endif
     spdlog::info("ArrowNocked: {:X} (server {:X}): arrow {}", pActor->formID, acMessage.ServerId,
                  acMessage.Nocked ? "put on the string" : acMessage.InHand ? "held in the hand" : "taken off the string");
-#ifdef SKYRIMVR
-    // TEMPORARY: which arrow nodes the copy has, until the arrow is checked in a session.
-    size_t after = 0;
-    const std::string names = VRBodySync::NodesNamedLike(pActor, "arrow", 16, after);
-    spdlog::info("ArrowNocked: {:X} has {} node(s) named like an arrow, {} before{}{}", pActor->formID, after, before, names.empty() ? "" : ": ", names);
-#endif
 }
