@@ -11,6 +11,9 @@ waitfor connected 45
 expect known me
 waitfor known other 40
 wait 3
+# The arrows take 250 in all: a character with less health goes down at the first and respawns away from the bot's aim.
+log DO papyrus Actor ModActorValue 14 s:Health f:300
+log DO papyrus Actor RestoreActorValue 14 s:Health f:10000
 infront 300
 wait 3
 
@@ -43,6 +46,10 @@ hit other -100
 wait 5
 log CHECK player dropped 100
 log CHECK logged PvP: an arrow of player \d+ took \d+ here and its shooter's number is 100
+
+log -- the player's health as it was
+log DO papyrus Actor RestoreActorValue 14 s:Health f:10000
+log DO papyrus Actor ModActorValue 14 s:Health f:-300
 log CHECK game alive
 log done
 stop

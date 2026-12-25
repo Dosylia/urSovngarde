@@ -297,6 +297,39 @@ def tool(name, body, timeout=6):
         return json.loads(r.read().decode())
 
 
+def checked_game_pid():
+    """The process of the game the checks ask, found by its DevBench port: with two games, both run as the same program.
+
+    @return Its process id, or None when nothing listens there.
+    """
+    port = DEVBENCH.split(':')[2].split('/')[0]
+    listing = subprocess.run(['netstat', '-ano', '-p', 'TCP'], capture_output=True, text=True, errors='replace').stdout
+    for line in listing.splitlines():
+        # "TCP <address>:<port> <the other end, port 0 while listening> <state, in the PC's language> <pid>"
+        fields = line.split()
+        if len(fields) >= 5 and fields[1].endswith(':' + port) and fields[2].endswith(':0'):
+            return int(fields[-1])
+    return None
+
+
+def focused_window():
+    """The window that has the keyboard focus: a key reaches a game only while the window is its own.
+
+    @return (its process id, its title); (None, '') when no window has the focus.
+    """
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    window = user32.GetForegroundWindow()
+    if not window:
+        return None, ''
+    title = ctypes.create_unicode_buffer(200)
+    user32.GetWindowTextW(window, title, 200)
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    return pid.value, title.value
+
+
 def wait_until_in_world(limit):
     """Wait until the player is loaded and no main menu or loading screen is open, as "game inworld" asks.
     Returns the seconds waited, or None when the player was not in the world within limit seconds."""
@@ -943,6 +976,28 @@ def form_of_server_id(server_id):
         elif m.group(1).upper() == wanted:
             form = m.group(2).upper()
     return form
+
+
+def remote_reference(ref):
+    """A placed reference this game shows as another game's copy, or None.
+
+    The server's answer to this game's own request for a reference it has loaded makes it a copy, and that line names no server id
+    ("Received remote actor"); a gain or a local assignment since makes it this game's own again.
+    @param ref The reference's form id, or None for a temporary actor.
+    @return The reference, or None.
+    """
+    if not ref:
+        return None
+    wanted = ref.upper()
+    remote = re.compile(r'Received remote actor, form id: %s,' % wanted)
+    own = re.compile(r'Gained ownership of actor \w+ \(form %s\)|Entity: local actor %s has server id' % (wanted, wanted))
+    found = None
+    for l in session_lines():
+        if remote.search(l):
+            found = wanted
+        elif own.search(l):
+            found = None
+    return found
 
 
 def dropped_ref(lines):
@@ -1741,7 +1796,7 @@ class Run:
                     for sid, (ref, dead, owner, at) in actors.items():
                         if owner != 'ours':
                             continue
-                        form = form_of_server_id(sid)
+                        form = form_of_server_id(sid) or remote_reference(ref)
                         if not form:
                             wrong.append('the bot\'s NPC (server id %s) has no copy here' % sid)
                             continue
@@ -2560,6 +2615,13 @@ class Run:
                     print('   (F6 pressed)', flush=True)
                 elif text.startswith('DO key '):
                     parts = text.split()
+                    pid, title = focused_window()
+                    if pid is None or pid != checked_game_pid():
+                        # The game ignores a key while another window has the focus, so whatever the key was to do does not happen.
+                        why = "the game's window does not have the focus: %s" % ("'%s' (process %d) has it" % (title, pid) if pid else 'no window has it')
+                        self.invalid.append('%s (%s)' % (text.strip(), why))
+                        print('   INVALID  %s: %s' % (text.strip(), why), flush=True)
+                        continue
                     try:
                         r = tool('input', {'action': 'down', 'device': 'keyboard', 'key': parts[2], 'maxHoldMs': int(parts[3]), 'owner': 'live-check'})
                         print('   (key %s held for %s ms: %s)' % (parts[2], parts[3], 'accepted' if r.get('accepted') else r), flush=True)

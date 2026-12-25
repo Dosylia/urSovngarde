@@ -12,6 +12,12 @@ MOST_SCRIPTS = 20
 _LOADS_AN_AREA = re.compile(r'^\s*log DO (?:load\b|console (?:coc|cow|player\.moveto)\b)', re.MULTILINE | re.IGNORECASE)
 # A script header saying the script ends with the player away from the rig's start ("It leaves the player in Helgen's keep").
 _LEAVES_THE_PLAYER_AWAY = re.compile(r'^#\s*(?:It\s+)?leaves the player (?:in|inside|on|at)\b', re.MULTILINE | re.IGNORECASE)
+# A live script line that takes the player somewhere else: a save load, console travel, or the player's Papyrus MoveTo to a placed reference.
+# A MoveTo next to the bot's copy or a few steps from the player is no trip.
+_MOVES_THE_PLAYER = re.compile(r'^\s*log DO (?:load\b|console (?:coc|cow|player\.moveto)\b|papyrus ObjectReference MoveTo 14 (?!14\b)[0-9A-F]+\b).*$', re.MULTILINE | re.IGNORECASE)
+# A move back to the rig's start at Mistwatch, where headless.ps1 up puts the player: to its marker 4AFD9, to an object that lies there
+# (the plates 92CFD and 92D04, the bottle 92CFE), or travel to its cell.
+_BACK_TO_THE_START = re.compile(r'log DO (?:(?:papyrus ObjectReference MoveTo 14|console player\.moveto) (?:4AFD9|92CFD|92CFE|92D04)\b|console cow Tamriel 34 -9\s*$)', re.IGNORECASE)
 # A script header saying the script needs a game nothing ran in before ("run this in a fresh game", "after a fresh `headless.ps1 up`").
 _NEEDS_A_FRESH_GAME = re.compile(r'^#.*\bfresh (?:game|start|`?headless\.ps1 up)', re.MULTILINE | re.IGNORECASE)
 # The verdicts a second run can tell apart from chance.
@@ -30,13 +36,17 @@ def area_loads(script):
 
 def leaves_the_player_away(script):
     """
-    Whether a live script's header says it ends with the player away from the rig's start.
-    The scripts after it look for the player there, so its session ends with it.
+    Whether a live script ends with the player away from the rig's start: its header says so, or its last move of the player is not back there.
+    A save load counts as away: up loads the save and then moves the player to the start.
+    The scripts after it look for the player at the start (a bot looks in Tamriel), so its session ends with it.
 
     @param script The script's text.
     @return True when it leaves the player away.
     """
-    return bool(_LEAVES_THE_PLAYER_AWAY.search(script))
+    if _LEAVES_THE_PLAYER_AWAY.search(script):
+        return True
+    moves = _MOVES_THE_PLAYER.findall(script)
+    return bool(moves) and not _BACK_TO_THE_START.search(moves[-1])
 
 
 def needs_a_fresh_game(script):
