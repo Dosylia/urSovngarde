@@ -6,6 +6,7 @@
 #include <Copies/EpochMiss.h>
 #include <Helpers/PerfScope.h>
 #include <Copies/RecentModelChanges.h>
+#include <ModCompat/BodyCoverItem.h>
 
 #include <Messages/RequestObjectInventoryChanges.h>
 #include <Messages/NotifyObjectInventoryChanges.h>
@@ -239,6 +240,9 @@ void InventoryService::OnNotifyInventoryChanges(const NotifyInventoryChanges& ac
             return;
         }
         if (IsMyFollower(pActor, acMessage.ServerId, "an inventory change"))
+            return;
+        // This game's own mod gives a copy its cover item and takes it away, so the owner's change of it would only undo that.
+        if (pActor->GetExtension()->IsRemote() && BodyCoverItem::Is(TESForm::GetById(World::Get().GetModSystem().GetGameId(acMessage.Item.BaseId))))
             return;
 
         ScopedInventoryOverride _;
