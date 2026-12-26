@@ -84,6 +84,16 @@ public:
     bool Add(const Key& acKey, uint32_t aGame, uint64_t aTick, const std::vector<uint32_t>& acShouldSee, int64_t aOutcome = 1, const std::vector<int64_t>& acValues = {}) noexcept;
 
     /**
+     * Take a game's word that it will not see an event, given before or after another game sees it: it is then not said to have missed it.
+     *
+     * @param acKey What the event is.
+     * @param aGame The game, by player id.
+     * @param aTick When it knew, on the server's clock; it counts for an event seen up to kExcusedFor later.
+     * @return False when it was dropped: too many wait.
+     */
+    bool Excuse(const Key& acKey, uint32_t aGame, uint64_t aTick) noexcept;
+
+    /**
      * Take the events whose window has passed.
      *
      * @param aNowTick Now, on the server's clock.
@@ -110,6 +120,8 @@ public:
 
     //! The most events kept waiting: a game that floods is cut, not the server's memory.
     static constexpr size_t kMostPending = 20000;
+    //! How long after a game's word that it will not see an event the event can still come, in milliseconds: a shot flies ten seconds at most (ImpactAudit).
+    static constexpr uint64_t kExcusedFor = 15000;
 
 private:
     struct Pending
@@ -123,6 +135,23 @@ private:
         std::vector<std::vector<int64_t>> Values{};
     };
 
+    struct Excused
+    {
+        uint32_t Game{};
+        uint64_t Tick{};
+    };
+
+    /**
+     * Tell whether a game said it will not see an event.
+     *
+     * @param acEvent The event.
+     * @param aGame The game.
+     * @return True when it did, up to kExcusedFor before the event or within its window after.
+     */
+    bool IsExcused(const Pending& acEvent, uint32_t aGame) const noexcept;
+
+    //! The games that said they will not see an event, by its key.
+    std::unordered_map<Key, std::vector<Excused>, KeyHash> m_excused;
     //! The events waiting, by key, so a sighting finds its event without a walk over all of them.
     std::unordered_map<Key, std::vector<Pending>, KeyHash> m_pending;
     size_t m_waiting{};

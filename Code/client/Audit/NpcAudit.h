@@ -79,6 +79,14 @@ private:
     void AddBody(const ShownNpc& acNpc, const std::vector<ShownNpc>& acMounts, TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept;
 
     /**
+     * Add where a dead NPC's body lies, by its drawn pelvis, as its ragdoll and not its reference shows where it is; only for a humanoid.
+     *
+     * @param acNpc The dead NPC.
+     * @param aRecords The report's records.
+     */
+    void AddLyingBody(const ShownNpc& acNpc, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
+
+    /**
      * Find the horse an NPC sits on: a horse right below its pelvis, at a rider's height over it.
      * A rider standing on the saddle is too high, so it reads as on no horse.
      *
@@ -100,7 +108,7 @@ private:
     static bool IsFullyRun(Actor* apActor) noexcept;
 
     /**
-     * Add the armour an NPC wears: how many pieces, and a fingerprint of which.
+     * Add the armour an NPC wears: how many pieces, a fingerprint of which, and as many of the pieces as a record holds, so one that differs is named.
      *
      * @param acNpc The NPC.
      * @param acWorn The pieces it wears (WornArmour).

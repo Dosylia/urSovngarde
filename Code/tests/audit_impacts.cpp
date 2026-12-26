@@ -22,6 +22,40 @@ TEST_CASE("each game's impact point comes out of the matching beside the game th
     REQUIRE(cDue[0].MissedBy.empty());
 }
 
+TEST_CASE("a game that could not launch a shot is not said to have missed where it landed, however long it flew", "[audit]")
+{
+    constexpr uint64_t cWindow = 5000;
+    REQUIRE(AuditEvents::WindowOf(AuditKinds::kImpact) == cWindow);
+    const AuditEvents::Key cShot{AuditKinds::kImpact, 0x14, 0xABCDEF};
+    for (const uint64_t cFlight : {50ull, 4000ull, 9000ull})
+    {
+        INFO(cFlight);
+        AuditEvents::Matcher matcher;
+        REQUIRE(matcher.Excuse(cShot, 2, 10000));
+        REQUIRE(matcher.TakeDue(10000 + cFlight).empty());
+        REQUIRE(matcher.Add(cShot, 1, 10000 + cFlight, {1, 2, 3}, 1, {100, 200, 300, 0x2A, 8}));
+        const std::vector<AuditEvents::Outcome> cDue = matcher.TakeDue(10000 + cFlight + cWindow);
+        REQUIRE(cDue.size() == 1);
+        // The third game said nothing, so it did miss it; the second is not counted as one that saw it, nor does its word stretch the time between the sightings.
+        REQUIRE(cDue[0].MissedBy == std::vector<uint32_t>{3});
+        REQUIRE(cDue[0].SeenBy == std::vector<uint32_t>{1});
+        REQUIRE(cDue[0].GapMs == 0);
+    }
+}
+
+TEST_CASE("a shot no game launched is no event, and a word long past excuses nothing", "[audit]")
+{
+    AuditEvents::Matcher matcher;
+    const AuditEvents::Key cShot{AuditKinds::kImpact, 0x14, 0xABCDEF};
+    REQUIRE(matcher.Excuse(cShot, 2, 10000));
+    REQUIRE(matcher.TakeDue(20000).empty());
+    const uint64_t cLater = 10000 + AuditEvents::Matcher::kExcusedFor + 1;
+    REQUIRE(matcher.Add(cShot, 1, cLater, {1, 2}, 1, {100, 200, 300, 0x2A, 8}));
+    const std::vector<AuditEvents::Outcome> cDue = matcher.TakeDue(cLater + AuditEvents::WindowOf(AuditKinds::kImpact));
+    REQUIRE(cDue.size() == 1);
+    REQUIRE(cDue[0].MissedBy == std::vector<uint32_t>{2});
+}
+
 TEST_CASE("impacts close together on the same actor agree; far apart, or on another actor, they differ", "[audit]")
 {
     const std::vector<int64_t> cCounting{1000, 2000, 300, 0x2A, 8};

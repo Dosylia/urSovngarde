@@ -29,6 +29,9 @@ TEST_CASE("a copy refusing an attack, or a projectile not launched, is a refusal
     REQUIRE_FALSE(AuditRules::IsRefusal(AuditKinds::kAction, 1));
     REQUIRE_FALSE(AuditRules::IsRefusal(AuditKinds::kAction, 2));
     REQUIRE(AuditRules::IsRefusal(AuditKinds::kProjectile, 0));
+    // One another game cannot show, as its projectile exists in the shooter's game only, is told like a refusal; one simply not shown is not.
+    REQUIRE(AuditRules::IsRefusal(AuditKinds::kProjectile, AuditKinds::kEventNoSuchFormHere));
+    REQUIRE_FALSE(AuditRules::IsRefusal(AuditKinds::kProjectile, AuditKinds::kEventNotShownHere));
     REQUIRE_FALSE(AuditRules::IsRefusal(AuditKinds::kHit, 0));
     REQUIRE(AuditRules::OutcomeIndexOf(AuditKinds::kAction) == size_t{1});
     REQUIRE_FALSE(AuditRules::OutcomeIndexOf(AuditKinds::kDeath).has_value());

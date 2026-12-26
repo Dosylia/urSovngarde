@@ -3,6 +3,7 @@
 #include <AuditKinds.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace AuditRules
@@ -197,6 +198,7 @@ size_t FewestNumbersOf(const uint16_t aKind) noexcept
     switch (aKind)
     {
     case AuditKinds::kNpcCell: return 4;
+    case AuditKinds::kNpcBody: return 3;
     case AuditKinds::kNpcHeld: return 5;
     case AuditKinds::kNpcWorn:
     case AuditKinds::kNpcDressed:
@@ -241,15 +243,16 @@ std::optional<Verdict> JudgeCopyState(const uint16_t aKind, const std::vector<in
     case AuditKinds::kNpcDressed: return JudgeSame(acOwner, acCopy, 2);
     case AuditKinds::kNpcMount: return JudgeSame(acOwner, acCopy, 1);
     case AuditKinds::kNpcHeld: return JudgeSame(acOwner, acCopy, 5);
+    case AuditKinds::kNpcBody: return UnitsBetween(acOwner, acCopy).value_or(0) <= kBodyLiesUnits ? Verdict::kAgrees : Verdict::kDiffers;
     default: return std::nullopt;
     }
 }
 
 /**
- * Judge a party member's game against its leader's, for a kind each game reports of its quests (quest stages, scenes playing, quest items) or its world (doors, locks, containers, the war).
+ * Judge a party member's game against its leader's, for a kind each game reports of its quests (quest stages, scenes playing, quest items) or its world (doors, locks, containers, puzzles, the war).
  * A quest in one game only is on purpose: the leader's quests from before the party never travel, and a stage set in one game only is told as a missed stage set.
  * A scene playing in one game only differs; for a quest item the missing side is the count its game answered the server's ask with.
- * The world is compared only where both games show it; a war objective the member's game finished first is on purpose, as members follow the leader's war forward only.
+ * The world is compared only where both games show it, a puzzle's piece by its position alone; a war objective the member's game finished first is on purpose, as members follow the leader's war forward only.
  *
  * @param aKind The kind.
  * @param apLeader The leader's game's numbers; null when it has no such record.
@@ -266,6 +269,9 @@ std::optional<Verdict> JudgeAgainstLeader(const uint16_t aKind, const std::vecto
     if (!apLeader || !apMember)
         return aKind == AuditKinds::kQuestStage ? Verdict::kOnPurpose : Verdict::kDiffers;
     if (*apLeader == *apMember)
+        return Verdict::kAgrees;
+    // Its second number says only whether the mod keeps it the same.
+    if (aKind == AuditKinds::kPuzzlePiece && !apLeader->empty() && !apMember->empty() && apLeader->front() == apMember->front())
         return Verdict::kAgrees;
     // A member's game follows the leader's war forward only: an objective it finished first stays finished there.
     if (aKind == AuditKinds::kWarObjective && !apLeader->empty() && !apMember->empty() && IsAheadInWar((*apMember)[0], (*apLeader)[0]))
@@ -287,7 +293,7 @@ bool IsAheadInWar(const int64_t aMemberFlags, const int64_t aLeaderFlags) noexce
 }
 
 /**
- * Tell whether a kind is compared only where both games show it: the doors and containers of a cell both players are in, the war once both games run it.
+ * Tell whether a kind is compared only where both games show it: the doors, containers and puzzles of a cell both players are in, the war once both games run it.
  *
  * @param aKind The kind.
  * @return True for the world's kinds.
@@ -302,6 +308,7 @@ bool IsComparedWhereBothShow(const uint16_t aKind) noexcept
     case AuditKinds::kHoldOwner:
     case AuditKinds::kWarObjective:
     case AuditKinds::kSwitchedOff:
+    case AuditKinds::kPuzzlePiece:
     case AuditKinds::kGroundItems: return true;
     default: return false;
     }
@@ -311,7 +318,7 @@ bool IsComparedWhereBothShow(const uint16_t aKind) noexcept
  * Tell whether a kind compares a party member's game with its leader's.
  *
  * @param aKind The kind.
- * @return True for quest stages, scenes playing, quest items, and the world's doors, locks, containers and war.
+ * @return True for quest stages, scenes playing, quest items, and the world's doors, locks, containers, puzzles and war.
  */
 bool IsAgainstLeader(const uint16_t aKind) noexcept
 {
@@ -340,12 +347,12 @@ std::optional<size_t> OutcomeIndexOf(const uint16_t aKind) noexcept
  * Tell whether a game's word on an event is a refusal.
  *
  * @param aKind The kind.
- * @param aOutcome What the game said (AuditKinds: 1 played or launched, 0 refused or not launched, 2 not played as dead).
- * @return True for an attack its copy refused, a projectile it did not launch, or a line it would not start.
+ * @param aOutcome What the game said (AuditKinds::EventOutcome).
+ * @return True for an attack its copy refused, a projectile it did not launch or does not have, or a line it would not start.
  */
 bool IsRefusal(const uint16_t aKind, const int64_t aOutcome) noexcept
 {
-    return OutcomeIndexOf(aKind).has_value() && aOutcome == AuditKinds::kEventRefused;
+    return OutcomeIndexOf(aKind).has_value() && (aOutcome == AuditKinds::kEventRefused || aOutcome == AuditKinds::kEventNoSuchFormHere);
 }
 
 /**
@@ -425,6 +432,70 @@ int64_t BodyAgreeUnits(const uint16_t aKind) noexcept
 }
 
 /**
+ * Measure how far a copy's joint is from the path its owner's was on: the two readings of one moment can be kBodyReadingApartSeconds apart.
+ * A joint before or behind its owner's on that path is excused that far; one beside it is not.
+ *
+ * @param acOwner The owner's numbers, with how the joint moves (AuditKinds::kBodyVelocityAt).
+ * @param acCopy The copy's x, y and z.
+ * @return The distance in game units; from the point itself when the owner's game told no movement, and none when either has no whole point.
+ */
+std::optional<int64_t> UnitsFromPath(const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept
+{
+    constexpr size_t cVelocityAt = AuditKinds::kBodyVelocityAt;
+    constexpr size_t cAxes = 3;
+    const auto cFromPoint = UnitsBetween(acOwner, acCopy);
+    if (!cFromPoint || acOwner.size() < cVelocityAt + cAxes)
+        return cFromPoint;
+    double alongPath = 0.0;
+    double speedSquared = 0.0;
+    std::array<double, cAxes> apart{};
+    std::array<double, cAxes> moves{};
+    for (size_t axis = 0; axis < cAxes; ++axis)
+    {
+        apart[axis] = static_cast<double>(HeldUnits(acCopy[axis]) - HeldUnits(acOwner[axis]));
+        moves[axis] = static_cast<double>(std::clamp(acOwner[cVelocityAt + axis], -kFastestJointUnits, kFastestJointUnits));
+        alongPath += apart[axis] * moves[axis];
+        speedSquared += moves[axis] * moves[axis];
+    }
+    if (speedSquared == 0.0)
+        return cFromPoint;
+    constexpr double cMostSeconds = kBodyReadingApartSeconds;
+    const double cSeconds = std::clamp(alongPath / speedSquared, -cMostSeconds, cMostSeconds);
+    double squares = 0.0;
+    for (size_t axis = 0; axis < cAxes; ++axis)
+    {
+        const double cLeft = apart[axis] - moves[axis] * cSeconds;
+        squares += cLeft * cLeft;
+    }
+    return std::llround(std::sqrt(squares));
+}
+
+/**
+ * List the pieces of armour one game says an NPC wears and another says it does not.
+ * Each game names its lowest ids, as many as fit, so one is listed only when the other game would have named it too.
+ *
+ * @param acHere The numbers of the game that has them (AuditKinds::kNpcWorn).
+ * @param acOther The other game's numbers.
+ * @return The pieces' packed GameIds.
+ */
+std::vector<uint64_t> PiecesOnlyIn(const std::vector<int64_t>& acHere, const std::vector<int64_t>& acOther) noexcept
+{
+    constexpr size_t cFirst = AuditKinds::kWornPiecesAt;
+    std::vector<uint64_t> onlyHere;
+    if (acHere.size() < cFirst || acOther.size() < cFirst)
+        return onlyHere;
+    const auto cNamedByOther = acOther.begin() + cFirst;
+    const bool cOtherNamesAll = acOther[0] <= static_cast<int64_t>(acOther.size() - cFirst);
+    for (auto it = acHere.begin() + cFirst; it != acHere.end(); ++it)
+    {
+        const bool cOtherWouldNameIt = cOtherNamesAll || (cNamedByOther != acOther.end() && static_cast<uint64_t>(*it) < static_cast<uint64_t>(acOther.back()));
+        if (cOtherWouldNameIt && std::find(cNamedByOther, acOther.end(), *it) == acOther.end())
+            onlyHere.push_back(static_cast<uint64_t>(*it));
+    }
+    return onlyHere;
+}
+
+/**
  * Judge where a game has one joint of a player's copy against where the player's own game has it, at the same moment.
  * Without trackers a copy's legs walk by their own animation, so its feet are elsewhere on purpose, and its hips and neck are not lowered to the owner's crouch:
  * the hips are compared sideways only, and the neck sideways and by its height over the hips, so a copy of the wrong size still differs.
@@ -450,6 +521,7 @@ std::optional<BodyPointJudgement> JudgeBodyPoint(const uint16_t aKind, const std
         copy[cHeightAt] = HeldUnits(acOwner[cHeightAt]) + cTaller;
     }
     const int64_t cUnits = UnitsBetween(acOwner, copy).value_or(0);
-    return BodyPointJudgement{cUnits <= BodyAgreeUnits(aKind) ? Verdict::kAgrees : Verdict::kDiffers, cUnits};
+    const bool cAgrees = UnitsFromPath(acOwner, copy).value_or(cUnits) <= BodyAgreeUnits(aKind);
+    return BodyPointJudgement{cAgrees ? Verdict::kAgrees : Verdict::kDiffers, cUnits};
 }
 } // namespace AuditRules

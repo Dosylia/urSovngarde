@@ -227,20 +227,40 @@ void CombatService::OnProjectileLaunchedEvent(const ProjectileLaunchedEvent& acE
 }
 
 /**
+ * Read the point a launch left from.
+ *
+ * @param acMessage The launch, as the shooter's game sent it.
+ * @return The point.
+ */
+static NiPoint3 OriginOf(const NotifyProjectileLaunch& acMessage) noexcept
+{
+    NiPoint3 origin{};
+    origin.x = acMessage.OriginX;
+    origin.y = acMessage.OriginY;
+    origin.z = acMessage.OriginZ;
+    return origin;
+}
+
+/**
  * Launch a projectile another player's game launched, and tell the sync audit what came of it.
  *
  * @param acMessage The launch, as the shooter's game sent it.
  */
 void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMessage) const noexcept
 {
-    FightAudit::NoteProjectile(acMessage.ShooterID, acMessage.ProjectileBaseID, LaunchRemoteProjectile(acMessage));
+    const FightAudit::Outcome cOutcome = LaunchRemoteProjectile(acMessage);
+    FightAudit::NoteProjectile(acMessage.ShooterID, acMessage.ProjectileBaseID, cOutcome);
+    // These two are named with the projectile, and a paused game shows no shot on purpose; any other shot not shown here is named by its missing impact.
+    const bool cNamedWithProjectile = cOutcome == FightAudit::kRefused || cOutcome == FightAudit::kNoSuchFormHere;
+    if (cNamedWithProjectile || UI::IsGamePaused())
+        ImpactAudit::NoteNotLaunched(acMessage.ShooterID, OriginOf(acMessage));
 }
 
 /**
  * Launch a projectile another player's game launched, from its shooter's copy here.
  *
  * @param acMessage The launch, as the shooter's game sent it.
- * @return Launched; refused by the game; or not shown here (no copy of the shooter, this game paused, its projectile or cell not here).
+ * @return Launched; refused by the game; its projectile does not exist here; or not shown here (no copy of the shooter, this game paused, its cell not here).
  */
 FightAudit::Outcome CombatService::LaunchRemoteProjectile(const NotifyProjectileLaunch& acMessage) const noexcept
 {
@@ -291,9 +311,7 @@ FightAudit::Outcome CombatService::LaunchRemoteProjectile(const NotifyProjectile
         return FightAudit::kNotShownHere;
     }
 
-    launchData.Origin.x = acMessage.OriginX;
-    launchData.Origin.y = acMessage.OriginY;
-    launchData.Origin.z = acMessage.OriginZ;
+    launchData.Origin = OriginOf(acMessage);
 
     const uint32_t cProjectileBaseId = modSystem.GetGameId(acMessage.ProjectileBaseID);
     launchData.pProjectileBase = TESForm::GetById(cProjectileBaseId);
@@ -309,7 +327,7 @@ FightAudit::Outcome CombatService::LaunchRemoteProjectile(const NotifyProjectile
             spdlog::info("Remote projectile from {:X} not launched: its projectile {:X}:{:X} of spell {:X}:{:X} does not exist here", formIdComponent.Id,
                          acMessage.ProjectileBaseID.ModId, acMessage.ProjectileBaseID.BaseId, acMessage.SpellID.ModId, acMessage.SpellID.BaseId);
         }
-        return FightAudit::kNotShownHere;
+        return FightAudit::kNoSuchFormHere;
     }
 
     const uint32_t cFromWeaponId = modSystem.GetGameId(acMessage.WeaponID);

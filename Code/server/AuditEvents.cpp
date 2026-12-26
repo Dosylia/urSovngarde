@@ -107,6 +107,47 @@ bool Matcher::Add(const Key& acKey, const uint32_t aGame, const uint64_t aTick, 
 }
 
 /**
+ * Take a game's word that it will not see an event, given before or after another game sees it: it is then not said to have missed it.
+ *
+ * @param acKey What the event is.
+ * @param aGame The game, by player id.
+ * @param aTick When it knew, on the server's clock; it counts for an event seen up to kExcusedFor later.
+ * @return False when it was dropped: too many wait.
+ */
+bool Matcher::Excuse(const Key& acKey, const uint32_t aGame, const uint64_t aTick) noexcept
+{
+    const auto cKnown = m_excused.find(acKey);
+    if (cKnown == m_excused.end())
+    {
+        if (m_excused.size() >= kMostPending)
+            return false;
+        m_excused[acKey] = {Excused{aGame, aTick}};
+        return true;
+    }
+    std::vector<Excused>& games = cKnown->second;
+    std::erase_if(games, [aGame](const Excused& acOne) { return acOne.Game == aGame; });
+    games.push_back(Excused{aGame, aTick});
+    return true;
+}
+
+/**
+ * Tell whether a game said it will not see an event.
+ *
+ * @param acEvent The event.
+ * @param aGame The game.
+ * @return True when it did, up to kExcusedFor before the event or within its window after.
+ */
+bool Matcher::IsExcused(const Pending& acEvent, const uint32_t aGame) const noexcept
+{
+    const auto cKnown = m_excused.find(acEvent.What);
+    if (cKnown == m_excused.end())
+        return false;
+    const auto cCovers = [&acEvent, aGame](const Excused& acOne)
+    { return acOne.Game == aGame && acEvent.FirstTick <= acOne.Tick + kExcusedFor && acOne.Tick <= acEvent.FirstTick + WindowOf(acEvent.What.Kind); };
+    return std::any_of(cKnown->second.begin(), cKnown->second.end(), cCovers);
+}
+
+/**
  * Take the events whose window has passed.
  *
  * @param aNowTick Now, on the server's clock.
@@ -128,7 +169,7 @@ std::vector<Outcome> Matcher::TakeDue(const uint64_t aNowTick) noexcept
             }
             Outcome outcome{it->What, it->FirstTick, it->LastTick - it->FirstTick, it->SeenBy, it->Outcomes, {}, it->Values};
             for (const uint32_t cGame : it->ShouldSee)
-                if (!Holds(it->SeenBy, cGame))
+                if (!Holds(it->SeenBy, cGame) && !IsExcused(*it, cGame))
                     outcome.MissedBy.push_back(cGame);
             due.push_back(std::move(outcome));
             it = sameKey.erase(it);
@@ -136,6 +177,13 @@ std::vector<Outcome> Matcher::TakeDue(const uint64_t aNowTick) noexcept
         }
         keyIt = sameKey.empty() ? m_pending.erase(keyIt) : std::next(keyIt);
     }
+    // One no event can still ask for: every event up to kExcusedFor later has come due.
+    std::erase_if(m_excused,
+                  [aNowTick](const auto& acEntry)
+                  {
+                      const uint64_t cLastAsked = kExcusedFor + 2 * WindowOf(acEntry.first.Kind);
+                      return std::all_of(acEntry.second.begin(), acEntry.second.end(), [&](const Excused& acOne) { return acOne.Tick + cLastAsked < aNowTick; });
+                  });
     std::sort(due.begin(), due.end(), [](const Outcome& acLeft, const Outcome& acRight) { return acLeft.FirstTick < acRight.FirstTick; });
     return due;
 }
@@ -158,6 +206,7 @@ void Matcher::ForgetGame(const uint32_t aGame) noexcept
 void Matcher::Clear() noexcept
 {
     m_pending.clear();
+    m_excused.clear();
     m_waiting = 0;
 }
 } // namespace AuditEvents

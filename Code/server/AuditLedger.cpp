@@ -73,6 +73,8 @@ Rule RuleOf(const uint16_t aKind) noexcept
     case AuditKinds::kWarObjective:
     case AuditKinds::kSwitchedOff:
     case AuditKinds::kGroundItems: return Rule{3, 2};
+    // A pillar follows the other games 3 s after it differs, turns up to twice, and its gate and lock follow after it.
+    case AuditKinds::kPuzzlePiece: return Rule{8, 2};
     default: return Rule{};
     }
 }

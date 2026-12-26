@@ -7,7 +7,7 @@ struct TESObjectREFR;
 struct TESObjectCELL;
 
 /**
- * What this game's world is at, for the sync audit (AuditService sends it): the doors and containers of the cell its player is in, what is switched off and lying there, and the civil war.
+ * What this game's world is at, for the sync audit (AuditService sends it): the doors, containers and puzzle pieces of the cell its player is in, what is switched off and lying there, and the civil war.
  * A door says whether it is open, a door or container its lock, a container what it holds once its game has its contents.
  * Only what the mod syncs is read: the player's own cell, as the mod assigns its objects, and no player home, stash or quest chest it leaves apart.
  * The server compares each party member's game with its leader's, for the objects both games show.
@@ -23,7 +23,7 @@ public:
     explicit WorldAudit(World& aWorld) noexcept;
 
     /**
-     * Add the doors' and containers' states of the player's cell, what is switched off and lying there, and the civil war's holds and objectives.
+     * Add the doors', containers' and puzzle pieces' states of the player's cell, what is switched off and lying there, and the civil war's holds and objectives.
      *
      * @param aRecords The report's records.
      */
@@ -81,6 +81,13 @@ private:
      * @param aRecords The report's records.
      */
     void AddContents(const TESObjectREFR* apContainer, uint64_t aObject, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
+
+    /**
+     * Add how each piece of a puzzle in the player's cell stands, unless it is turning.
+     *
+     * @param aRecords The report's records.
+     */
+    void AddPuzzlePieces(TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
 
     /**
      * Add who holds each hold and the war quest's objectives, while this game's war quest runs.

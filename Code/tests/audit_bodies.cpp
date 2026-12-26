@@ -18,7 +18,7 @@ namespace
  */
 BodyMark::Frame FrameAt(const double aTick, const float aHeight)
 {
-    BodyMark::Frame frame{aTick, {}};
+    BodyMark::Frame frame{aTick, {}, {}};
     frame.Joints.fill(glm::vec3{0.f, 0.f, aHeight});
     return frame;
 }
@@ -72,6 +72,41 @@ TEST_CASE("the distance between two games' joints, and none without a whole poin
     REQUIRE(AuditRules::UnitsBetween({0, 0, 0}, {3, 4, 0}) == int64_t{5});
     REQUIRE_FALSE(AuditRules::UnitsBetween({0, 0}, {3, 4, 0}).has_value());
     REQUIRE(AuditRules::BodyAgreeUnits(AuditKinds::kBodyFeet) > AuditRules::BodyAgreeUnits(AuditKinds::kBodyHands));
+}
+
+TEST_CASE("how a joint moves at a mark is what it covers between the two frames around it", "[audit]")
+{
+    const auto cAtMark = BodyMark::AtMark(FrameAt(3990.0, 10.f), FrameAt(4010.0, 14.f));
+    REQUIRE(cAtMark.has_value());
+    REQUIRE(cAtMark->Velocities[0].z == Approx(200.f));
+    REQUIRE(cAtMark->Velocities[0].x == Approx(0.f));
+}
+
+TEST_CASE("a hand on the move is excused a frame along its way; beside it, held still, or far off, it is not", "[audit]")
+{
+    using AuditLedger::Verdict;
+    const auto cJudge = [](const std::vector<int64_t>& acMoves, const std::vector<int64_t>& acCopy)
+    {
+        std::vector<int64_t> owner{100, 200, 300, 0, 0};
+        owner.insert(owner.end(), acMoves.begin(), acMoves.end());
+        return *AuditRules::JudgeBodyPoint(AuditKinds::kBodyHands, owner, acCopy);
+    };
+    // 12 units off, more than a still hand may be, and what one at 400 units a second covers in a frame.
+    const std::vector<int64_t> cAhead{112, 200, 300, 0, 0};
+    const std::vector<int64_t> cBehind{88, 200, 300, 0, 0};
+    const std::vector<int64_t> cBeside{100, 212, 300, 0, 0};
+    REQUIRE(cJudge({0, 0, 0}, cAhead).Result == Verdict::kDiffers);
+    REQUIRE(cJudge({}, cAhead).Result == Verdict::kDiffers);
+    REQUIRE(cJudge({400, 0, 0}, cAhead).Result == Verdict::kAgrees);
+    REQUIRE(cJudge({400, 0, 0}, cBehind).Result == Verdict::kAgrees);
+    // The distance told stays the whole one.
+    REQUIRE(cJudge({400, 0, 0}, cAhead).Units == 12);
+    // A hand always held 12 units aside is wrong however fast its player runs.
+    REQUIRE(cJudge({400, 0, 0}, cBeside).Result == Verdict::kDiffers);
+    REQUIRE(cJudge({400, 0, 0}, {140, 200, 300, 0, 0}).Result == Verdict::kDiffers);
+    // A broken report's speed excuses no more than the fastest hand's.
+    REQUIRE(cJudge({INT64_MAX, 0, 0}, {170, 200, 300, 0, 0}).Result == Verdict::kDiffers);
+    REQUIRE(cJudge({INT64_MIN, INT64_MIN, INT64_MAX}, cAhead).Units == 12);
 }
 
 TEST_CASE("without trackers a copy's feet walk on purpose, and its hips and neck are compared sideways only", "[audit]")

@@ -82,6 +82,49 @@ size_t IndexOf(const uint16_t aKind) noexcept
 }
 
 /**
+ * Copy a record's numbers into the vector the rules take.
+ *
+ * @param acRecord The record.
+ * @return Its numbers.
+ */
+std::vector<int64_t> NumbersOf(const AuditRecord& acRecord) noexcept
+{
+    return {acRecord.Numbers.begin(), acRecord.Numbers.end()};
+}
+
+/**
+ * Turn a distance in game units into whole centimetres.
+ *
+ * @param aUnits The distance.
+ * @return The centimetres.
+ */
+uint64_t CmOf(const int64_t aUnits) noexcept
+{
+    return static_cast<uint64_t>(std::llround(static_cast<double>(aUnits) * AuditRules::kCmPerUnit));
+}
+
+/**
+ * Name the pieces of armour that only one of two records of what an NPC wears has, for the log.
+ *
+ * @param acCopy The copy's record.
+ * @param acOwner Its owner's.
+ * @return The words and the pieces' packed GameIds; when none can be told, that they are past those the records name.
+ */
+std::string NameOtherPieces(const AuditRecord& acCopy, const AuditRecord& acOwner) noexcept
+{
+    std::string words;
+    const auto cAdd = [&words](const char* acpLabel, const std::vector<uint64_t>& acPieces)
+    {
+        words += acPieces.empty() ? "" : acpLabel;
+        for (const uint64_t cPiece : acPieces)
+            words += fmt::format(" {:X}", cPiece);
+    };
+    cAdd("; not there:", AuditRules::PiecesOnlyIn(NumbersOf(acOwner), NumbersOf(acCopy)));
+    cAdd("; only there:", AuditRules::PiecesOnlyIn(NumbersOf(acCopy), NumbersOf(acOwner)));
+    return words.empty() ? "; the pieces that differ are past those told" : words;
+}
+
+/**
  * Tell whether a kind is one this build knows.
  *
  * @param aKind The kind.
@@ -194,8 +237,15 @@ void AuditService::TakeEvents(const uint32_t aPlayerId, const TiltedPhoques::Vec
         }
         // An impact and a body's joint are compared by where they are, so each game's point is kept with its sighting.
         const bool cIsPoint = acRecord.Kind == AuditKinds::kImpact || AuditKinds::IsBodyPoint(acRecord.Kind);
-        const std::vector<int64_t> cValues = cIsPoint ? std::vector<int64_t>(acRecord.Numbers.begin(), acRecord.Numbers.end()) : std::vector<int64_t>{};
+        const std::vector<int64_t> cValues = cIsPoint ? NumbersOf(acRecord) : std::vector<int64_t>{};
         const AuditEvents::Key cKey{acRecord.Kind, acRecord.Subject, acRecord.Detail};
+        // An impact without a point: that game could not launch the shot.
+        if (acRecord.Kind == AuditKinds::kImpact && cValues.empty())
+        {
+            if (!m_events.Excuse(cKey, aPlayerId, acRecord.Tick))
+                ++m_eventsDropped;
+            continue;
+        }
         if (!m_events.Add(cKey, aPlayerId, acRecord.Tick, ShouldSee(acRecord.Kind, acRecord.Subject, acRecord.Detail, aPlayerId), cOutcome, cValues))
             ++m_eventsDropped;
     }
@@ -605,10 +655,11 @@ void AuditService::CompareCopyStates(const uint32_t aPlayerId, const Report& acR
         const AuditRecord* pAtOwner = StateOf(pOwnerPlayer->GetId(), acReport.Mark, cRecord.Kind, cRecord.Subject, cRecord.Detail);
         if (!pAtOwner)
             continue;
-        const auto cVerdict = AuditRules::JudgeCopyState(cRecord.Kind, std::vector<int64_t>(pAtOwner->Numbers.begin(), pAtOwner->Numbers.end()),
-                                                         std::vector<int64_t>(cRecord.Numbers.begin(), cRecord.Numbers.end()));
+        const auto cVerdict = AuditRules::JudgeCopyState(cRecord.Kind, NumbersOf(*pAtOwner), NumbersOf(cRecord));
         if (!cVerdict)
             continue;
+        if (cRecord.Kind == AuditKinds::kNpcBody)
+            CountApart(cRecord.Kind, AuditRules::UnitsBetween(NumbersOf(*pAtOwner), NumbersOf(cRecord)).value_or(0));
         const auto cChange = m_book.Note(cRecord.Kind, cRecord.Subject, aPlayerId, *cVerdict, aNowMs);
         if (cChange != AuditLedger::Change::kNone)
             LogChange(cChange, cRecord.Kind, cRecord.Subject, aPlayerId, DescribeCopyState(cRecord, *pAtOwner, pOwnerPlayer->GetId()), aNowMs);
@@ -642,8 +693,12 @@ std::string AuditService::DescribeCopyState(const AuditRecord& acCopy, const Aud
     case AuditKinds::kNpcPosture: return fmt::format("its pelvis is {} over its feet there, {} in its owner {}'s", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner);
     case AuditKinds::kNpcMount: return fmt::format("on horse {:X} there, {:X} in its owner {}'s (0: none)", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner);
     case AuditKinds::kNpcKnock: return fmt::format("knock state {} there, {} in its owner {}'s (0: up)", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner);
-    case AuditKinds::kNpcWorn: return fmt::format("wears {} pieces there, {} in its owner {}'s (fingerprints {:X}, {:X})", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner,
-                                                  static_cast<uint64_t>(NumberOf(acCopy, 1)), static_cast<uint64_t>(NumberOf(acOwner, 1)));
+    case AuditKinds::kNpcWorn:
+        return fmt::format("wears {} pieces there, {} in its owner {}'s{}", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner, NameOtherPieces(acCopy, acOwner));
+    case AuditKinds::kNpcBody:
+        return fmt::format("its dead body lies {} cm from where its owner {} has it: at {} {} {} there, at {} {} {} in its owner's",
+                           CmOf(AuditRules::UnitsBetween(NumbersOf(acOwner), NumbersOf(acCopy)).value_or(0)), cOwner,
+                           NumberOf(acCopy, 0), NumberOf(acCopy, 1), NumberOf(acCopy, 2), NumberOf(acOwner, 0), NumberOf(acOwner, 1), NumberOf(acOwner, 2));
     case AuditKinds::kNpcDressed:
         return fmt::format("shows what it wears on slots {:X} there, {:X} in its owner {}'s{} (0: naked)", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner,
                            NumberOf(acCopy, 0) == NumberOf(acOwner, 0) ? ", of other pieces" : "");
@@ -705,8 +760,8 @@ void AuditService::CompareWithLeader(Player* apPlayer, const Report& acReport, c
         if (cAny.Kind == AuditKinds::kQuestItem && (!pMember || !pLeaderRecord))
             continue;
 
-        const std::vector<int64_t> cMemberNumbers = pMember ? std::vector<int64_t>(pMember->Numbers.begin(), pMember->Numbers.end()) : std::vector<int64_t>{};
-        const std::vector<int64_t> cLeaderNumbers = pLeaderRecord ? std::vector<int64_t>(pLeaderRecord->Numbers.begin(), pLeaderRecord->Numbers.end()) : std::vector<int64_t>{};
+        const std::vector<int64_t> cMemberNumbers = pMember ? NumbersOf(*pMember) : std::vector<int64_t>{};
+        const std::vector<int64_t> cLeaderNumbers = pLeaderRecord ? NumbersOf(*pLeaderRecord) : std::vector<int64_t>{};
         auto cVerdict = AuditRules::JudgeAgainstLeader(cAny.Kind, pLeaderRecord ? &cLeaderNumbers : nullptr, pMember ? &cMemberNumbers : nullptr);
         if (!cVerdict)
             continue;
@@ -819,6 +874,9 @@ std::string AuditService::DescribeAgainstLeader(const uint16_t aKind, const Audi
     case AuditKinds::kContainerContents:
         return fmt::format("{} kinds of item there, {} in the leader {}'s{}", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader,
                            NumberOf(*apMember, 0) == NumberOf(*apLeader, 0) ? ", in other kinds or numbers" : "");
+    case AuditKinds::kPuzzlePiece:
+        return fmt::format("stands at {} there, at {} in the leader {}'s{}", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader,
+                           NumberOf(*apMember, 1) != 0 || NumberOf(*apLeader, 1) != 0 ? "" : " (a gate the puzzle never moved: the mod leaves it to each game)");
     case AuditKinds::kHoldOwner: return fmt::format("owner {} there, {} in the leader {}'s", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader);
     case AuditKinds::kWarObjective: return fmt::format("flags {} there, {} in the leader {}'s", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader);
     case AuditKinds::kSwitchedOff:
@@ -1034,7 +1092,7 @@ void AuditService::JudgeImpact(const AuditEvents::Outcome& acOutcome) noexcept
     const std::optional<AuditRules::ImpactJudgement> cJudgement = AuditRules::JudgeImpacts(acOutcome.Values, cCounting);
     if (!cJudgement)
         return;
-    const auto cApartCm = static_cast<uint64_t>(std::llround(static_cast<double>(cJudgement->FarthestUnits) * AuditRules::kCmPerUnit));
+    const uint64_t cApartCm = CmOf(cJudgement->FarthestUnits);
     m_book.NoteMeasured(AuditKinds::kImpact, cJudgement->Agrees, cApartCm);
     if (cJudgement->Agrees || !MayWriteLine(AuditKinds::kImpact))
         return;
@@ -1067,7 +1125,6 @@ void AuditService::JudgeBodyPoint(const AuditEvents::Outcome& acOutcome, const u
     if (cOwnIt == acOutcome.SeenBy.end())
         return;
     const auto cOwn = static_cast<size_t>(cOwnIt - acOutcome.SeenBy.begin());
-    constexpr int64_t cFarthestAveragedUnits = 2048;
     const uint16_t cKind = acOutcome.What.Kind;
     // One watch per joint, or a hand that is right would close the difference of the one that is wrong.
     const uint64_t cJointOfPlayer = static_cast<uint64_t>(AuditKinds::JointOfBodyPoint(acOutcome.What.Detail)) << 32 | cPlayer;
@@ -1076,13 +1133,25 @@ void AuditService::JudgeBodyPoint(const AuditEvents::Outcome& acOutcome, const u
         const auto cJudged = i == cOwn ? std::nullopt : AuditRules::JudgeBodyPoint(cKind, acOutcome.Values[cOwn], acOutcome.Values[i]);
         if (!cJudged)
             continue;
-        const auto cApartCm = static_cast<uint64_t>(std::llround(static_cast<double>(cJudged->Units) * AuditRules::kCmPerUnit));
         const AuditLedger::Change cChange = m_book.Note(cKind, cJointOfPlayer, acOutcome.SeenBy[i], cJudged->Result, aNowMs);
-        // A copy half a cell away is a teleport or a place gone wrong: it differs, but one such distance would hide all the others in the average.
-        if (cJudged->Result != AuditLedger::Verdict::kOnPurpose && cJudged->Units <= cFarthestAveragedUnits)
-            m_book.NoteApart(cKind, cApartCm);
-        LogChange(cChange, cKind, cJointOfPlayer, acOutcome.SeenBy[i], fmt::format("drawn {} cm from where the player's own game has it", cApartCm), aNowMs);
+        if (cJudged->Result != AuditLedger::Verdict::kOnPurpose)
+            CountApart(cKind, cJudged->Units);
+        LogChange(cChange, cKind, cJointOfPlayer, acOutcome.SeenBy[i], fmt::format("drawn {} cm from where the player's own game has it", CmOf(cJudged->Units)), aNowMs);
     }
+}
+
+/**
+ * Count how far apart two games had one thing they were already compared on, for the averages.
+ * One half a cell away is a teleport or a place gone wrong: it differs, but one such distance would hide all the others in the average.
+ *
+ * @param aKind The kind.
+ * @param aUnits The distance, in game units.
+ */
+void AuditService::CountApart(const uint16_t aKind, const int64_t aUnits) noexcept
+{
+    constexpr int64_t cFarthestAveragedUnits = 2048;
+    if (aUnits <= cFarthestAveragedUnits)
+        m_book.NoteApart(aKind, CmOf(aUnits));
 }
 
 /**
@@ -1168,7 +1237,7 @@ void AuditService::TakeDueHits(const uint64_t aNowMs) noexcept
 }
 
 /**
- * Log a fight event a game missed or refused, in plain words.
+ * Log a fight event a game missed or refused, in plain words; a projectile that does not exist in the other game is named once a session.
  *
  * @param acOutcome The event, once its window passed.
  * @param aRefused Whether a game refused it.
@@ -1176,16 +1245,29 @@ void AuditService::TakeDueHits(const uint64_t aNowMs) noexcept
 void AuditService::LogEventProblem(const AuditEvents::Outcome& acOutcome, const bool aRefused) noexcept
 {
     const uint16_t cKind = acOutcome.What.Kind;
-    if (!MayWriteLine(cKind))
-        return;
     std::vector<uint32_t> refusedBy;
+    std::vector<uint32_t> lackedBy;
     for (size_t i = 0; i < acOutcome.SeenBy.size() && i < acOutcome.Outcomes.size(); ++i)
-        if (AuditRules::IsRefusal(cKind, acOutcome.Outcomes[i]))
+    {
+        if (acOutcome.Outcomes[i] == AuditKinds::kEventNoSuchFormHere)
+            lackedBy.push_back(acOutcome.SeenBy[i]);
+        else if (AuditRules::IsRefusal(cKind, acOutcome.Outcomes[i]))
             refusedBy.push_back(acOutcome.SeenBy[i]);
-    const std::string cRefusals = aRefused ? fmt::format("; refused by {}", NameGames(refusedBy)) : std::string();
+    }
+    // One a mod shoots many times a minute would use up the lines of every other refusal.
+    const bool cOnlyLacked = !lackedBy.empty() && refusedBy.empty() && acOutcome.MissedBy.empty();
+    if ((cOnlyLacked && m_lackedForms.contains(acOutcome.What.Detail)) || !MayWriteLine(cKind))
+        return;
+    if (cOnlyLacked)
+        m_lackedForms.insert(acOutcome.What.Detail);
+    std::string refusals;
+    if (aRefused && !refusedBy.empty())
+        refusals += fmt::format("; refused by {}", NameGames(refusedBy));
+    if (aRefused && !lackedBy.empty())
+        refusals += fmt::format("; it does not exist in the game of {}", NameGames(lackedBy));
     const std::string cMisses = acOutcome.MissedBy.empty() ? std::string() : fmt::format(", not by {}", NameGames(acOutcome.MissedBy));
     spdlog::info("Audit: {} kind={} tick={} {} detail {:X}: seen by {}{}{}", aRefused ? "refused" : "missed", AuditKinds::NameOf(cKind), acOutcome.FirstTick,
-                 NameSubject(cKind, acOutcome.What.Subject, acOutcome.What.Detail), acOutcome.What.Detail, NameGames(acOutcome.SeenBy), cMisses, cRefusals);
+                 NameSubject(cKind, acOutcome.What.Subject, acOutcome.What.Detail), acOutcome.What.Detail, NameGames(acOutcome.SeenBy), cMisses, refusals);
 }
 
 /**
@@ -1288,6 +1370,7 @@ std::string AuditService::NameSubject(const uint16_t aKind, const uint64_t aSubj
     case AuditKinds::kNpcKnock:
     case AuditKinds::kNpcWorn:
     case AuditKinds::kNpcDressed:
+    case AuditKinds::kNpcBody:
     case AuditKinds::kNpcHeld: return NameCharacter(static_cast<uint32_t>(aSubject));
     case AuditKinds::kNpcDouble: return NameCharacter(static_cast<uint32_t>(aSubject >> 32)) + " and " + NameCharacter(static_cast<uint32_t>(aSubject));
     case AuditKinds::kProbe: return fmt::format("probe {:X}", aSubject);
@@ -1298,6 +1381,7 @@ std::string AuditService::NameSubject(const uint16_t aKind, const uint64_t aSubj
     case AuditKinds::kQuestItem: return fmt::format("quest item {:X}", aSubject);
     case AuditKinds::kDoorOpen: return fmt::format("door {:X}", aSubject);
     case AuditKinds::kObjectLock: return fmt::format("lock of {:X}", aSubject);
+    case AuditKinds::kPuzzlePiece: return fmt::format("puzzle piece {:X}", aSubject);
     case AuditKinds::kContainerContents: return fmt::format("container {:X}", aSubject);
     case AuditKinds::kActivation: return fmt::format("{:X} used by {}", aSubject, NameCharacter(static_cast<uint32_t>(aDetail)));
     case AuditKinds::kHoldOwner: return aSubject < WarState::kHolds.size() ? fmt::format("hold {:X}", WarState::kHolds[aSubject]) : fmt::format("hold {}", aSubject);
@@ -1371,6 +1455,7 @@ void AuditService::LogSession(const uint64_t aNowMs) noexcept
     m_reports.clear();
     m_npcPlaces.clear();
     m_doubles.clear();
+    m_lackedForms.clear();
     m_firstReportMs.clear();
 }
 

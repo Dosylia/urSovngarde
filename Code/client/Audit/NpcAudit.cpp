@@ -119,9 +119,12 @@ void NpcAudit::Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept
             AddWorn(acNpc, *cWorn, aRecords);
             AddDressed(acNpc, *cWorn, aRecords);
         }
-        // The dead neither walk, sit, ride nor hold: a body keeps only what it wears.
+        // The dead neither walk, sit, ride nor hold: a body keeps only what it wears and where it lies.
         if (acNpc.pActor->IsDead())
+        {
+            AddLyingBody(acNpc, aRecords);
             continue;
+        }
         AddBody(acNpc, mounts, aRecords);
         aRecords.push_back(AuditRecord{AuditKinds::kNpcKnock, acNpc.ServerId, 0, 0, {static_cast<int64_t>(acNpc.pActor->actorState.KnockState())}});
     }
@@ -211,6 +214,20 @@ void NpcAudit::AddBody(const ShownNpc& acNpc, const std::vector<ShownNpc>& acMou
 }
 
 /**
+ * Add where a dead NPC's body lies, by its drawn pelvis, as its ragdoll and not its reference shows where it is; only for a humanoid.
+ *
+ * @param acNpc The dead NPC.
+ * @param aRecords The report's records.
+ */
+void NpcAudit::AddLyingBody(const ShownNpc& acNpc, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
+{
+    ShownBody::Reading reading;
+    if (!ShownBody::Read(acNpc.pActor, reading))
+        return;
+    aRecords.push_back(AuditRecord{AuditKinds::kNpcBody, acNpc.ServerId, 0, 0, {std::lround(reading.Pelvis.x), std::lround(reading.Pelvis.y), std::lround(reading.Pelvis.z)}});
+}
+
+/**
  * Find the horse an NPC sits on: a horse right below its pelvis, at a rider's height over it.
  * A rider standing on the saddle is too high, so it reads as on no horse.
  *
@@ -251,7 +268,7 @@ bool NpcAudit::IsFullyRun(Actor* apActor) noexcept
 }
 
 /**
- * Add the armour an NPC wears: how many pieces, and a fingerprint of which.
+ * Add the armour an NPC wears: how many pieces, a fingerprint of which, and as many of the pieces as a record holds, so one that differs is named.
  *
  * @param acNpc The NPC.
  * @param acWorn The pieces it wears (WornArmour).
@@ -265,7 +282,11 @@ void NpcAudit::AddWorn(const ShownNpc& acNpc, const std::vector<const TESForm*>&
         worn.push_back(PackedGameIdOf(m_world.GetModSystem(), pPiece->formID));
     std::sort(worn.begin(), worn.end());
     const uint64_t hash = AuditKinds::FingerprintOfList(worn);
-    aRecords.push_back(AuditRecord{AuditKinds::kNpcWorn, acNpc.ServerId, 0, 0, {static_cast<int64_t>(worn.size()), static_cast<int64_t>(hash)}});
+    AuditRecord record{AuditKinds::kNpcWorn, acNpc.ServerId, 0, 0, {static_cast<int64_t>(worn.size()), static_cast<int64_t>(hash)}};
+    static_assert(AuditKinds::kWornPiecesAt == 2);
+    for (size_t i = 0; i < worn.size() && record.Numbers.size() < AuditRecord::kMostNumbers; ++i)
+        record.Numbers.push_back(static_cast<int64_t>(worn[i]));
+    aRecords.push_back(std::move(record));
 }
 
 /**

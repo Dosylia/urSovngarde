@@ -19,6 +19,7 @@ enum Outcome : int64_t
     kRefused = AuditKinds::kEventRefused,             //!< the game refused it: an action the copy's graph would not take, a projectile it would not launch
     kPlayed = AuditKinds::kEventDone,                 //!< played or launched
     kNotPlayedDead = AuditKinds::kEventDeadHere,      //!< the copy lies dead here, so it plays nothing more
+    kNoSuchFormHere = AuditKinds::kEventNoSuchFormHere, //!< the projectile exists in its shooter's game only: a mod missing here, or a spell a mod made there while playing
     kNotShownHere = AuditKinds::kEventNotShownHere,   //!< this game does not show the actor as the event needs: a creature of another graph, a shooter not loaded, a paused game
 };
 

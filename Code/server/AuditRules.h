@@ -130,6 +130,25 @@ constexpr float kPelvisSittingHighest = 50.f;
 /** A pelvis this low lies. */
 constexpr float kPelvisLying = 15.f;
 
+/** Two games' bodies of one dead NPC this close, in game units, lie at one place: about 1.8 m, as each game's own fall settles a little apart. */
+constexpr int64_t kBodyLiesUnits = 128;
+
+/**
+ * List the pieces of armour one game says an NPC wears and another says it does not.
+ * Each game names its lowest ids, as many as fit, so one is listed only when the other game would have named it too.
+ *
+ * @param acHere The numbers of the game that has them (AuditKinds::kNpcWorn).
+ * @param acOther The other game's numbers.
+ * @return The pieces' packed GameIds.
+ */
+std::vector<uint64_t> PiecesOnlyIn(const std::vector<int64_t>& acHere, const std::vector<int64_t>& acOther) noexcept;
+
+/** How far apart, in seconds, the two readings of a joint's one moment can be: about a frame of a headset held at half rate. */
+constexpr float kBodyReadingApartSeconds = 0.03f;
+
+/** A joint told to move faster than this, in game units a second, is read as this fast: about 28 m a second. */
+constexpr int64_t kFastestJointUnits = 2000;
+
 /**
  * Judge a copy of an NPC against its owner's game, for a kind every game reports for each NPC it shows (AuditKinds::IsCopyAgainstOwner).
  *
@@ -141,10 +160,10 @@ constexpr float kPelvisLying = 15.f;
 std::optional<Verdict> JudgeCopyState(uint16_t aKind, const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept;
 
 /**
- * Judge a party member's game against its leader's, for a kind each game reports of its quests (quest stages, scenes playing, quest items) or its world (doors, locks, containers, the war).
+ * Judge a party member's game against its leader's, for a kind each game reports of its quests (quest stages, scenes playing, quest items) or its world (doors, locks, containers, puzzles, the war).
  * A quest in one game only is on purpose: the leader's quests from before the party never travel, and a stage set in one game only is told as a missed stage set.
  * A scene playing in one game only differs; for a quest item the missing side is the count its game answered the server's ask with.
- * The world is compared only where both games show it; a war objective the member's game finished first is on purpose, as members follow the leader's war forward only.
+ * The world is compared only where both games show it, a puzzle's piece by its position alone; a war objective the member's game finished first is on purpose, as members follow the leader's war forward only.
  *
  * @param aKind The kind.
  * @param apLeader The leader's game's numbers; null when it has no such record.
@@ -157,12 +176,12 @@ std::optional<Verdict> JudgeAgainstLeader(uint16_t aKind, const std::vector<int6
  * Tell whether a kind compares a party member's game with its leader's.
  *
  * @param aKind The kind.
- * @return True for quest stages, scenes playing, quest items, and the world's doors, locks, containers and war.
+ * @return True for quest stages, scenes playing, quest items, and the world's doors, locks, containers, puzzles and war.
  */
 bool IsAgainstLeader(uint16_t aKind) noexcept;
 
 /**
- * Tell whether a kind is compared only where both games show it: the doors and containers of a cell both players are in, the war once both games run it.
+ * Tell whether a kind is compared only where both games show it: the doors, containers and puzzles of a cell both players are in, the war once both games run it.
  *
  * @param aKind The kind.
  * @return True for the world's kinds.
@@ -191,8 +210,8 @@ std::optional<size_t> OutcomeIndexOf(uint16_t aKind) noexcept;
  * Tell whether a game's word on an event is a refusal.
  *
  * @param aKind The kind.
- * @param aOutcome What the game said (AuditKinds: 1 played or launched, 0 refused or not launched, 2 not played as dead).
- * @return True for an attack its copy refused, a projectile it did not launch, or a line it would not start.
+ * @param aOutcome What the game said (AuditKinds::EventOutcome).
+ * @return True for an attack its copy refused, a projectile it did not launch or does not have, or a line it would not start.
  */
 bool IsRefusal(uint16_t aKind, int64_t aOutcome) noexcept;
 
@@ -256,6 +275,16 @@ std::optional<int64_t> UnitsBetween(const std::vector<int64_t>& acOne, const std
  * @return The distance in game units: about 10 cm for the neck, hands and hips, 20 cm for the feet, which step while the rest is still.
  */
 int64_t BodyAgreeUnits(uint16_t aKind) noexcept;
+
+/**
+ * Measure how far a copy's joint is from the path its owner's was on: the two readings of one moment can be kBodyReadingApartSeconds apart.
+ * A joint before or behind its owner's on that path is excused that far; one beside it is not.
+ *
+ * @param acOwner The owner's numbers, with how the joint moves (AuditKinds::kBodyVelocityAt).
+ * @param acCopy The copy's x, y and z.
+ * @return The distance in game units; from the point itself when the owner's game told no movement, and none when either has no whole point.
+ */
+std::optional<int64_t> UnitsFromPath(const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept;
 
 /** How a copy's joint compares with its owner's. */
 struct BodyPointJudgement

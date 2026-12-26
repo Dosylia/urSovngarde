@@ -43,7 +43,7 @@ enum Kind : uint16_t
     kNpcMount = 13,
     //! An NPC's knock state, its own on a copy. Subject: server id; numbers: the state, 0 when up.
     kNpcKnock = 14,
-    //! The armour the game says an NPC wears (its worn items, not the 3D attached). Subject: server id; numbers: how many pieces, a fingerprint of which.
+    //! The armour the game says an NPC wears (its worn items, not the 3D attached). Subject: server id; numbers: how many pieces, a fingerprint of which, then its pieces' packed GameIds, the lowest first, as many as fit (kWornPiecesAt), to name the one that differs.
     kNpcWorn = 15,
     //! What an NPC holds. Subject: server id; numbers: right weapon mod and base (all ones for one made at run time), 1 when its hand node holds something, 1 when a sheath holds a weapon, 1 when the left hand holds something.
     kNpcHeld = 16,
@@ -53,7 +53,7 @@ enum Kind : uint16_t
     kAction = 18,
     //! A hit one actor landed on another, as each game saw the contact. Subject: the one hit, by server id; detail: the hitter's server id.
     kHit = 19,
-    //! A projectile launched by its shooter's game and replayed in the others. Subject: the shooter's server id; detail: the projectile's GameId, packed; numbers: 1 launched, 0 refused, 3 not shown here.
+    //! A projectile launched by its shooter's game and replayed in the others. Subject: the shooter's server id; detail: the projectile's GameId, packed; numbers: 1 launched, 0 refused, 3 not shown here, 4 no such projectile here.
     kProjectile = 20,
     //! An NPC dying, as each game saw it fall dead. Subject: server id.
     kDeath = 21,
@@ -71,7 +71,7 @@ enum Kind : uint16_t
     kQuestItem = 27,
     //! How many of an item the player holds in any stack, the answer to the server's ask (an item handed over carries no quest mark). Subject: the item's GameId, packed; numbers: how many.
     kItemHeld = 28,
-    //! Where a projectile hit first, in its shooter's game and in each game that replayed it. Subject: the shooter's server id; detail: the shot's key, made from its launch point; numbers: the impact's x, y and z in game units, the server id of the actor hit (0 for none), the collision layer hit, 1 when this game launched it itself and 0 for a replay.
+    //! Where a projectile hit first, in its shooter's game and in each game that replayed it. Subject: the shooter's server id; detail: the shot's key, made from its launch point; numbers: the impact's x, y and z in game units, the server id of the actor hit (0 for none), the collision layer hit, 1 when this game launched it itself and 0 for a replay. No numbers from a game that could not launch it: it is not expected to land there.
     kImpact = 29,
     //! A door open or shut, in the cell its game's player is in; neither a load door nor one moving. Subject: the door's GameId, packed; numbers: 1 open, 0 shut.
     kDoorOpen = 30,
@@ -89,7 +89,7 @@ enum Kind : uint16_t
     kSwitchedOff = 36,
     //! The items lying in the player's cell that both games should show: placed ones and drops the server shares, no light source, no quest alias. Subject: the cell's GameId, packed; numbers: how many kinds, a fingerprint of which and how many of each (not where: they roll).
     kGroundItems = 37,
-    //! Where a VR player's neck is at a mark, in its own game and in each game showing its copy; not the head, which a player's own game pulls into the neck, out of the headset's view. Subject: the player's server id; detail: the mark and the joint (BodyPointKey); numbers: x, y and z in game units, 1 when the owner's trackers drive the copy's legs (kBodyLegsDrivenAt), its height over the hips (kBodyOverHipsAt).
+    //! Where a VR player's neck is at a mark, in its own game and in each game showing its copy; not the head, which a player's own game pulls into the neck, out of the headset's view. Subject: the player's server id; detail: the mark and the joint (BodyPointKey); numbers: x, y and z in game units, 1 when the owner's trackers drive the copy's legs (kBodyLegsDrivenAt), its height over the hips (kBodyOverHipsAt), how it moves (kBodyVelocityAt).
     kBodyNeck = 38,
     //! Where a VR player's hands are at a mark (as kBodyNeck).
     kBodyHands = 39,
@@ -99,6 +99,10 @@ enum Kind : uint16_t
     kBodyFeet = 41,
     //! Which of the pieces an NPC wears its body shows, the dead too, so one that wears its clothes but shows none is found; no skin, hair or shield. Subject: server id; numbers: the slots as bits, a fingerprint of which pieces.
     kNpcDressed = 42,
+    //! Where a dead NPC's body lies, by its drawn pelvis; only for a humanoid. Subject: server id; numbers: x, y and z in game units.
+    kNpcBody = 43,
+    //! How a puzzle's pillar, ring, claw lock or gate stands, in the cell its game's player is in; none that is turning. Subject: its GameId, packed; numbers: its position, 1 when the mod keeps it the same in every game and 0 for a gate left to each.
+    kPuzzlePiece = 44,
     //! One past the last kind.
     kCount
 };
@@ -150,6 +154,8 @@ constexpr const char* NameOf(const uint16_t aKind) noexcept
     case kSwitchedOff: return "switched-off";
     case kGroundItems: return "ground-items";
     case kNpcDressed: return "npc-dressed";
+    case kNpcBody: return "npc-body";
+    case kPuzzlePiece: return "puzzle-piece";
     case kBodyNeck: return "body-neck";
     case kBodyHands: return "body-hands";
     case kBodyHips: return "body-hips";
@@ -206,7 +212,8 @@ enum EventOutcome : int64_t
     kEventRefused = 0,     //!< the game would not do it
     kEventDone = 1,        //!< done, played, launched
     kEventDeadHere = 2,    //!< not done, as the actor lies dead here
-    kEventNotShownHere = 3 //!< not done, as this game does not show what it needs
+    kEventNotShownHere = 3, //!< not done, as this game does not show what it needs
+    kEventNoSuchFormHere = 4 //!< not done, as what it needs exists in the other game only: a mod it lacks, or a form a mod made while playing
 };
 
 //! The most events one report carries; a game keeps no more, and the server takes no more from one report.
@@ -230,6 +237,10 @@ constexpr uint64_t MarkOf(const uint64_t aTick) noexcept
 constexpr size_t kBodyLegsDrivenAt = 3;
 //! Where a body point's numbers hold its height over the same body's hips, in game units: a body's size, whatever the legs do.
 constexpr size_t kBodyOverHipsAt = 4;
+//! Where a body point's numbers hold how it moves, in game units a second along x, y and z.
+constexpr size_t kBodyVelocityAt = 5;
+//! Where the numbers of what an NPC wears begin to name its pieces.
+constexpr size_t kWornPiecesAt = 2;
 
 //! The low bits of a body point's detail that hold its joint; the mark is above them.
 constexpr uint32_t kBodyJointBits = 4;
@@ -307,6 +318,6 @@ constexpr uint64_t PackGameId(const uint32_t aModId, const uint32_t aBaseId) noe
  */
 constexpr bool IsCopyAgainstOwner(const uint16_t aKind) noexcept
 {
-    return aKind == kNpcCell || aKind == kNpcDressed || (aKind >= kNpcLegs && aKind <= kNpcHeld);
+    return aKind == kNpcCell || aKind == kNpcDressed || aKind == kNpcBody || (aKind >= kNpcLegs && aKind <= kNpcHeld);
 }
 } // namespace AuditKinds

@@ -65,6 +65,38 @@ TEST_CASE("other armour, by count or by which pieces, differs", "[audit]")
     REQUIRE_FALSE(Judge(AuditKinds::kNpcDressed, {0x8C}, {0x8C, 0x1234}).has_value());
 }
 
+TEST_CASE("the piece only one game's NPC wears is named, and none that the other game had no room to name", "[audit]")
+{
+    using AuditRules::PiecesOnlyIn;
+    const std::vector<int64_t> cTwo{2, 0x1234, 0xA1, 0xB2};
+    const std::vector<int64_t> cOne{1, 0x9999, 0xA1};
+    REQUIRE(PiecesOnlyIn(cTwo, cOne) == std::vector<uint64_t>{0xB2});
+    REQUIRE(PiecesOnlyIn(cOne, cTwo).empty());
+    REQUIRE(PiecesOnlyIn(cTwo, {0, 0x5555}) == std::vector<uint64_t>{0xA1, 0xB2});
+
+    // Seven worn, six named; the copy lacks the first, so it names the seventh.
+    const std::vector<int64_t> cSeven{7, 0x1234, 1, 2, 3, 4, 5, 6};
+    const std::vector<int64_t> cSix{6, 0x9999, 2, 3, 4, 5, 6, 7};
+    REQUIRE(PiecesOnlyIn(cSeven, cSix) == std::vector<uint64_t>{1});
+    REQUIRE(PiecesOnlyIn(cSix, cSeven).empty());
+    REQUIRE(PiecesOnlyIn(cTwo, {}).empty());
+}
+
+TEST_CASE("the pieces named change no verdict", "[audit]")
+{
+    REQUIRE(Judge(AuditKinds::kNpcWorn, {2, 0x1234, 0xA1, 0xB2}, {2, 0x1234}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kNpcWorn, {2, 0x1234, 0xA1, 0xB2}, {1, 0x9999, 0xA1}) == Verdict::kDiffers);
+}
+
+TEST_CASE("a dead body settled a little apart agrees; one that fell through the floor, or flew off, differs", "[audit]")
+{
+    REQUIRE(AuditKinds::IsCopyAgainstOwner(AuditKinds::kNpcBody));
+    REQUIRE(Judge(AuditKinds::kNpcBody, {1000, 2000, 300}, {1060, 1950, 290}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kNpcBody, {1000, 2000, 300}, {1010, 2000, -900}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kNpcBody, {1000, 2000, 300}, {3300, 2400, 300}) == Verdict::kDiffers);
+    REQUIRE_FALSE(Judge(AuditKinds::kNpcBody, {1000, 2000}, {1000, 2000, 300}).has_value());
+}
+
 TEST_CASE("a sword in the hand in one game and in the sheath in the other differs", "[audit]")
 {
     REQUIRE(Judge(AuditKinds::kNpcHeld, {0, 0x12EB7, 1, 0, 0}, {0, 0x12EB7, 0, 1, 0}) == Verdict::kDiffers);

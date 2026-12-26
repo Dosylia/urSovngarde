@@ -306,7 +306,7 @@ private:
     void TakeDueHits(uint64_t aNowMs) noexcept;
 
     /**
-     * Log a fight event a game missed or refused, in plain words.
+     * Log a fight event a game missed or refused, in plain words; a projectile that does not exist in the other game is named once a session.
      *
      * @param acOutcome The event, once its window passed.
      * @param aRefused Whether a game refused it.
@@ -448,6 +448,15 @@ private:
     void JudgeBodyPoint(const AuditEvents::Outcome& acOutcome, uint64_t aNowMs) noexcept;
 
     /**
+     * Count how far apart two games had one thing they were already compared on, for the averages.
+     * One half a cell away is a teleport or a place gone wrong: it differs, but one such distance would hide all the others in the average.
+     *
+     * @param aKind The kind.
+     * @param aUnits The distance, in game units.
+     */
+    void CountApart(uint16_t aKind, int64_t aUnits) noexcept;
+
+    /**
      * Find the games that tell where a character's shots land: those showing it that hook impacts, the VR games; none when its own game does not, as then no impact counts.
      *
      * @param aCharacter The shooter's server id.
@@ -536,6 +545,8 @@ private:
     TiltedPhoques::Map<uint32_t, PlaceSeen> m_npcPlaces;
     //! The doubles found at the last search, so those gone are closed.
     TiltedPhoques::Set<uint64_t> m_doubles;
+    //! The projectiles already named as not existing in another game, by packed GameId.
+    TiltedPhoques::Set<uint64_t> m_lackedForms;
     //! When each game's first report came, by player id: the players already named in the log, and how long each has reported.
     TiltedPhoques::Map<uint32_t, uint64_t> m_firstReportMs;
     //! Lines written this minute, and those held back, by kind.

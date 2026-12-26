@@ -55,9 +55,11 @@ void Send(const uint32_t aFormId, const BodyMark::Frame& acAtMark, const bool aL
     for (size_t joint = 0; joint < acAtMark.Joints.size(); ++joint)
     {
         const glm::vec3& cAt = acAtMark.Joints[joint];
+        const glm::vec3& cMoves = acAtMark.Velocities[joint];
         const auto cOverHips = std::lround(cAt.z - acAtMark.Joints[BodyMark::kHips].z);
         AuditService::NoteFormEvent(KindOf(joint), aFormId, AuditKinds::BodyPointKey(AuditKinds::MarkOf(cTick), joint), false, cTick,
-                                    {std::lround(cAt.x), std::lround(cAt.y), std::lround(cAt.z), aLegsDriven ? 1 : 0, cOverHips});
+                                    {std::lround(cAt.x), std::lround(cAt.y), std::lround(cAt.z), aLegsDriven ? 1 : 0, cOverHips, std::lround(cMoves.x), std::lround(cMoves.y),
+                                     std::lround(cMoves.z)});
     }
 }
 
@@ -105,7 +107,7 @@ void NoteCopy(const uint32_t aFormId, const BodyMark::Frame& acDrawn, const bool
  */
 void NoteOwnBody() noexcept
 {
-    BodyMark::Frame now{static_cast<double>(World::Get().GetTick()), {}};
+    BodyMark::Frame now{static_cast<double>(World::Get().GetTick()), {}, {}};
     PlayerCharacter* pPlayer = PlayerCharacter::Get();
     if (!BodyMark::IsNearMark(now.Tick) || !IsOwnBodyShown(pPlayer) || !ShownBody::ReadJoints(pPlayer, now.Joints))
     {

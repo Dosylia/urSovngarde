@@ -8,6 +8,7 @@
 #include <Services/QuestService.h>
 #include <Services/SyncedObjects.h>
 #include <Services/ObjectService.h>
+#include <Services/TurningPieceService.h>
 #include <Services/DroppedItemService.h>
 #include <Audit/GameIdNumbers.h>
 #include <Helpers/GameScreens.h>
@@ -92,7 +93,7 @@ WorldAudit::WorldAudit(World& aWorld) noexcept
 }
 
 /**
- * Add the doors' and containers' states of the player's cell, what is switched off and lying there, and the civil war's holds and objectives.
+ * Add the doors', containers' and puzzle pieces' states of the player's cell, what is switched off and lying there, and the civil war's holds and objectives.
  *
  * @param aRecords The report's records.
  */
@@ -102,6 +103,7 @@ void WorldAudit::Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) const noe
     if (GameScreens::IsLoading() || GameScreens::IsMainMenu())
         return;
     AddCellObjects(aRecords);
+    AddPuzzlePieces(aRecords);
     AddWar(aRecords);
 }
 
@@ -242,6 +244,17 @@ void WorldAudit::AddContents(const TESObjectREFR* apContainer, const uint64_t aO
     }
     const auto [cKinds, cFingerprint] = FingerprintOfCounts(items);
     aRecords.push_back(AuditRecord{AuditKinds::kContainerContents, aObject, 0, 0, {cKinds, static_cast<int64_t>(cFingerprint)}});
+}
+
+/**
+ * Add how each piece of a puzzle in the player's cell stands, unless it is turning.
+ *
+ * @param aRecords The report's records.
+ */
+void WorldAudit::AddPuzzlePieces(TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
+{
+    for (const auto& [cFormId, cPosition, cShared] : m_world.ctx().at<TurningPieceService>().PiecesStandingHere())
+        aRecords.push_back(AuditRecord{AuditKinds::kPuzzlePiece, PackedGameIdOf(m_world.GetModSystem(), cFormId), 0, 0, {cPosition, cShared ? 1 : 0}});
 }
 
 /**

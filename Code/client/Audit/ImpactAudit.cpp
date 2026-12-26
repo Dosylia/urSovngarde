@@ -100,6 +100,18 @@ void NoteLaunched(const TESObjectREFR* apProjectile, const TESForm* apBase, cons
 }
 
 /**
+ * Note that this game could not launch another game's shot, so it is not missed here when it lands there.
+ *
+ * @param aShooterServerId The shooter's server id.
+ * @param acOrigin The point it left from, as the shooter's game sent it.
+ */
+void NoteNotLaunched(const uint32_t aShooterServerId, const NiPoint3& acOrigin) noexcept
+{
+    if (s_hooked)
+        AuditService::NoteEvent(AuditKinds::kImpact, aShooterServerId, ShotOf(acOrigin), {});
+}
+
+/**
  * Note where a remembered projectile hit first, from any thread; a projectile not remembered, or already noted, is left out.
  *
  * @param apProjectile The projectile.

@@ -36,6 +36,8 @@ struct Frame
     //! The moment it shows, on the server's clock, in milliseconds.
     double Tick{};
     BodyMark::Joints Joints{};
+    //! How each joint moves, in game units a second; told only at a mark (AtMark).
+    BodyMark::Joints Velocities{};
 };
 
 //! Readings this close to a mark are kept; two farther apart than this say nothing of the moment between them.
@@ -58,7 +60,7 @@ inline bool IsNearMark(const double aTick) noexcept
 }
 
 /**
- * Find a body's joints at the mark between two readings, each joint on the straight line between them.
+ * Find a body's joints at the mark between two readings, each joint on the straight line between them, and how each moves.
  *
  * @param acBefore The reading before.
  * @param acAfter The reading after.
@@ -71,13 +73,14 @@ inline std::optional<Frame> AtMark(const Frame& acBefore, const Frame& acAfter) 
     if (cApart <= 0.0 || cApart > kNearMarkMs || acBefore.Tick >= cMark)
         return std::nullopt;
     const auto cPart = static_cast<float>((cMark - acBefore.Tick) / cApart);
-    Frame atMark{cMark, {}};
+    Frame atMark{cMark, {}, {}};
     for (size_t i = 0; i < kJointCount; ++i)
     {
         const glm::vec3 cMoved = acAfter.Joints[i] - acBefore.Joints[i];
         if (glm::length(cMoved) > kTeleportUnits)
             return std::nullopt;
         atMark.Joints[i] = acBefore.Joints[i] + cMoved * cPart;
+        atMark.Velocities[i] = cMoved * static_cast<float>(1000.0 / cApart);
     }
     return atMark;
 }
