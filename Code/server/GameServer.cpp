@@ -884,6 +884,13 @@ bool GameServer::ValidateAuthParams(ConnectionId_t aConnectionId, const UniquePt
 
 void GameServer::HandleAuthenticationRequest(const ConnectionId_t aConnectionId, const UniquePtr<AuthenticationRequest>& acRequest)
 {
+    // The game sends its login once; a connection has one player, and a second one cannot be made for it.
+    if (m_pWorld->GetPlayerManager().GetByConnectionId(aConnectionId))
+    {
+        spdlog::warn("Connection {:x} is logged in already; its second login is ignored", aConnectionId);
+        return;
+    }
+
     const auto info = GetConnectionInfo(aConnectionId);
 
     char remoteAddress[48]{};
@@ -1056,8 +1063,8 @@ void GameServer::HandleAuthenticationRequest(const ConnectionId_t aConnectionId,
         if (canceled)
         {
             spdlog::info("New player {:x} has a been rejected because \"{}\".", aConnectionId, reason.c_str());
+            // The kick ends the connection, which removes the player too.
             Kick(aConnectionId);
-            m_pWorld->GetPlayerManager().Remove(pPlayer);
             return;
         }
 

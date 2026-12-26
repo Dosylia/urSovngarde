@@ -3419,6 +3419,8 @@ void RecordDrawnPose(const uint32_t aFormId, Actor* apActor, const Rig& acRig) n
     if (link.pRoot != acRig.pRoot || !link.pCharacter)
     {
         // Once per 3D load: the lookups search the skeleton for each bone, too slow for every frame.
+        // The names of about a hundred bones lie in the same few blocks of memory.
+        ReadableMemory::CacheScope regions;
         link = {};
         link.pRoot = acRig.pRoot;
         link.pCharacter = CharacterOf(apActor);
@@ -3575,10 +3577,16 @@ bool PutDrawnPoseIntoTrack(void* apDriver, void* apGeneratorOutput, std::vector<
         scale = 1.f;
     else if (havokScale > 0.f && glm::length(worldFromModel.Translation / havokScale - drawn.ActorAt) < 64.f)
         scale = havokScale;
-    static std::unordered_set<uint32_t> s_saidUnits;
     if (scale == 0.f)
     {
-        if (s_saidUnits.insert(drawn.FormId).second)
+        // The game can drive two ragdolls at once, on two threads.
+        static std::unordered_set<uint32_t> s_saidUnits;
+        bool firstTime = false;
+        {
+            std::lock_guard lock(s_drawnPosesLock);
+            firstTime = s_saidUnits.insert(drawn.FormId).second;
+        }
+        if (firstTime)
             spdlog::warn("VRRagdoll: actor {:X}: its ragdoll's model-to-world ({:.1f}) is not where the copy is ({:.1f}) in either unit; "
                          "left to its animation",
                          drawn.FormId, worldFromModel.Translation, drawn.ActorAt);
@@ -5161,6 +5169,8 @@ void OnFrameEnd() noexcept
                     ++pCount->Skeleton;
                 continue;
             }
+            // The search starts the rig afresh, but the same 3D is still in view, or not, as it was.
+            const bool cWasInView = !cGone && rig.InView;
             if (!ResolveRig(pRoot, rig, cGone))
             {
                 if (pCount)
@@ -5170,6 +5180,7 @@ void OnFrameEnd() noexcept
                 continue;
             }
             rig.RestructureAt = now + std::chrono::milliseconds(200);
+            rig.InView = cWasInView;
         }
 
         // A body being moved over there is checked for view where its owner has it, not at its own bones.
@@ -6307,6 +6318,8 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
         placed.PosedAt = *cPosedAt;
         placed.MovedAt = {};
         placed.Streak = 0;
+        placed.Fruitless = 0;
+        placed.ApartBeforeMove = -1.f;
     }
     if (cNow < placed.NextAt)
         return false;

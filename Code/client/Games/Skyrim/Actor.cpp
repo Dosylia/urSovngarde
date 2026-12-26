@@ -988,31 +988,38 @@ void Actor::SetActorInventory(const Inventory& acInventory, const bool aAsOwner)
     SetMagicEquipment(acInventory.CurrentMagicEquipment);
 }
 
+/**
+ * Find the spell or shout an actor's owner has equipped on it.
+ * One made at run time over there, or from a mod missing here, does not exist in this game and is logged.
+ *
+ * @param acId Its id as sent.
+ * @param acActor The actor, for the log.
+ * @param acpWhat What it is, for the log.
+ * @return The spell or shout, or null when this game does not have it.
+ */
+static TESForm* FindSentMagic(const GameId& acId, const Actor& acActor, const char* acpWhat) noexcept
+{
+    TESForm* pMagic = TESForm::GetById(World::Get().GetModSystem().GetGameId(acId));
+    if (!pMagic)
+        spdlog::warn("Actor {:X}: its {} {:X}:{:X} is not in this game and is left out", acActor.formID, acpWhat, acId.ModId, acId.BaseId);
+    return pMagic;
+}
+
 void Actor::SetMagicEquipment(const MagicEquipment& acEquipment) noexcept
 {
     auto* pEquipManager = EquipManager::Get();
-    auto& modSystem = World::Get().GetModSystem();
 
     if (acEquipment.LeftHandSpell)
-    {
-        uint32_t mainHandWeaponId = modSystem.GetGameId(acEquipment.LeftHandSpell);
-        spdlog::debug("Setting left hand spell: {:X}", mainHandWeaponId);
-        pEquipManager->EquipSpell(this, TESForm::GetById(mainHandWeaponId), 0);
-    }
+        if (TESForm* pSpell = FindSentMagic(acEquipment.LeftHandSpell, *this, "left hand spell"))
+            pEquipManager->EquipSpell(this, pSpell, 0);
 
     if (acEquipment.RightHandSpell)
-    {
-        uint32_t secondaryHandWeaponId = modSystem.GetGameId(acEquipment.RightHandSpell);
-        spdlog::debug("Setting right hand spell: {:X}", secondaryHandWeaponId);
-        pEquipManager->EquipSpell(this, TESForm::GetById(secondaryHandWeaponId), 1);
-    }
+        if (TESForm* pSpell = FindSentMagic(acEquipment.RightHandSpell, *this, "right hand spell"))
+            pEquipManager->EquipSpell(this, pSpell, 1);
 
     if (acEquipment.Shout)
-    {
-        uint32_t shoutId = modSystem.GetGameId(acEquipment.Shout);
-        spdlog::debug("Setting shout: {:X}", shoutId);
-        pEquipManager->EquipShout(this, TESForm::GetById(shoutId));
-    }
+        if (TESForm* pShout = FindSentMagic(acEquipment.Shout, *this, "shout"))
+            pEquipManager->EquipShout(this, pShout);
 }
 
 void Actor::SetActorValues(const ActorValues& acActorValues) noexcept

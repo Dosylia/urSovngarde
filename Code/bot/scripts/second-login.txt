@@ -1,0 +1,23 @@
+# A second login on one connection, which only a faulty or crafted client sends, must be ignored by the server.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Script second-login.txt
+#
+# A server that takes it crashes, and every player loses the connection.
+
+log second login
+waitfor connected 45
+record second login
+
+expect players >= 1
+
+log the login once more
+loginagain
+# Longer than a lost connection takes to be noticed.
+wait 20
+expect connected
+expect players >= 1
+
+record off
+report bot-second-login.txt
+log done
+stop

@@ -3,6 +3,12 @@
 #include <Magic/EffectItem.h>
 #include <Games/BGSCreatedObjectManager.h>
 
+/**
+ * Make an enchantment another game's player made, from its effects.
+ *
+ * @param aData The enchantment as sent.
+ * @return The enchantment, or null when it has no effects or a magic effect of it is not in this game.
+ */
 EnchantmentItem* EnchantmentItem::Create(const Inventory::EnchantmentData& aData) noexcept
 {
     TP_THIS_FUNCTION(TAddWeaponEnchantment, EnchantmentItem*, void, GameArray<EffectItem>*);
@@ -11,9 +17,10 @@ EnchantmentItem* EnchantmentItem::Create(const Inventory::EnchantmentData& aData
     POINTER_SKYRIMSE(TAddArmorEnchantment, addArmorEnchantment, 36166, 35264);
 
     // TODO: TESCondition?
-    // A magic effect this game lacks is logged, and the enchantment is still made.
+    // The game names and compares enchantments through their magic effects, so it must not be given a null one.
     GameArray<EffectItem> effects{};
-    MagicItem::MakeGameEffects(aData.Effects, effects);
+    if (aData.Effects.empty() || !MagicItem::MakeGameEffects(aData.Effects, effects))
+        return nullptr;
 
     BGSCreatedObjectManager* objManager = BGSCreatedObjectManager::Get();
 

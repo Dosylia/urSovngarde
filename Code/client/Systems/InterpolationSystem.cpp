@@ -310,7 +310,7 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
 
     while (movements.size() > 2)
     {
-        const auto second = *(++movements.begin());
+        const auto& second = *(++movements.begin());
         if (aTick > second.Tick)
             movements.pop_front();
         else

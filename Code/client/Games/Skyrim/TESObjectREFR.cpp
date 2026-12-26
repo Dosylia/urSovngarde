@@ -328,14 +328,23 @@ void TESObjectREFR::LoadAnimationVariables(const AnimationVariables& aVariables)
             const auto* pGraph = pManager->animationGraphs.Get(index);
 
             if (!pGraph)
+            {
+                pManager->Release();
                 return;
+            }
 
             if (!pGraph->behaviorGraph || !pGraph->behaviorGraph->stateMachine || !pGraph->behaviorGraph->stateMachine->name)
+            {
+                pManager->Release();
                 return;
+            }
 
             auto* pActor = Cast<Actor>(this);
             if (!pActor)
+            {
+                pManager->Release();
                 return;
+            }
 
             UpdateGraphDescriptorHash(pActor, pManager, -1);
             auto* pExtendedActor = pActor->GetExtension();
@@ -347,13 +356,19 @@ void TESObjectREFR::LoadAnimationVariables(const AnimationVariables& aVariables)
                 pDescriptor = BehaviorVarPatch(pManager, pActor);
 
             if (!pDescriptor)
+            {
+                pManager->Release();
                 return;
+            }
 
             const auto* pBehaviorGraph = pGraph->behaviorGraph;
             const auto* pVariableSet = pBehaviorGraph->animationVariables;
 
             if (!pVariableSet)
+            {
+                pManager->Release();
                 return;
+            }
 
             // A sender whose list is not as long as ours has another behaviour mod, or none: only the original graph's slots mean the same there.
             // An empty or short list (a damaged message, a sender without a descriptor) leaves the slots it does not have as they are.
@@ -1338,20 +1353,24 @@ void TESObjectREFR::GetItemFromExtraData(Inventory::Entry& arEntry, ExtraDataLis
     {
         TP_ASSERT(pExtraEnchantment->pEnchantment, "Null enchantment in ExtraEnchantment");
 
-        modSystem.GetServerModId(pExtraEnchantment->pEnchantment->formID, arEntry.ExtraEnchantId);
-
-        if (pExtraEnchantment->pEnchantment->formID & 0xFF000000)
+        // A save can hold an item enchanted with nothing; it is read as an item without an enchantment.
+        if (pExtraEnchantment->pEnchantment)
         {
-            pExtraEnchantment->pEnchantment->GetEffects(arEntry.EnchantData.Effects);
+            modSystem.GetServerModId(pExtraEnchantment->pEnchantment->formID, arEntry.ExtraEnchantId);
 
-            uint32_t objectId = modSystem.GetGameId(arEntry.BaseId);
-            TESForm* pObject = TESForm::GetById(objectId);
-            if (pObject)
-                arEntry.EnchantData.IsWeapon = pObject->formType == FormType::Weapon;
+            if (pExtraEnchantment->pEnchantment->formID & 0xFF000000)
+            {
+                pExtraEnchantment->pEnchantment->GetEffects(arEntry.EnchantData.Effects);
+
+                uint32_t objectId = modSystem.GetGameId(arEntry.BaseId);
+                TESForm* pObject = TESForm::GetById(objectId);
+                if (pObject)
+                    arEntry.EnchantData.IsWeapon = pObject->formType == FormType::Weapon;
+            }
+
+            arEntry.ExtraEnchantCharge = pExtraEnchantment->usCharge;
+            arEntry.ExtraEnchantRemoveUnequip = pExtraEnchantment->bRemoveOnUnequip;
         }
-
-        arEntry.ExtraEnchantCharge = pExtraEnchantment->usCharge;
-        arEntry.ExtraEnchantRemoveUnequip = pExtraEnchantment->bRemoveOnUnequip;
     }
 
     if (ExtraHealth* pExtraHealth = Cast<ExtraHealth>(apExtraDataList->GetByType(ExtraDataType::Health)))
@@ -1519,7 +1538,7 @@ Inventory TESObjectREFR::GetInventory(std::function<bool(TESForm&)> aFilter) con
     auto pExtraContChangesEntries = GetContainerChanges()->entries;
     for (auto pGameEntry : *pExtraContChangesEntries)
     {
-        if (!pGameEntry)
+        if (!pGameEntry || !pGameEntry->form)
             continue;
 
         if (!aFilter(*pGameEntry->form))

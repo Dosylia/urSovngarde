@@ -269,6 +269,18 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   `/kick` removed a player who was in another party than the leader's.
   A chat message from a player with no character yet was handled as if they had one (server).
   A leader who handed leadership over kept starting road encounters.
+- [ ] **27 small faults found by the code review of 2026-12-26 (client and server, same protocol). Built, unit and bot tests ok, rig-tested on FUS; none seen in play.**
+  Server: a second login on one connection crashed it; anyone could set the time in an admin's name; an admin's game read the server's log lines as answers about NPCs; a list of dropped items this server cannot read is now put aside as `dropped_items.bin.old`.
+  Client, after a lost connection: an NPC or a body in the other player's hand kept that pose, an item in it hung in the air, and a friend's server was tried again only at its last address.
+  Client, crashes on missing things: a spell whose caster is gone, a projectile the game did not make, a spell, shout or enchantment this game does not have.
+  Experience earned alone is no longer given to a party joined later.
+  Build v1.9.83-109-g3567ac4e-dirty.466a940, 2026-12-26: `TPTests` 516 of 516, `run-bot-tests.ps1 -Script second-login.txt` (new) ok, all 17 pairs of `run-all-pairs.ps1` ok; a server started with an unreadable list put it aside, and with a real one loaded its 38 items.
+  Rig, FUS, same build, 2026-12-26: `live-corpse-drag-lost` (new: the connection dies while the other player drags a body) red on v1.9.83-107, where the body stayed at that player's hand even after the reconnect, ok now.
+  `regress.py sweep --impact`: 22 of 27 scripts ok, no crash; `live-arrow-hand`, `live-corpse-place`, `live-load-offline`, `live-defender` and `live-takeover-lost` gave no pass, as on the builds of 2026-12-24 on the same PC.
+  Play check: the other player holds an item in the air, or an NPC, and you disconnect with the menu's button in that moment; the item falls and the NPC moves normally again.
+  (The other player leaving, or a server that dies, is no test for the item: it is let go after two seconds without news anyway.)
+  A dead body the other player drags in that moment lies again where the drag began, as its ragdoll here never moved; after a reconnect it goes to its place.
+  Both cast spells with one and with both hands; the other sees them.
 - [ ] **On MGO's skeleton (XPMSE), the other player slid and walked oddly. Fixed, rig-tested on MGO, not seen in play since.**
   The walk animation's rebuild switched itself off: XPMSE and other skeleton mods put helper bones between the bones, and the rebuild took them for something outside the skeleton.
   The legs were then left as the last pose was drawn while the body travelled. In play, 2026-12-19, both games logged `the walk animation's rebuild is off` at the start.

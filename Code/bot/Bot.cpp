@@ -4578,6 +4578,14 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "loginagain": the login once more on the same connection, which no real game sends; the server must ignore it.
+    if (name == "loginagain")
+    {
+        SendAuthentication();
+        spdlog::info("[script] second login sent on the same connection");
+        return true;
+    }
+
     if (name == "reconnect")
     {
         if (m_phase == Phase::Detached)

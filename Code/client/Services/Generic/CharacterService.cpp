@@ -2002,7 +2002,12 @@ void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEve
             pActor->Delete();
         }
         else
+        {
             pExtension->SetRemote(false);
+            // The other player's bones stop here: left in place, they would hold the actor in that pose.
+            InterpolationSystem::Forget(formIdComponent.Id);
+            VRBodySync::ClearRemotePose(formIdComponent.Id);
+        }
     }
 
     // A copy of another player's follower does not stay on as a second one, even one not loaded yet: this game's own comes back with the ghosts below.
@@ -2033,7 +2038,8 @@ void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEve
     s_silentScenes.clear();
     s_revivalsOnSwitchOn.clear();
 
-    m_world.clear<WaitingForAssignmentComponent, LocalComponent, RemoteComponent>();
+    // The lists of actions go too: nothing sends them while offline, and they would only grow.
+    m_world.clear<WaitingForAssignmentComponent, LocalComponent, LocalAnimationComponent, RemoteComponent>();
 
     ReleaseAllGhosts();
     QuestTwins::Forget();
@@ -3523,6 +3529,8 @@ void CharacterService::OnNotifyNewPackage(const NotifyNewPackage& acMessage) con
 
     const TESForm* pForm = TESForm::GetById(formIdComponent.Id);
     Actor* pActor = Cast<Actor>(pForm);
+    if (!pActor)
+        return;
 
     const uint32_t cPackageFormId = World::Get().GetModSystem().GetGameId(acMessage.PackageId);
     const TESForm* pPackageForm = TESForm::GetById(cPackageFormId);
@@ -4504,7 +4512,8 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
                          request.ServerId);
         }
 
-        m_world.remove<LocalAnimationComponent, LocalComponent>(aEntity);
+        // Its factions too, or the entity would never be empty and stay for the rest of the session (StopTracking).
+        m_world.remove<LocalAnimationComponent, LocalComponent, CacheComponent>(aEntity);
     }
 }
 
@@ -5858,10 +5867,11 @@ void CharacterService::RunExperienceUpdates() noexcept
     if (!s_sendThrottle.TakeTurn())
         return;
 
-    if (m_cachedExperience == 0.f)
-        return;
-
+    // Experience earned without a party is not shared, also not with a party joined later.
     if (!World::Get().GetPartyService().IsInParty())
+        m_cachedExperience = 0.f;
+
+    if (m_cachedExperience == 0.f)
         return;
 
     SyncExperienceRequest message;
