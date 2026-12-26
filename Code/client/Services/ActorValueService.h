@@ -49,6 +49,13 @@ public:
     // Only on the thread applying it, inside the game's own handling of that health change, which names no attacker.
     static uint32_t BlowAttacker() noexcept;
 
+    /**
+     * Tell the server of each actor this game runs that died or came back to life since the last update.
+     * It is called every update right before the actors' places are sent: a dead body's is up to a metre above where it stood (AnimationSystem::SerializeMovement).
+     * A copy moved there before it hears of the death stands in the air for a moment.
+     */
+    void RunDeathStateUpdates() noexcept;
+
 private:
     enum ValueType : uint8_t
     {
@@ -113,10 +120,6 @@ private:
      * broadcasts those changes to the other clients.
      */
     void RunSmallHealthUpdates() noexcept;
-    /**
-     * @brief Checks and broadcasts death state changes.
-     */
-    void RunDeathStateUpdates() noexcept;
     /**
      * Tell the server that an actor this game runs is dead or alive.
      *

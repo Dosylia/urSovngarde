@@ -13,6 +13,7 @@
 #include <Services/PartyService.h>
 #include <Services/Generic/ServerInventory.h>
 
+#include <Services/ActorValueService.h>
 #include <Services/CharacterService.h>
 #include <Services/WeaponDrawRules.h>
 #include <Audit/FightAudit.h>
@@ -1841,6 +1842,7 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     }
     {
         PerfScope perfScope("CharacterService::RunLocalUpdates");
+        m_world.ctx().at<ActorValueService>().RunDeathStateUpdates();
         RunLocalUpdates();
     }
     {
@@ -2961,7 +2963,7 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
             if (cInTime && !pActor->IsDead())
             {
                 pActor->Kill(PlayerCharacter::Get());
-                spdlog::info("KillingBlow: {:X} (server id {:X}) killed here by this player, its killer (now dead: {})", pActor->formID, acMessage.ServerId, pActor->IsDead());
+                spdlog::info("KillingBlow: {:X} (server id {:X}) is killed here by this player, its killer", pActor->formID, acMessage.ServerId);
             }
             else
                 spdlog::info("KillingBlow: {:X} (server id {:X}) came too late or already dead; kept as it is", pActor->formID, acMessage.ServerId);
@@ -5630,6 +5632,9 @@ void CharacterService::RunRemoteUpdates() noexcept
             pExtension->RevivedSinceDeath = waitingFor3D.SpawnRequest.RevivedSinceDeath;
             pExtension->AwaitingFirst3D = false;
         }
+        // Its owner's word may have come while it waited, and is only in its spawn request then (ActorValueService::OnDeathStateChange).
+        if (pActor->GetExtension()->IsRemote())
+            DeadAtOwner::SetOnActor(pActor, waitingFor3D.SpawnRequest.IsDead);
         if (pActor->IsDead() != waitingFor3D.SpawnRequest.IsDead && !cStaysBody)
         {
             if (waitingFor3D.SpawnRequest.IsDead)
@@ -5637,7 +5642,8 @@ void CharacterService::RunRemoteUpdates() noexcept
             waitingFor3D.SpawnRequest.IsDead ? pActor->Kill() : pActor->Respawn();
         }
         // Dead here already, so nothing above plays a death, and the 3D it just got stands.
-        else if (pActor->IsDead())
+        // One about to die falls by itself.
+        else if (pActor->IsDead() && !pActor->IsAboutToDie())
         {
             spdlog::info("Character {:X} ({:X}) came back as a body; laid down now that it has its 3D", waitingFor3D.SpawnRequest.ServerId, pActor->formID);
             LayDownBody(pActor);

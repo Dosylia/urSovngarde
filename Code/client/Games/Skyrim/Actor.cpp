@@ -15,6 +15,7 @@
 #include <Games/Memory.h>
 #include <Combat/CombatController.h>
 #include <CrashHandler.h>
+#include <Copies/FrameStartKills.h>
 #include <Copies/NpcHitDiag.h>
 #include <Copies/RecentModelChanges.h>
 #include <Copies/SceneLines.h>
@@ -1107,11 +1108,16 @@ void Actor::GenerateMagicCasters() noexcept
     }
 }
 
+/**
+ * Check whether this actor is dead, or dies at the start of the next frame from a kill asked for here (IsAboutToDie).
+ *
+ * @return True for both, so code that runs after Kill in the same update finds it dead.
+ */
 bool Actor::IsDead() const noexcept
 {
     PAPYRUS_FUNCTION(bool, Actor, IsDead);
 
-    return s_pIsDead(this);
+    return IsAboutToDie() || s_pIsDead(this);
 }
 
 bool Actor::HasLoadedProcess() const noexcept
@@ -1202,25 +1208,71 @@ bool Actor::IsDyingOnOwnersWord() const noexcept
 #endif
 }
 
+/**
+ * Have this actor die; never a player.
+ * On VR it dies at the start of the next frame, on the main thread (FrameStartKills); IsDead already says so.
+ *
+ * @param apKiller Its killer, or null; a protected NPC this game owns dies only with this game's player as the killer.
+ */
 void Actor::Kill(Actor* apKiller) noexcept
 {
-    // Never kill players
-    ActorExtension* pExtension = GetExtension();
-    if (pExtension->IsPlayer())
+    if (GetExtension()->IsPlayer())
         return;
+#ifdef SKYRIMVR
+    FrameStartKills::Queue(this, apKiller);
+#else
+    KillNow(apKiller, GetExtension()->IsRemote());
+#endif
+}
 
+/**
+ * Check whether a kill asked for here (Kill) is still to be carried out, at the start of the next frame.
+ *
+ * @return True until the game has killed it, or the kill is called off.
+ */
+bool Actor::IsAboutToDie() const noexcept
+{
+    const ActorExtension* pExtension = const_cast<Actor*>(this)->GetExtension();
+    return pExtension && pExtension->KillQueued;
+}
+
+/**
+ * Note how a kill went: the kills in a row this actor lived through, and a line in the log.
+ *
+ * @param apActor The actor killed.
+ * @param aOnOwnersWord Whether it died as a copy.
+ */
+static void NoteKill(Actor* apActor, const bool aOnOwnersWord) noexcept
+{
+    ActorExtension* pExtension = apActor->GetExtension();
+    const bool cDead = apActor->IsDead();
+    pExtension->RefusedKills = cDead ? 0 : pExtension->RefusedKills + 1;
+    const char* cpBody = apActor->GetNiNode() ? "" : ", with no 3D";
+    if (aOnOwnersWord)
+        spdlog::info("Death sync: remote actor {:X} set dead by its owner (now dead: {}){}", apActor->formID, cDead, cpBody);
+    else
+        spdlog::info("Death sync: actor {:X} of this game killed (now dead: {}){}", apActor->formID, cDead, cpBody);
+}
+
+/**
+ * Kill this actor here and now; on VR only for the main thread (Kill).
+ *
+ * @param apKiller Its killer, or null.
+ * @param aOnOwnersWord Whether it dies as a copy: even when protected or essential, since its owner's game decided.
+ */
+void Actor::KillNow(Actor* apKiller, const bool aOnOwnersWord) noexcept
+{
     RecentModelChanges::Note(this, RecentModelChanges::Kind::Killed);
 
     // Remote actors only play animations sent by their owner (HookPerformAction).
     // The death animation and ragdoll have to go through here, or the body dies standing up.
-    const bool forceAnimation = pExtension->IsRemote();
-    if (forceAnimation)
+    if (aOnOwnersWord)
         g_forceAnimation = true;
 
 #ifdef SKYRIMVR
     // A copy dies on its owner's word even when protected or essential (see HookCanBeKilledBy).
     const Actor* pKilledBefore = t_killedOnOwnersWord;
-    if (pExtension->IsRemote())
+    if (aOnOwnersWord)
         t_killedOnOwnersWord = this;
 
     // Call KillImpl (SE 36872) by address rather than through the virtual, whose VR slot is unverified.
@@ -1229,15 +1281,16 @@ void Actor::Kill(Actor* apKiller) noexcept
     TiltedPhoques::ThisCall(s_killImpl, this, apKiller, 100.f, true, true);
 
     t_killedOnOwnersWord = pKilledBefore;
-    if (forceAnimation)
-        g_forceAnimation = false;
-    return;
-#endif
+#else
     // TODO: these args are kind of bogus of course
     KillImpl(apKiller, 100.f, true, true);
+#endif
 
-    if (forceAnimation)
+    if (aOnOwnersWord)
         g_forceAnimation = false;
+    // Only now, so that no other thread finds it neither about to die nor dead.
+    GetExtension()->KillQueued = false;
+    NoteKill(this, aOnOwnersWord);
 
     // Papyrus kill will not go through if it is queued by a kill move
     /*

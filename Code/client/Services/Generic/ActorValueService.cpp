@@ -225,7 +225,6 @@ void ActorValueService::OnUpdate(const UpdateEvent& acEvent) noexcept
 
     RunSmallHealthUpdates();
     RunHeldHits();
-    RunDeathStateUpdates();
     RunActorValuesUpdates();
     RunCopyRevivals();
 }
@@ -467,19 +466,21 @@ void ActorValueService::RunSmallHealthUpdates() noexcept
     m_smallSpellChanges.clear();
 }
 
+/**
+ * Tell the server of each actor this game runs that died or came back to life since the last update.
+ * It is called every update right before the actors' places are sent: a dead body's is up to a metre above where it stood (AnimationSystem::SerializeMovement).
+ * A copy moved there before it hears of the death stands in the air for a moment.
+ */
 void ActorValueService::RunDeathStateUpdates() noexcept
 {
-    static Throttle s_sendThrottle(250ms);
-    if (!s_sendThrottle.TakeTurn())
-        return;
-
     auto localView = m_world.view<FormIdComponent, LocalComponent>();
 
     for (auto entity : localView)
     {
         const auto& formIdComponent = localView.get<FormIdComponent>(entity);
         Actor* const pActor = Cast<Actor>(TESForm::GetById(formIdComponent.Id));
-        if (!pActor)
+        // One about to die is reported once it is dead, not as alive in between.
+        if (!pActor || pActor->IsAboutToDie())
             continue;
 
         auto& localComponent = localView.get<LocalComponent>(entity);
@@ -704,7 +705,9 @@ void ActorValueService::ApplyHealthChange(const NotifyHealthChangeBroadcast& acM
     }
     // Nor does a health value alone kill an NPC copy: its owner's death word does (OnDeathStateChange).
     // Killed here while its owner's actor lived on, the copy lay dead where it fell while the real one fought on.
-    else if (IsNpcCopy(pActor) && newHealth < kNpcCopyHealthFloor)
+    // One already dead is left at what it has: any health would stand its body up.
+    // One about to die still counts as living: with none left, the game would kill it here instead of on its main thread.
+    else if (IsNpcCopy(pActor) && (!pActor->IsDead() || pActor->IsAboutToDie()) && newHealth < kNpcCopyHealthFloor)
     {
         SayNpcCopyKeptUp(pActor, newHealth);
         newHealth = kNpcCopyHealthFloor;
@@ -745,26 +748,17 @@ void ActorValueService::ApplyHealthChange(const NotifyHealthChangeBroadcast& acM
 
     if (!pActor->IsDead() && health <= 0.f)
     {
-        ActorExtension* pExtension = pActor->GetExtension();
+        // Repeated kills only disturb the ragdoll and recovery of one that refuses to die, as an essential NPC does.
+        constexpr uint32_t cMostRefusals = 3;
+        const ActorExtension* pExtension = pActor->GetExtension();
         // Players should never be killed.
         // Nor should an actor that is bleeding out: that downed state is recoverable, and essential NPCs stay there.
-        if (pExtension && !pExtension->IsPlayer() && !pActor->actorState.IsBleedingOut())
+        if (pExtension && !pExtension->IsPlayer() && !pActor->actorState.IsBleedingOut() && pExtension->RefusedKills < cMostRefusals)
         {
-            // An essential NPC refuses to die, so IsDead() stays false and every later health broadcast would try again.
-            // After three refusals the actor is left to its owner; repeated kills only disturb its ragdoll and recovery.
-            static TiltedPhoques::Map<uint32_t, uint32_t> s_refused;
-            auto& refusals = s_refused[pActor->formID];
-            if (refusals < 3)
-            {
-                pActor->Kill();
-                if (pActor->IsDead())
-                {
-                    s_refused.erase(pActor->formID);
-                    spdlog::info("Death sync: health broadcast killed actor {:X}", pActor->formID);
-                }
-                else if (++refusals == 3)
-                    spdlog::warn("Death sync: actor {:X} refuses to die (essential, or protected); leaving it to its owner", pActor->formID);
-            }
+            spdlog::info("Death sync: a health broadcast kills actor {:X}", pActor->formID);
+            pActor->Kill();
+            // About to die, it fights no one back.
+            return;
         }
     }
 
@@ -992,8 +986,13 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
 
     if (pActor->IsDead() != acMessage.IsDead)
     {
-        acMessage.IsDead ? pActor->Kill() : pActor->Respawn();
-        spdlog::info("Death sync: remote actor {:X} set {} by its owner (now dead: {})", pActor->formID, acMessage.IsDead ? "dead" : "alive", pActor->IsDead());
+        if (acMessage.IsDead)
+            pActor->Kill();
+        else
+        {
+            pActor->Respawn();
+            spdlog::info("Death sync: remote actor {:X} set alive by its owner (now dead: {})", pActor->formID, pActor->IsDead());
+        }
     }
     else
     {

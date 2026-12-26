@@ -56,6 +56,10 @@ struct ActorExtension
     //! Our own code switched it off (TESObjectREFR::Disable) and has not switched it on since (TESObjectREFR::EnableImpl).
     //! One that is off without this was switched off by the game itself, such as by a script on its base.
     bool OffByOurCode = false;
+    //! How many kills in a row it lived through, as an essential NPC does (Actor::KillNow).
+    uint32_t RefusedKills = 0;
+    //! A kill asked for here is still to be carried out, at the start of the next frame (Actor::IsAboutToDie).
+    bool KillQueued = false;
 
     // TODO: atomic? bool instead? maybe simplify to `IsReenabling()` ?
     // Protects discovery while rebuilding a leveled NPC.

@@ -20,6 +20,7 @@
 #include <World.h>
 #include <Copies/NpcHitDiag.h>
 #include <Copies/DragonActionDiag.h>
+#include <Copies/ReplayedLifeRule.h>
 #include <Copies/Takeover.h>
 
 #include <Forms/TESObjectCELL.h>
@@ -82,6 +83,14 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
             return;
         }
 
+        const ActorExtension* pExtension = apActor->GetExtension();
+        const bool cPlayerCopy = pExtension->IsRemotePlayer();
+        const uint32_t cOwnLife = apActor->actorState.LifeState();
+        const uint32_t cOwnerLife = ActorState::LifeStateOf(it->State1);
+        // What an NPC does as it dies waits until its copy dies too, and that comes with the death message (ActorValueService::OnDeathStateChange).
+        if (!cPlayerCopy && ReplayedLifeRule::WaitsForDeath(cOwnLife, cOwnerLife, aTick - it->Tick))
+            return;
+
         if (aAnimationComponent.ResetBeforeFirstAction || (aAnimationComponent.ReplayCount > 0 && aAnimationComponent.ResetAnimationGraphForReplay))
         {
             if (aAnimationComponent.ResetBeforeFirstAction)
@@ -99,9 +108,7 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         const auto pAction = Cast<BGSAction>(TESForm::GetById(actionId));
         const auto pTarget = Cast<TESObjectREFR>(TESForm::GetById(targetId));
 
-        // The owner's state word also carries the life state (bits 21-24).
-        // Late actions recorded while the body was alive would stand a corpse back up, so once dying or dead that part is kept.
-        // Death messages own it.
+        // The owner's state word also carries the life state (bits 21-24), but only death messages let a copy die (ReplayedLifeRule).
         constexpr uint32_t cLifeStateMask = 0x1E00000;
         // Every copy keeps its own knock state (bits 25-27): its fall and its get-up run on this game's physics.
         // With the owner's written over it, a copy thrown to the floor here would count as standing and never get up (live-copy-knockdown).
@@ -109,10 +116,14 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         // Another player's copy never goes down (ActorValueService keeps it at 25 health).
         // It keeps its own life state too, and the owner's "Ragdoll" is not replayed on it.
         // A replayed fall would leave the copy on the floor, since the later "GetUpBegin" does not stand it up.
-        const bool cPlayerCopy = apActor->GetExtension()->IsRemotePlayer();
         const uint32_t cOwnStateBefore = apActor->actorState.flags1;
         uint32_t keptMask = cKnockStateMask;
-        if (cPlayerCopy || apActor->actorState.IsDeadOrDying())
+#ifdef SKYRIMVR
+        constexpr bool cDeathRefused = false; // Actor::Kill sees to that (HookCanBeKilledBy)
+#else
+        const bool cDeathRefused = pExtension->DeadAtOwner && !pExtension->AwaitingFirst3D && !ReplayedLifeRule::IsDeath(cOwnLife);
+#endif
+        if (cPlayerCopy || ReplayedLifeRule::KeepsOwnLife(cOwnLife, cOwnerLife, cDeathRefused))
             keptMask |= cLifeStateMask;
         apActor->actorState.flags1 = (first.State1 & ~keptMask) | (apActor->actorState.flags1 & keptMask);
         apActor->actorState.flags2 = first.State2;

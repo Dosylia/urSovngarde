@@ -1,3 +1,4 @@
+#include <Copies/FrameStartKills.h>
 #include <Games/Skyrim/VR/VRBodySync.h>
 #include <Games/Skyrim/Watches/BoneHold.h>
 #include <Games/Skyrim/Watches/EyeBoneWatch.h>
@@ -130,6 +131,7 @@ short TP_MAKE_THISCALL(HookMainUpdate, Main)
     ReleaseClosedSkillsTrees();
     RunHeldMapHide();
     VRBodySync::AddPendingWeaponBodies();
+    FrameStartKills::CarryOut();
     if (entt::locator<World>::has_value())
         World::Get().GetCharacterService().LayDownStandingBodies();
     // On the main thread between frames: the client's own update may run on another thread during a load.
@@ -167,7 +169,7 @@ static bool SwapMainUpdateCall() noexcept
     if (!PatchCheck::IsCallToOrSwapped(pCall, MainLoop::FindMainUpdate(), cGame.Begin, cGame.End))
     {
         spdlog::error("Main loop: {} is not the call to Main::Update ({}), leaving it alone; the work between frames does not run "
-                      "(the Sleep/Wait OK works as in the game and time is not shared, queued copies are not switched off there)",
+                      "(the Sleep/Wait OK works as in the game and time is not shared, queued copies are not switched off there, and no NPC dies on another game's word)",
                       fmt::ptr(pCall), PatchCheck::Bytes(pCall, PatchCheck::kCallLength));
         return false;
     }
