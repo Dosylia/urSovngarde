@@ -5,9 +5,42 @@
 
 struct BSScript
 {
+    // CommonLibVR-NG BSScript::ObjectTypeInfo: the script's name sits behind its reference count.
+    struct ObjectType
+    {
+        uint64_t refCount;
+        BSFixedString name;
+    };
+    static_assert(offsetof(ObjectType, name) == 0x8);
+
+    // CommonLibVR-NG BSScript::Object: the state sits behind the flags and the type.
     struct Object
     {
         uint64_t GetHandle();
+
+        uint32_t flags;
+        ObjectType* pType;
+        BSFixedString currentState;
+    };
+    static_assert(offsetof(Object, currentState) == 0x10);
+
+    /**
+     * What ForEachBoundObject calls for each script on an object (CommonLibVR-NG IForEachScriptObjectFunctor).
+     */
+    struct IScriptVisitor
+    {
+        static constexpr uint32_t kStop = 0;
+        static constexpr uint32_t kContinue = 1;
+
+        virtual ~IScriptVisitor() = default;
+        /**
+         * Look at one script of the object.
+         *
+         * @param apScript The script on that object.
+         * @param aFlag The game's own mark on it; not used.
+         * @return kContinue to go on to its next script, kStop to end.
+         */
+        virtual uint32_t Visit(Object* apScript, bool aFlag) = 0;
     };
 
     struct Variable
@@ -111,7 +144,8 @@ struct BSScript
 
         virtual ~IFunctionArguments() {}
 
-        virtual void Prepare(Statement* apUnk) noexcept = 0;
+        // Fills in the values of a call; false calls it off (CommonLibVR-NG IFunctionArguments).
+        virtual bool Prepare(Statement* apUnk) noexcept = 0;
     };
 
     struct Stack
@@ -148,7 +182,7 @@ struct BSScript
         virtual bool HandleIsType(uint32_t aType, uint64_t aHandle);
         virtual bool IsHandleObjectAvailable(uint64_t aHandle);
         virtual uint64_t GetInvalidHandle();
-        virtual void sub_04();
+        virtual uint64_t GetHandleForObject(uint32_t aType, const void* apObject);
         virtual void sub_05();
         virtual void sub_06();
         virtual void sub_07();
@@ -191,7 +225,7 @@ struct BSScript
         // VR has two extra virtuals here, which shifts every later slot (SendEvent, GetObjectHandlePolicy).
         virtual void VR_Unk_1B();
 #endif
-        virtual void sub_1B();
+        virtual void ForEachBoundObject(uint64_t aHandle, IScriptVisitor* apVisitor);
 #ifdef SKYRIMVR
         virtual void VR_Unk_1D();
 #endif

@@ -8,6 +8,7 @@ enum class FormType : uint8_t
     Enchantment = 21,
     Spell = 22,
     Scroll = 23,
+    Activator = 24,
     Armor = 26,
     Book = 27,
     Container = 28,

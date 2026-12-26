@@ -19,6 +19,7 @@ enum class ExtraDataType : uint32_t
     LeveledCreature = 0x2D,
     CannotWear = 0x3D,
     Poison = 0x3E,
+    ActivateRef = 0x52,
     Faction = 0x5B,
     Primitive = 0x67,
     AliasInstanceArray = 0x88,
