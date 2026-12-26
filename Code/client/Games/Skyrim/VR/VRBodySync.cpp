@@ -3847,6 +3847,7 @@ struct PlacedCorpse
     float ApartBeforeMove = -1.f; // how far it lay when last moved for this place; -1: not moved yet
     uint32_t Fruitless = 0;
     uint32_t Streak = 0; // moves in a row
+    bool LiftedUp = false; // it had fallen under the ground and was put back once for this place
     bool SaidInView = false;
     std::chrono::steady_clock::time_point PosedAt{}; // the end of the owner's last drag this has seen
     // TEMPORARY, for the CorpseFall line: when this body was first measured, how far below its owner's corpse it was then, and whether its fall was logged.
@@ -6291,6 +6292,7 @@ void ForgetCorpse(const uint32_t aFormId) noexcept
  * Move a dead body whose owner has it elsewhere to where the owner has it, by moving its ragdoll, which it is drawn from.
  * A living NPC knocked down here is moved only right after its owner carried it.
  * Every rigid body moves by the same offset, when it lies more than 64 units away across the ground, or more than 256 below (at most twice a second).
+ * One that lay that deep is put back up once only, until its owner has it somewhere else.
  * A copy made here whose ragdoll lies deep under the ground and still drops is not moved but switched off (FallStop).
  *
  * @param apActor The body's copy.
@@ -6365,7 +6367,8 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
     // The owner sends its body's 3D root, a few tens of units from its ragdoll's root, so a settled body is never that deep.
     constexpr float cFallenDepth = 256.f;
     const float cDepth = acWanted.z - cRagdollRoot.z;
-    const float cApart = cDepth > cFallenDepth ? glm::distance(acWanted, cRagdollRoot) : glm::length(glm::vec2{acWanted.x - cRagdollRoot.x, acWanted.y - cRagdollRoot.y});
+    const bool cFallen = cDepth > cFallenDepth;
+    const float cApart = cFallen ? glm::distance(acWanted, cRagdollRoot) : glm::length(glm::vec2{acWanted.x - cRagdollRoot.x, acWanted.y - cRagdollRoot.y});
 
     // TEMPORARY: a copy's ragdoll found under the ground, with how far under it was when first measured, to tell a fall at death from a later one.
     if (placed.FirstSeenAt == std::chrono::steady_clock::time_point{})
@@ -6373,7 +6376,7 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
         placed.FirstSeenAt = cNow;
         placed.FirstDepth = cDepth;
     }
-    if (cDepth > cFallenDepth && !placed.SaidFallen)
+    if (cFallen && !placed.SaidFallen)
     {
         placed.SaidFallen = true;
         spdlog::info("CorpseFall: {:X}'s ragdoll lies {:.0f} units below where its owner's corpse is, {:.1f} s after it was first measured here, when it lay {:.0f} units below "
@@ -6409,8 +6412,12 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
         placed.WantedAt = acWanted;
         placed.ApartBeforeMove = -1.f;
         placed.Fruitless = 0;
+        placed.LiftedUp = false;
         placed.SaidInView = false;
     }
+    // A body that falls again after it was put back has no ground here, and putting it back over and over makes it flicker.
+    if (cFallen && placed.LiftedUp)
+        return false;
     // A player would see the move as a jump, so it waits until they see neither end of it.
     // Not a body whose owner's bones just stopped: the player sees it where its owner left it, and its ragdoll must be there too.
     const bool cJustPosed = cPosedAt && cNow - *cPosedAt < std::chrono::seconds(10);
@@ -6468,6 +6475,7 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
     placed.MovedAt = cNow;
     placed.SayAfter = true;
     ++placed.Streak;
+    placed.LiftedUp = placed.LiftedUp || (cFallen && moved > 0);
     spdlog::info("CorpseDiag: {:X}'s ragdoll lay {:.0f} units from where its owner's corpse is; moved there ({} bodies); "
                  "from ({:.0f}) to ({:.0f}); its cell {:X}, attached {}",
                  apActor->formID, cApart, moved, cRagdollRoot, acWanted,

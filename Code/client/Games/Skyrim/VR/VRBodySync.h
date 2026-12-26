@@ -51,6 +51,7 @@ void PulseClashHaptics(uint8_t aSide) noexcept;
  * Move a dead body whose owner has it elsewhere to where the owner has it, by moving its ragdoll, which it is drawn from.
  * A living NPC knocked down here is moved only right after its owner carried it.
  * Every rigid body moves by the same offset, when it lies more than 64 units away across the ground, or more than 256 below (at most twice a second).
+ * One that lay that deep is put back up once only, until its owner has it somewhere else.
  * A copy made here whose ragdoll lies deep under the ground and still drops is not moved but switched off (FallStop).
  *
  * @param apActor The body's copy.
