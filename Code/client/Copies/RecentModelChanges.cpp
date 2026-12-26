@@ -63,6 +63,30 @@ uint64_t CountMillisecondsBetween(const uint64_t aStamp, const uint64_t aNow) no
     // steady_clock ticks are nanoseconds on MSVC; this only has to be readable, not exact.
     return aNow > aStamp ? (aNow - aStamp) / 1000000ull : 0ull;
 }
+
+/**
+ * Find the newest change to one actor's 3D that the ring still holds, of the kinds asked for.
+ *
+ * @param apActor The actor; null finds none.
+ * @param acIsWanted Tells whether a kind of change is asked for.
+ * @return The change, or null when the ring holds none.
+ */
+template <class TIsWanted> const Entry* FindNewestChange(const Actor* apActor, const TIsWanted& acIsWanted) noexcept
+{
+    const uint32_t cWritten = s_next.load(std::memory_order_relaxed);
+    if (!apActor || cWritten == 0)
+        return nullptr;
+
+    const uint64_t cAddress = reinterpret_cast<uint64_t>(apActor);
+    const uint32_t cHeld = cWritten < kCount ? cWritten : static_cast<uint32_t>(kCount);
+    for (uint32_t i = 1; i <= cHeld; ++i)
+    {
+        const Entry& entry = s_ring[(cWritten - i) % kCount];
+        if (entry.Address == cAddress && entry.FormId == apActor->formID && acIsWanted(entry.What))
+            return &entry;
+    }
+    return nullptr;
+}
 } // namespace
 
 void Note(const Actor* apActor, const Kind aKind) noexcept
@@ -148,20 +172,10 @@ void Report(const uint64_t* apRegisters, const size_t aRegisterCount, const uint
  */
 std::string DescribeNewestChange(const Actor* apActor) noexcept
 {
-    const uint32_t cWritten = s_next.load(std::memory_order_relaxed);
-    if (!apActor || cWritten == 0)
+    const Entry* pNewest = FindNewestChange(apActor, [](const Kind) { return true; });
+    if (!pNewest)
         return "none noted";
-
-    const uint64_t cAddress = reinterpret_cast<uint64_t>(apActor);
-    const uint32_t cHeld = cWritten < kCount ? cWritten : static_cast<uint32_t>(kCount);
-    for (uint32_t i = 1; i <= cHeld; ++i)
-    {
-        const Entry& entry = s_ring[(cWritten - i) % kCount];
-        if (entry.Address != cAddress || entry.FormId != apActor->formID)
-            continue;
-        return fmt::format("{} {} ms ago", KindName(entry.What), CountMillisecondsBetween(entry.Stamp, ReadClockTicks()));
-    }
-    return "none noted";
+    return fmt::format("{} {} ms ago", KindName(pNewest->What), CountMillisecondsBetween(pNewest->Stamp, ReadClockTicks()));
 }
 
 /**
@@ -173,18 +187,8 @@ std::string DescribeNewestChange(const Actor* apActor) noexcept
  */
 uint64_t NewestRebuildStamp(const Actor* apActor) noexcept
 {
-    const uint32_t cWritten = s_next.load(std::memory_order_relaxed);
-    if (!apActor || cWritten == 0)
-        return 0;
-    const uint64_t cAddress = reinterpret_cast<uint64_t>(apActor);
-    const uint32_t cHeld = cWritten < kCount ? cWritten : static_cast<uint32_t>(kCount);
-    for (uint32_t i = 1; i <= cHeld; ++i)
-    {
-        const Entry& entry = s_ring[(cWritten - i) % kCount];
-        const bool cDropsThe3D = entry.What == Kind::Moved || entry.What == Kind::Rebuilt || entry.What == Kind::Disable || entry.What == Kind::Deleted;
-        if (entry.Address == cAddress && entry.FormId == apActor->formID && cDropsThe3D)
-            return entry.Stamp;
-    }
-    return 0;
+    const Entry* pNewest = FindNewestChange(
+        apActor, [](const Kind aKind) { return aKind == Kind::Moved || aKind == Kind::Rebuilt || aKind == Kind::Disable || aKind == Kind::Deleted; });
+    return pNewest ? pNewest->Stamp : 0;
 }
 } // namespace RecentModelChanges

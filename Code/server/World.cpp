@@ -38,7 +38,6 @@ World::World()
     assert(ToInteger(cReservedZero) == 0);
 
     m_spAdminService = std::make_shared<AdminService>(*this, m_dispatcher);
-    spdlog::default_logger()->sinks().push_back(std::static_pointer_cast<spdlog::sinks::sink>(m_spAdminService));
 
     ctx().emplace<CharacterService>(*this, m_dispatcher);
     ctx().emplace<PresenceService>(*this, m_dispatcher);

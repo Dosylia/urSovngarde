@@ -368,6 +368,8 @@ void VRConnectService::OnConnected(const ConnectedEvent&) noexcept
     // Connected somewhere else from the menu: a drop from there must not come back to the friend's server.
     if (m_chosen && m_transport.GetServerEndpoint() != m_chosen->Address.c_str())
         m_chosen.reset();
+    // The address that answered is the one to come back to after an outage.
+    m_chosenNext.clear();
     m_state = State::kOnline;
     m_failedAttempts = 0;
     m_autoConnectDone = true;

@@ -75,7 +75,7 @@ Checks:
                                                                           its place (default 15)
     ref <hex> feet still <s> [<limit>] | ref <hex> feet moving <s>        the same for an actor of the game's own
 
-A form in a `log DO` line can be written as `<plugin>:<its id in that plugin>`, as `Dragonborn.esm:02173B`: the driver writes it as the
+A form in a `log DO` line, or the item of `equipped` and `unequipped`, can be written as `<plugin>:<its id in that plugin>`, as `Dragonborn.esm:02173B`: the driver writes it as the
 form id the game loaded it under, as modlists load the same plugin at different places (Dragonborn.esm is 02 in FUS's game, 04 in MGO's).
 A line `log DO console <command>` runs that console command in the game at that point of the script, and
 `log DO f6` presses F6, which connects or disconnects the game. `log DO key <name> <ms>` holds a key down in the game for that long (DevBench's keyboard input; `w` walks the player
@@ -2227,7 +2227,8 @@ class Run:
                     detail = 'actor %s, %s holds %s' % (form, 'left hand' if what == 'lefthand' else 'right hand', got or weapon)
                 elif what in ('equipped', 'unequipped'):
                     # "copy equipped <hex>": whether the game's copy has that item equipped, asked of the game itself.
-                    held = papyrus('Actor', 'IsEquipped', form, [{'form': '0x' + words[2]}])
+                    # The item can be written as <plugin>:<id>, as in a DO line.
+                    held = papyrus('Actor', 'IsEquipped', form, [{'form': '0x' + plugin_forms(words[2])}])
                     ok = isinstance(held, bool) and held is (what == 'equipped')
                     detail = 'actor %s, IsEquipped(%s) %s' % (form, words[2], held)
                 elif what in ('standing', 'lying', 'down'):

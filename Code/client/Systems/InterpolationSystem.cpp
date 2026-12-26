@@ -5,6 +5,7 @@
 #include <Systems/InterpolationSystem.h>
 #include <Systems/SpawnReveal.h>
 #include <Components.h>
+#include <Copies/BoneBlend.h>
 
 #include <AI/AIProcess.h>
 #include <Misc/MiddleProcess.h>
@@ -309,7 +310,7 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
 
     while (movements.size() > 2)
     {
-        const auto second = *(++movements.begin());
+        const auto& second = *(++movements.begin());
         if (aTick > second.Tick)
             movements.pop_front();
         else
@@ -537,10 +538,7 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
             if (!vrPose.NoBones)
             {
                 // Legs only between two points that both carry them (the sender's trackers can come and go).
-                vrPose.HasLegs = pBefore->VRPoseData.HasLegs && pAfter->VRPoseData.HasLegs;
-                const size_t boneCount = vrPose.HasLegs ? VRPose::kBoneCount : VRPose::kUpperBoneCount;
-                for (size_t i = 0; i < boneCount; ++i)
-                    vrPose.Bones[i] = glm::slerp(static_cast<glm::quat>(pBefore->VRPoseData.Bones[i]), static_cast<glm::quat>(pAfter->VRPoseData.Bones[i]), poseDelta);
+                BlendBones(pBefore->VRPoseData, pAfter->VRPoseData, poseDelta, vrPose);
             }
             // Fingers are sent only when they change, so the newest set around the pose tick is passed on.
             // The body sync keeps the last one it received. No blending: a grip is a step.

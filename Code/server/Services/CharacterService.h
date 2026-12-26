@@ -69,6 +69,18 @@ protected:
     void OnCharacterRemoveEvent(const CharacterRemoveEvent& acEvent) const noexcept;
     void OnCharacterSpawned(const CharacterSpawnedEvent& acEvent) const noexcept;
     void OnReferencesMoveRequest(const PacketEvent<ClientReferencesMoveRequest>& acMessage) const noexcept;
+    /**
+     * Take the bones of a living NPC from the game whose player holds it, when another game runs it, and pass them to that game.
+     * An NPC that would lose by changing games stays with its owner while it is held, as one that sits would lose its seat.
+     * Only its bones are taken: where it stands and what it does stay its owner's.
+     * The other players get them with its owner's next report (OnReferencesMoveRequest).
+     *
+     * @param apHolder The player who sent them.
+     * @param aEntity The NPC; anything else, or one out of the holder's range, is ignored.
+     * @param aTick The moment they are of.
+     * @param acUpdate The holder's report of the NPC.
+     */
+    void RelayHeldBones(Player* apHolder, entt::entity aEntity, uint64_t aTick, const ReferenceUpdate& acUpdate) const noexcept;
     void OnActionEventsRequest(const PacketEvent<RequestActionEvents>& acMessage) const noexcept;
     /**
      * Keep a character's actions as its owner sent them, but for those a script cancels: the current one, and the history a player who comes into range later is sent.

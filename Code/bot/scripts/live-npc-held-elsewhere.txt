@@ -1,0 +1,35 @@
+# An NPC this game runs shows what another player's hand does to it, and stays this game's.
+#
+#   python Tools\VR\live-check.py live-npc-held-elsewhere
+#   python Tools\VR\live-check.py --expect-fail live-npc-held-elsewhere     on a build without the change: must be RED
+#
+# The holder's game does not take over an NPC that sits, so it sends the NPC's bones and the server passes them to the game that runs it (RelayHeldBones, HeldElsewhere).
+# The bot stands for the holder: it sends the bones of this game's player, recorded a moment before, as Lydia's.
+# The log says that she is given them; how it looks, and a real hand on an NPC that sits, are checked in play.
+log live npc held elsewhere
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+capture other 2
+
+log -- Lydia beside the player, run by this game
+# In a save from before the main quest gives the player Lydia, she is switched off.
+log DO papyrus ObjectReference Enable A2C94 b:false
+log DO papyrus ObjectReference MoveTo A2C94 14 f:150 f:0 f:0 b:false
+waitfor known ref:A2C94 40
+wait 5
+expect ownedby ref:A2C94 other
+
+log -- the bot's player holds her: her bones come from the bot, and this game draws them
+holdbones ref:A2C94 5
+wait 3
+log CHECK logged HeldActor: NPC A2C94 \(server id \w+\), which this game runs, is in another player's hand
+log CHECK logged VRBodySync: posing NPC A2C94 from the bones of the player who holds it
+log CHECK logged HeldActor: NPC A2C94 \(server id \w+\) is no longer shown in another player's hand, after \d+ ms
+expect ownedby ref:A2C94 other
+log CHECK game alive
+wait 2
+log done
+stop

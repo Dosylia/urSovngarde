@@ -78,7 +78,6 @@ private:
 
     void SendFriends(std::chrono::steady_clock::time_point aNow) noexcept;
     void AskPublicAddress() noexcept;
-    void SendToPage(const char* apEvent, const std::string& acText) const noexcept;
 
     World& m_world;
     TransportService& m_transport;

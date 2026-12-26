@@ -136,7 +136,6 @@ struct PlayerCharacter : Actor
     //! AddMapMarker is true only when it added the handle: false when it was there already or could not be added.
     bool AddMapMarker(uint32_t aHandle) noexcept;
     bool RemoveMapMarker(uint32_t aHandle) noexcept;
-    bool HasMapMarker(uint32_t aHandle) noexcept;
 #endif
 
     struct Objective

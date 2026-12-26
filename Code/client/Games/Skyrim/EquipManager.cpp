@@ -8,6 +8,7 @@
 
 #include <World.h>
 #include <Copies/RecentModelChanges.h>
+#include <ModCompat/BodyCoverItem.h>
 
 #include <Games/Skyrim/Forms/TESAmmo.h>
 #include <AI/AIProcess.h>
@@ -191,7 +192,13 @@ void* TP_MAKE_THISCALL(EquipHook, EquipManager, Actor* apActor, TESForm* apItem,
     {
         spdlog::debug("Actor[{:X}]::Equip(), item form id: {:X}", apActor->formID, apItem->formID);
         if (!ScopedEquipOverride::IsOverriden())
-            return nullptr;
+        {
+            // Only the owner's game dresses a copy, except for the cover item this game's own mod puts on it (live-copy-body-cover).
+            if (!BodyCoverItem::MayCopyPutOn(*apActor, apItem, apData->bQueueEquip))
+                return nullptr;
+            if (!apData->bQueueEquip)
+                spdlog::info("BodyCover: copy {:X} puts its cover item on", apActor->formID);
+        }
     }
 
     // Consumables are "equipped" as well. We don't want this to sync, for several reasons.
@@ -261,7 +268,7 @@ void* TP_MAKE_THISCALL(EquipSpellHook, EquipManager, Actor* apActor, TESForm* ap
         EquipmentChangeEvent evt{};
         evt.ActorId = apActor->formID;
         evt.ItemId = apSpell->formID;
-        evt.EquipSlotId = apData->pEquipSlot->formID;
+        evt.EquipSlotId = apData->pEquipSlot ? apData->pEquipSlot->formID : 0;
         evt.IsSpell = true;
 
         QueueEquipmentChange(apActor, std::move(evt));
@@ -286,7 +293,7 @@ void* TP_MAKE_THISCALL(UnEquipSpellHook, EquipManager, Actor* apActor, TESForm* 
         EquipmentChangeEvent evt{};
         evt.ActorId = apActor->formID;
         evt.ItemId = apSpell->formID;
-        evt.EquipSlotId = apData->pEquipSlot->formID;
+        evt.EquipSlotId = apData->pEquipSlot ? apData->pEquipSlot->formID : 0;
         evt.Unequip = true;
         evt.IsSpell = true;
 

@@ -77,6 +77,21 @@ template <class T> bool IsStillOurs(const TESObjectREFR* apRef, const T& acMotio
     return acMotion.BaseFormId == 0 || (apRef->baseForm && apRef->baseForm->formID == acMotion.BaseFormId);
 }
 
+/**
+ * Give an object held still here for another player back to physics, so that it falls.
+ *
+ * @param aRefFormId The object's reference.
+ * @param acMotion What is known of its movement; nothing is done unless it is held.
+ */
+template <class T> void LetGoIfHeld(const uint32_t aRefFormId, const T& acMotion) noexcept
+{
+    if (!acMotion.Held)
+        return;
+    const TESObjectREFR* pRef = Cast<TESObjectREFR>(TESForm::GetById(aRefFormId));
+    if (pRef && !pRef->IsDeleted() && IsStillOurs(pRef, acMotion))
+        pRef->SetMotionType(TESObjectREFR::kMotionDynamic);
+}
+
 //! Movement worth sending: a couple of units or a few degrees of turn; less is physics jitter.
 constexpr float kMovedDistance = 2.f;
 constexpr float kMovedAngle = 0.05f;
@@ -216,6 +231,13 @@ void DroppedItemService::OnConnected(const ConnectedEvent&) noexcept
 
 void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
 {
+    // Whatever the other player was holding is let go here.
+    for (const auto& [id, refFormId] : m_refById)
+        if (const auto cMotion = m_motion.find(id); cMotion != m_motion.end())
+            LetGoIfHeld(refFormId, cMotion->second);
+    for (const auto& [formId, motion] : m_objectMotion)
+        LetGoIfHeld(formId, motion);
+
     // Ids belong to one server session's view; a reconnect gets them again with the next cell entry.
     m_refById.clear();
     m_idByRef.clear();
@@ -223,15 +245,6 @@ void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
     m_announced.clear();
     m_reportedOldDrops = false;
     m_motion.clear();
-
-    // Whatever the other player was holding is let go here.
-    for (const auto& [formId, motion] : m_objectMotion)
-    {
-        if (!motion.Held)
-            continue;
-        if (TESObjectREFR* pRef = Cast<TESObjectREFR>(TESForm::GetById(formId)); pRef && !pRef->IsDeleted())
-            pRef->SetMotionType(TESObjectREFR::kMotionDynamic);
-    }
     m_objectMotion.clear();
     m_objectCandidates.clear();
 }

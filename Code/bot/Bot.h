@@ -108,7 +108,7 @@ struct KnownActor
     //! Where its owner's game last reported it (ServerReferencesMoveRequest), for `markpos` and `movedfrommark`.
     glm::vec3 Position{};
     bool PositionKnown{};
-    //! When its owner's game last sent its bones (a dead body being moved there), for `bonesago`.
+    //! When its bones last came (a dead body being moved, an NPC in a player's hand), for `bonesago`.
     std::chrono::steady_clock::time_point BonesAt{};
     std::chrono::steady_clock::time_point LastChange{};
     //! What this actor was last seen equipping, by base form id. Empty once it unequips. Last, so that
@@ -390,6 +390,12 @@ private:
     //! "ref:<hex>": the actor the server sent for that placed reference, the newest if it sent more than one; null if none.
     //! Checks and commands find it the same way.
     const KnownActor* ActorOfRef(const std::string& acWord) const noexcept;
+    /**
+     * Find the bones of the newest captured update that has some.
+     *
+     * @return Its pose, or null when nothing captured holds bones.
+     */
+    const VRPose* LastCapturedBones() const noexcept;
     //! The same, or the last one found once it has gone: what the server said about a player that left is still about that player.
     uint32_t OtherPlayerIdOrLast() const noexcept;
     /**

@@ -203,17 +203,6 @@ float DistanceGain(float aDistance) noexcept
     return cFade * cFade;
 }
 
-Actor* FindPlayerActor(World& aWorld, uint32_t aPlayerId) noexcept
-{
-    auto view = aWorld.view<FormIdComponent, PlayerComponent>();
-    for (const auto cEntity : view)
-    {
-        if (view.get<PlayerComponent>(cEntity).Id == aPlayerId)
-            return Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(cEntity).Id));
-    }
-    return nullptr;
-}
-
 // Where our ears are: the headset in VR, else the character's head facing its heading.
 bool ListenerPose(glm::vec3& aPosition, glm::vec3& aForward, glm::vec3& aRight) noexcept
 {
@@ -826,7 +815,7 @@ void VoiceService::PlaceSpeaker(uint32_t aPlayerId, Speaker& aSpeaker) noexcept
     float pan = 0.f; // -1 left, 1 right
 
     glm::vec3 listener{}, forward{}, right{};
-    Actor* pActor = FindPlayerActor(m_world, aPlayerId);
+    Actor* pActor = Utils::FindPlayerActor(m_world, aPlayerId);
     if (pActor && ListenerPose(listener, forward, right))
     {
         const glm::vec3 cMouth(pActor->position.x, pActor->position.y, pActor->position.z + kHeadHeight);

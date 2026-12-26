@@ -363,6 +363,22 @@ void OverlayService::SetVersion(const std::string& acVersion)
     m_pOverlay->ExecuteAsync("setVersion", pArguments);
 }
 
+/**
+ * Call one of the menu page's events with a text; nothing happens while there is no page.
+ *
+ * @param apEvent The event's name on the page.
+ * @param acText The text it is given.
+ */
+void OverlayService::SendTextToPage(const char* apEvent, const std::string& acText) const noexcept
+{
+    if (!m_pOverlay)
+        return;
+
+    auto pArguments = CefListValue::Create();
+    pArguments->SetString(0, acText);
+    m_pOverlay->ExecuteAsync(apEvent, pArguments);
+}
+
 void OverlayService::SendSystemMessage(const std::string& acMessage)
 {
     if (!m_pOverlay)

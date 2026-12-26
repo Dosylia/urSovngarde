@@ -148,6 +148,14 @@ while ((Get-Date) -lt $deadline) {
 }
 if (-not $hostReady) { Write-Host "The watching bot never reached the world; running anyway" -ForegroundColor Yellow }
 
+# A pair can have a third player beside its two, who only looks on: <pair>-third.txt.
+$thirdBot = $null
+if ($Pair -and (Test-Path (Join-Path $release "scripts\$Pair-third.txt"))) {
+    $thirdBot = Start-Process -FilePath $bot -WorkingDirectory $release -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $release 'logs\third.log') `
+        -ArgumentList @("scripts\$Pair-third.txt", '--server', $Server, '--name', 'Third', '--x', '400', '--y', '0', '--max-runtime', $MaxRuntime)
+    $null = $thirdBot.Handle
+}
+
 if ($SelfCheck) {
     Write-Host "`nSelf-check: these two runs MUST fail" -ForegroundColor Cyan
     $selfOk = $true
@@ -249,6 +257,20 @@ finally {
             Write-Host "Watcher passed: every value it checked came from the other client" -ForegroundColor Green
         }
     }
+    if ($thirdBot) {
+        if (-not $thirdBot.WaitForExit(90000)) {
+            Write-Host "The third player never finished" -ForegroundColor Red
+            $failures++
+            Stop-Process -Id $thirdBot.Id -Force -ErrorAction SilentlyContinue
+        }
+        elseif ($thirdBot.ExitCode -ne 0) {
+            Write-Host "The third player FAILED (exit $($thirdBot.ExitCode)): see logs\third.log" -ForegroundColor Red
+            $failures++
+        }
+        else {
+            Write-Host "The third player passed" -ForegroundColor Green
+        }
+    }
     if ($hostBot -and -not $hostBot.HasExited) { Stop-Process -Id $hostBot.Id -Force -ErrorAction SilentlyContinue }
     if ($startedServer -and -not $KeepServer) {
         Get-Process urSovngardeServer, SkyrimTogetherServer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -256,6 +278,7 @@ finally {
     }
 }
 
-Write-Host "`nbot $botVersion : $($run - $failures) of $run runs passed" -ForegroundColor $(if ($failures) { 'Red' } else { 'Green' })
+# One run can fail in each of its bots.
+Write-Host "`nbot $botVersion : $([Math]::Max(0, $run - $failures)) of $run runs passed" -ForegroundColor $(if ($failures) { 'Red' } else { 'Green' })
 if ($failures) { exit 1 }
 exit 0

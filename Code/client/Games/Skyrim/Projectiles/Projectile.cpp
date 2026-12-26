@@ -528,6 +528,9 @@ BSPointerHandle<Projectile>* TP_MAKE_THISCALL(HookLaunch, BSPointerHandle<Projec
     Projectile* pProjectile = Cast<Projectile>(pObject);
 
     TP_ASSERT(pProjectile, "No projectile found.");
+    // Nothing was launched, so there is nothing to send.
+    if (!pProjectile)
+        return result;
 
     Event.Power = pProjectile->fPower;
     // A copy the mod has no extension for (most creatures) can launch here too; its impact says so, and the server names it.

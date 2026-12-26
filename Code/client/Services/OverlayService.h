@@ -71,6 +71,13 @@ struct OverlayService
     OverlayApp* GetOverlayApp() const noexcept { return m_pOverlay.get(); }
 
     void SendSystemMessage(const std::string& acMessage);
+    /**
+     * Call one of the menu page's events with a text; nothing happens while there is no page.
+     *
+     * @param apEvent The event's name on the page.
+     * @param acText The text it is given.
+     */
+    void SendTextToPage(const char* apEvent, const std::string& acText) const noexcept;
 
     void SetPlayerHealthPercentage(uint32_t aFormId) const noexcept;
 

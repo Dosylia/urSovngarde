@@ -795,6 +795,45 @@ void CharacterService::OnCharacterSpawned(const CharacterSpawnedEvent& acEvent) 
     GameServer::Get()->GetWorld().GetScriptService().HandleCharacterSpawn(acEvent.Entity);
 }
 
+/**
+ * Take the bones of a living NPC from the game whose player holds it, when another game runs it, and pass them to that game.
+ * An NPC that would lose by changing games stays with its owner while it is held, as one that sits would lose its seat.
+ * Only its bones are taken: where it stands and what it does stay its owner's.
+ * The other players get them with its owner's next report (OnReferencesMoveRequest).
+ *
+ * @param apHolder The player who sent them.
+ * @param aEntity The NPC; anything else, or one out of the holder's range, is ignored.
+ * @param aTick The moment they are of.
+ * @param acUpdate The holder's report of the NPC.
+ */
+void CharacterService::RelayHeldBones(Player* apHolder, const entt::entity aEntity, const uint64_t aTick, const ReferenceUpdate& acUpdate) const noexcept
+{
+    const VRPose& pose = acUpdate.UpdatedVRPose;
+    if (!pose.HasData || pose.NoBones || pose.HasRootPosition)
+        return;
+
+    const auto view = m_world.view<OwnerComponent, CharacterComponent, CellIdComponent>();
+    const auto it = view.find(aEntity);
+    if (it == view.end())
+        return;
+    const auto& character = view.get<CharacterComponent>(*it);
+    Player* const pOwner = view.get<OwnerComponent>(*it).GetOwner();
+    if (!pOwner || pOwner == apHolder || character.IsPlayer() || character.IsDead() || !view.get<CellIdComponent>(*it).IsInRange(apHolder->GetCellComponent(), false))
+        return;
+
+    // With two players' hands on it, the first one's bones are kept until that hand lets go.
+    const auto cNow = std::chrono::steady_clock::now();
+    if (const auto* pHeld = m_world.try_get<HeldBonesComponent>(aEntity); pHeld && pHeld->IsFresh(cNow) && (pHeld->HolderId != apHolder->GetId() || pHeld->Tick >= aTick))
+        return;
+    m_world.emplace_or_replace<HeldBonesComponent>(aEntity, HeldBonesComponent{apHolder->GetId(), aTick, cNow, pose});
+
+    // Whole, with where the holder's game shows it: the owner's game may not know yet that it was given the NPC, and then takes this for a report of its copy.
+    ServerReferencesMoveRequest message;
+    message.Tick = aTick;
+    message.Updates[World::ToInteger(aEntity)] = acUpdate;
+    pOwner->Send(message, TiltedPhoques::kUnreliableNoNagle);
+}
+
 void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReferencesMoveRequest>& acMessage) const noexcept
 {
     OwnerView<AnimationComponent, MovementComponent, CellIdComponent> view(m_world, acMessage.GetSender());
@@ -817,7 +856,8 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         auto itor = view.find(entity);
         if (itor == std::end(view))
         {
-            spdlog::debug("{:x} requested move of {:x} but does not exist", acMessage.pPlayer->GetConnectionId(), World::ToInteger(entity));
+            // Not the sender's: only the bones of an NPC in its player's hand are taken.
+            RelayHeldBones(acMessage.pPlayer, entity, message.Tick, entry.second);
             continue;
         }
 
@@ -869,6 +909,18 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         relayed.UpdatedVRPose = update.UpdatedVRPose;
         const size_t cEntryBits = Packer::EntryBits(s_scratch, entry.first, relayed);
 
+        // An NPC in the hand of a player whose game does not run it: the others get that hand's bones with its owner's report.
+        // The holder does not, as the hand itself moves the NPC there.
+        const auto* pHeld = update.UpdatedVRPose.HasData ? nullptr : m_world.try_get<HeldBonesComponent>(entity);
+        std::optional<ReferenceUpdate> bent;
+        size_t bentBits = 0;
+        if (pHeld && pHeld->IsFresh(std::chrono::steady_clock::now()))
+        {
+            bent = relayed;
+            bent->UpdatedVRPose = pHeld->Pose;
+            bentBits = Packer::EntryBits(s_scratch, entry.first, *bent);
+        }
+
         for (Player* pPlayer : m_world.GetPlayerManager())
         {
             if (pPlayer == acMessage.pPlayer || !cellIdComponent.IsInRange(pPlayer->GetCellComponent(), cIsDragon))
@@ -879,7 +931,8 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
             if (!pPacker)
                 pPacker = std::make_unique<Packer>(message.Tick, s_scratch);
             ServerReferencesMoveRequest full;
-            if (pPacker->Add(entry.first, relayed, cEntryBits, full))
+            const bool cBent = bent && pPlayer->GetId() != pHeld->HolderId;
+            if (pPacker->Add(entry.first, cBent ? *bent : relayed, cBent ? bentBits : cEntryBits, full))
                 pPlayer->Send(full, TiltedPhoques::kUnreliable);
         }
     }
