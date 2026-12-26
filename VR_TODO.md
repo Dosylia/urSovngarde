@@ -51,6 +51,8 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
   Flat games have no hook: they are not expected to report impacts, and a flat shooter's shots are not compared.
   Unit tests `[audit]` (`audit_impacts.cpp`). Two games (`two-games-bugs.py audit-impacts`, the bandit to one side, no player in a line of fire): three runs, 9 impacts each (6 Firebolts, 3 from each player, and 3 arrows), all matched, 2 to 8 cm apart on average, 19 cm at most.
   No difference can be planted on the rig: a copy moved or switched off in one game is put back where its owner has it before the bolt arrives (both hit it 1 to 3 cm apart). The differing side is covered by the unit tests only.
+  In play 2026-12-25 evening: of 385 shots, 191 impacts were called missed. Nearly all were spells a mod makes at run time, about 160 of them, which the other game cannot launch ("Spells made at run time stay unseen" below), and a few were shots fired on a pause.
+  Now a game that cannot launch a shot says so, with why: such a shot is no longer called missed, and a spell the other game lacks is named once a session (`no such form`). The spells themselves are still not seen there.
   Play check: a fight with spells and bows; the report gives how far apart they landed and names the ones that hit something else.
 - [ ] **The sync audit, step 5: doors, locks, containers, objects used, and the civil war, in each game. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
   Each game reports the doors (open or shut; not load doors, not moving, not one its own script moved while it does not lead), the locks (level only when locked) and the container contents (quest items left out, only once its game made them) of the cell its player is in, as the mod syncs only that cell's objects; and who holds each hold and the war objectives, while its war quest runs.
@@ -79,6 +81,11 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
   Unit tests `[audit]` (`audit_bodies.cpp`). Two games (`two-games-bugs.py audit-bodies`, standing, turning the hands and walking): neck, hands, hips and feet 1 to 2 cm off on average; at most 9 cm, but for one hand once at 17 (2026-12-25, final build).
   Edge case seen: a player whose headset lies on the floor (head 43 units up, hands 7) has its copy's hands 24 to 30 cm off, as the copy's arms do not reach that far.
   Play check: a session together; the report gives how far off each part was drawn at most.
+- [ ] **The sync audit also compares dead bodies and puzzles. Built, rig-tested, not in play. Same protocol as step 1.**
+  Where a dead humanoid's body lies is compared by its pelvis, and named when it is more than 128 units from its owner's (`npc-body`). A body that settles by itself ends 10 to 60 units off.
+  Where each pillar, ring, claw lock and puzzle gate stands is compared too (`puzzle-piece`); a gate its puzzle never moved is named as one the mod leaves to each game.
+  An NPC that wears something else now has the differing pieces named, up to six of them.
+  Two games (`two-games-bugs.py dead-bodies` and `puzzles`): every body thrown on an unfixed build was named, with how far; a gate shut in one game only was named.
 - [ ] **The sync audit, step 4: lines heard, quest stages, stages set, scenes and quest items, in each game. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
   Every line a game plays is noted (its own from the speak hook, a replayed one where it starts, and one dropped as too far, without 3D, dead, or never started), once even when the game starts it twice; the server matches them by speaker and voice file across the games showing the speaker.
   Each game notes every stage of a party quest it sets (stage 0, the start, left out) with its moment; the server expects it in every game of the party within 35 s.
@@ -149,10 +156,64 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 - [ ] **After a reconnect, the other player's copy has a changed skeleton and more of its pose left to the game** (2026-12-20, after the shared sleep). Player 2 reconnected 24 s after waking; every copy of player 1 made after it went from 168 nodes and 220 flattened bones to about 211 and 177 within 10 s, and "transforms not written again" tripled (6.8k-13.6k to 25k-39k per 10 s).
       The sleep itself left one 166-degree head step in player 1's own pose, sent once. Fits "player 2 saw player 1 weird" (T-9); not known yet whether player 2 reconnected because the body already looked wrong.
 
+- [ ] **Bodies fall through the floor in the other game (play 2026-12-25 evening, both players, build 490b1d8). Cause found, fixed in the client, rig-tested, not in play.**
+  Everything an NPC does is sent with its owner's life state. Its copy took that state over, so a last movement of a dying NPC marked the copy dead before the death message came; the message then found it "already dead here" and did nothing.
+  Such a copy never goes through the game's own death, and its body has no ground under it. In that session 39 deaths came by the message first and none fell; 13 came by the movement first and all 13 fell.
+  A body made here for an NPC already dead in its owner's game was marked the same way just before it was to be killed: 20 of 25 fell. This is what killed the stand-ins of 2026-11-21 (see "Player 2's game slowed to 6 fps").
+  Now only the death message lets a copy die (`ReplayedLifeRule`, unit tests `[replayed-life]`), and a dying NPC's last movements wait for it, half a second at most.
+  Rig, two games, NPCs killed while they fight: before, 4 of 17 bodies fell, the 4 that were marked first; after, none of 20. Eight bodies already dead when the second player arrived: none fell.
+  A body that still falls is put back up once only, until its owner has it somewhere else (not seen on the rig, as none fell).
+  Play check: no `already dead here when its owner's word arrived`, and few or no `CorpseFall:` lines.
+- [ ] **Bodies are flung away as they die in the other game (play 2026-12-25 evening, and every rig run before this). Cause found, fixed on VR, rig-tested, not in play.**
+  The client's update runs on one of the game's job threads, in the middle of a frame, and killed a copy there. The physics then drove the body to a standing pose in a single step, and what it stood off that pose became speed.
+  Measured on two games: hips 61 units under where that pose has them gave about 3600 units a second. The same NPC in its owner's game, killed by the game itself on its main thread, never got a push (24 deaths, 4 units up at most).
+  Now a kill is carried out on the main thread at the start of the next frame (`FrameStartKills`), for a copy and for an NPC killed by another player's blow alike.
+  How the body falls when another player's blow kills the NPC is not measured: in the one attempt no blow killed.
+  `Actor::IsDead` says dead from the moment the kill is asked for, so what runs after it in the same update finds it dead, as before.
+  A death is also told in the update that sees it, not up to 250 ms later: the copy stood at its owner's hip height meanwhile. That alone took the flings from thousands of units to hundreds.
+  Rig, two games, six NPCs killed one by one: with both old ways the copies rose up to 6106 units and lay up to 4402 from their owner's; with the fix, in 36 deaths the copies rose 24 units at most, and 35 lay within 94 units of their owner's.
+  Each game still lets the body fall by its own physics, so it can roll elsewhere on a slope or be knocked about by whoever stands in it. It is moved to its owner's place once the player looks away, as before.
+  One of those 36 did: pushed 321 units sideways in its first second, in a fight at arm's length with player 1. What pushed it is not known.
+  The test's second player never turns its head, so there a body in view is never put right; two out of view were, from about 80 units to about 30.
+  Making the copy fall along its owner's bones from the first moment would end that too: an idea, not started.
+  Rig tests: `two-games-bugs.py dead-bodies`, and `cleared-room`: the second player comes into a room the first has cleared, and finds the bodies lying the same.
+  The flat game still kills in its update; whether its copies are flung was not measured.
+  Play check: bodies fall where they die in both games; the audit's `npc-body` lines name one that does not.
+- [ ] **A copy can die when its owner's highest health drops (rig only, 2026-12-26). Not fixed.**
+  The lower maximum and the lower health are both sent, and the copy loses that health twice. One set from 490 to 8 left its copy at -473: dead, while its owner's NPC lived on, and nothing puts a dead copy back up.
+  Seen only when a test set an NPC's health by script. In the play of 2026-12-25 evening the sync audit found no NPC dead in one game only.
+  The health an NPC copy has must be kept when its maximum is lowered (`ActorValueService::OnActorMaxValueChanges`).
+- [ ] **A cut-off head's body falls and comes back over and over (play 2026-12-25 19:25 and 19:28).** Not changed itself, but it should stop with the entry above.
+  The beheading mod's second body was made 25 times in player 2's game: it fell, was switched off, and was asked for again. The mod is not on the rig, so this is only seen in play.
+- [ ] **A pillar puzzle, its gate and a claw door stand differently in the two games (play 2026-12-25 evening, build 490b1d8). Fixed in client and server, rig-tested, not in play. Protocol change: every player and the server need the same build.**
+  Each game turned its own pillars from where its own save had them, and nothing compared them; a use made while a pillar turned was lost in one game. A claw door opened only for the player with the claw.
+  Now the server keeps where each pillar, ring, claw lock and puzzle gate stands. What was used in this session counts for everyone, else the game of the player who joined first; the other games turn theirs to match (`TurningPieceService`, `TurningPieceRules`, `TurningPieceRecord`, unit tests `[turning-pieces]`).
+  A gate is shared only once the puzzle's lever or a pillar moved it, as the same script is on trap and quest gates of those dungeons.
+  Rig, two games, Bleak Falls: pillars that start differently are the same within 10 s of coming in; lever, wrong lever, a pillar turned off again, both players on one pillar, and coming back after it was solved all end the same, gate included; the claw door opens for both. Before the fix the pillars, the gate and the lock differed.
+  A review then found cases that went wrong, all reproduced on the rig before they were changed: in Saarthal one use turns several pillars, and the games turned them back over and over; at Reachwater Rock the claw opened the inner locks for its owner only.
+  Pieces that hang on the used one now count as used with it, a claw lock is told whenever it opens, and followers turn a piece only after the pieces it hangs on.
+  A pillar's script loses count when two pillars turn at the same instant, and the puzzle's lever then moves nothing for good. A game that followed another turned them all at once; it now turns one a second.
+  Two uses that reached the client in the same frame were never told, as the pillar already stood still again by then, and 3 seconds later it was turned back: 3 of 20 quick solves on the rig, and none of 30 with the fix.
+  The player who joined first now has an unused puzzle right also when the other game looked at it first.
+  Rig on that build (`two-games-bugs.py puzzles`): Saarthal's four pillars turned once each in both games and the claw opened all four locks at Reachwater Rock.
+  In Bleak Falls either player's lever moved the gate in both games, also after the second game had turned its pillars back to match.
+  A gate moved by something else than its puzzle is left to each game again, unless this game was the last to say where it stands.
+  Open: once on the rig, a pillar of the second game was used by one of that game's own characters at the moment the test turned it, and nobody is known to have used it. Both games then agreed on the wrong position.
+  It did not come back in 20 repeats of that moment. The log now names who used a piece (`TurningPiece: ... used by ...`).
+  Known: a gate opened in an earlier session is brought in line only at the next use of the lever or a pillar. After many quick uses of a pillar the other game may show it wrong for about 3 seconds.
+  Known: a player who pulls the lever in the first 10 seconds or so after coming in, while the pillars still turn to match, can open the gate in the other game only. The next pull puts it right.
+  Known: who came in first and turned only some pillars can see the others turn when the player who joined first comes in with another save. Both games still show the same.
+  Known: a player who joins with all four Saarthal pillars standing elsewhere sees them turn for up to about 24 seconds. What that player uses meanwhile further down the chain can be undone, in both games.
+  Known from a review, not seen: when both players use the same pillar within a moment of each other, the later use can be undone in both games.
+  Known from a review, not seen: a pillar used in the first 3 seconds after coming in, before its cell was looked at, can stay different until its next use.
+  Known from a review, not seen: a pillar turned to match at the same instant as another is used can still lose the script's count, and that game's lever then moves nothing.
+  Not covered: the second chain of pillars in Kolbjorn Barrow, the trapdoor in Folgunthur and one outdoor gate (they are doors, not activators), and an outdoor puzzle over two cells, which is noticed only when used.
+  Not tried: the other puzzle dungeons, three players, and the flat game.
+  Play check: the puzzle and the door look the same to both players; `TurningPiece:` lines in the client log say what was used here and what was moved to match.
 - [ ] **Play 2026-12-25 on MGO (5ef3764, both players, 43 minutes): the sync audit's first real session.** Every fault the players noted was in the logs; the entries below say what is fixed since.
   No fault in: who is alive, deaths, quest stages, doors, the war, the time of day, the weather. Locks and chests differed once each.
   Of 246 attacks, blocks and staggers the other game should have shown, 6 were refused; 4 more were missed, all after player 1's crash. The QuickLoot VR crash was not tested: MGO does not have that mod.
-  The audit's false alarms: animals counted as naked or badly dressed (nearly all of `npc-dressed`), and hands and hips a few centimetres over the limit while moving.
+  The audit's false alarms: animals counted as naked or badly dressed (nearly all of `npc-dressed`), and hands and hips a few centimetres over the limit while moving. Both changed since: only pieces taken from what an NPC wears are compared, so an animal's skin no longer counts, and a joint is judged against the path it moved on.
   To look at: until both entered Whiterun, player 2's copy in player 1's game hit every NPC around it twice a second (23697 `hit` events player 2's game never had), as an aura would.
 - [ ] **Player 1's game was ended at 12:02:59 by this client's own crash handler (play 2026-12-25).** Fixed in 313cc6c, rig-tested, not in play.
   TheNewGentleman, on its own thread, read an actor that had just been removed. Its code has a guard around that read (`__except`), so the game would have gone on.

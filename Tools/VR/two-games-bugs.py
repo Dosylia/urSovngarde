@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -1285,7 +1286,12 @@ def t_audit_fights(r, n):
         minutes = [line.split('Audit: ', 1)[1] for line in fight.splitlines() if re.search(r'Audit: minute tick=\d+ kind=(%s) ' % kinds, line)]
         matched = {re.search(r'kind=([\w-]+)', line).group(1) for line in minutes if re.search(r' events=[1-9]', line)}
         problems = [line.split('Audit: ', 1)[1][:260] for line in fight.splitlines() if re.search(r'Audit: (missed|refused) kind=(%s) ' % kinds, line)]
-        n.append('%s: the fight\'s attacks were matched across the games; kinds with events: %s' % ('PASS' if 'action' in matched else 'FAIL', ', '.join(sorted(matched)) or 'none'))
+        # An attack its copy refused counts as an event too, so those done in both games are counted.
+        actions = [tuple(int(re.search(r' %s=(\d+)' % word, line).group(1)) for word in ('events', 'missed', 'refused')) for line in minutes if 'kind=action ' in line]
+        done = sum(events - missed - refused for events, missed, refused in actions)
+        total = sum(events for events, _, _ in actions)
+        n.append('%s: at least nine in ten of the fight\'s attacks were done in both games (%d of %d); kinds with events: %s' % (
+            'PASS' if done > 0 and done >= 0.9 * total else 'FAIL', done, total, ', '.join(sorted(matched)) or 'none'))
         n.append('INFO: %d missed or refused fight event line(s), the first ones below' % len(problems))
         for line in problems[:12]:
             n.append('   ' + line)
@@ -1690,6 +1696,259 @@ def t_audit_bodies(r, n):
         n.append('   ' + line)
 
 
+PELVIS = 'NPC Pelvis [Pelv]'
+# How much more a dying copy's pelvis may rise than its owner's, and how far its body may lie from its owner's; AuditRules::kBodyLiesUnits.
+DEATH_RISES, BODY_LIES = 60, 128
+
+
+def pelvis_at(game, form):
+    """Where that actor's pelvis is drawn in this game, or None when it has no body there."""
+    at = [game.papyrus('NetImmerse', 'GetNodeWorldPosition' + axis, None, [{'form': form}, PELVIS, False]) for axis in 'XYZ']
+    return at if all(isinstance(v, (int, float)) for v in at) and any(at) else None
+
+
+def pelvis_height(game, form):
+    """How high that actor's pelvis is drawn in this game, or None when it has no body there."""
+    z = game.papyrus('NetImmerse', 'GetNodeWorldPositionZ', None, [{'form': form}, PELVIS, False])
+    return z if isinstance(z, (int, float)) and z else None
+
+
+def t_dead_bodies(r, n):
+    """2026-12-25 evening: draugr killed by one player flew off, or fell through the floor, in the other player's game.
+    The first game places six bandits and mages and kills them one after the other, their copies standing in the second game.
+    For 2 s after its death each copy's pelvis must not rise 60 units more than its owner's does.
+    A body its owner's game throws up is followed there by its copy, so what each rose is noted for both.
+    A copy that settled elsewhere than its owner's body is put right only once the player no longer sees it (PlaceCorpse).
+    So the second player steps back and turns away, and 5 s later each body must lie within 128 units of its owner's.
+    The server must have compared the bodies, and named none when none lay elsewhere. The note says PASS or FAIL for each."""
+    for g in (r.a, r.b):
+        g.tough()
+    r.both_at(gap=250)
+    for g in (r.a, r.b):
+        g.set_ai(True)
+    _, before = server_log_from(0)
+    known = ids_known(r)
+    placed = [f for f in (r.a.spawn(MAGE if i % 2 else BANDIT_TANK) for i in range(6)) if f]
+    pairs = [(f, copy_in_other(r, f, known)[1]) for f in placed]
+    time.sleep(4)
+    rises, unread = [], 0
+
+    def how_far_apart():
+        places = [(pelvis_at(r.a, form), pelvis_at(r.b, there) if there else None) for form, there in pairs]
+        return [round(math.dist(here, copy)) if here and copy else None for here, copy in places]
+    for form, there in pairs:
+        both = [(r.b, there), (r.a, form)]
+        stood = [pelvis_height(g, f) if f else None for g, f in both]
+        if None in stood:
+            unread += 1
+            continue
+        r.a.papyrus('Actor', 'Kill', form, [{'form': '0x00000014'}])
+        highest, end = list(stood), time.time() + 2
+        while time.time() < end:
+            highest = [max(high, pelvis_height(g, f) or high) for high, (g, f) in zip(highest, both)]
+        rises.append(tuple(round(high - low) for high, low in zip(highest, stood)))
+    time.sleep(4)
+    seen = how_far_apart()
+    r.both_at(gap=700)
+    me, other = r.b.p.position(), r.a.p.position()
+    r.b.look_at([2 * mine - theirs for mine, theirs in zip(me, other)])
+    time.sleep(5)
+    apart = [far for far in how_far_apart() if far is not None]
+    n.append('%s: no dying copy was thrown up over its owner\'s body (the most each rose, copy and owner: %s units)' % (
+        'PASS' if len(rises) >= 4 and max(copy - own for copy, own in rises) <= DEATH_RISES else 'FAIL', rises))
+    n.append('%s: each body lies where its owner\'s does once the player has looked away (units apart: %s; %s while it was watched; %d deaths could not be read)' % (
+        'PASS' if len(apart) >= 4 and max(apart) <= BODY_LIES else 'FAIL', apart, seen, unread))
+    log, _ = wait_for_server(before, [minute_pattern('npc-body')], 65)
+    minutes, problems = world_lines(log, ('npc-body',))
+    # One that lies elsewhere while it is watched is rightly named; one named with none elsewhere is a false alarm.
+    elsewhere = [far for far in seen if far and far > BODY_LIES]
+    n.append('%s: the server compared the bodies, and named %d elsewhere (%d lay elsewhere while watched)' % (
+        'PASS' if any(re.search(r' compared=[1-9]', line) for line in minutes) and (elsewhere or not problems) else 'FAIL', len(problems), len(elsewhere)))
+    for line in problems + minutes:
+        n.append('   ' + line)
+    for form in placed:
+        r.a.papyrus('ObjectReference', 'Disable', form, [False])
+
+
+# Two places with leveled NPCs, by the door the players come in at: Volunruud's draugr and Treva's Watch's bandits.
+CLEARED_ROOMS = {'Volunruud': '0x00020320', 'Treva\'s Watch': '0x00047783'}
+# A body's pelvis higher than this over its place is one that stands; CharacterService::LayDownStandingBodies.
+STANDING_HEIGHT = 50
+
+
+def body_there(game, form, owners):
+    """What is wrong with that body in this game, against its pelvis in its owner's game; an empty text when it lies there dead."""
+    actor, at = game.actor(form), pelvis_at(game, form)
+    if not actor or not at:
+        return 'not there'
+    if actor['alive']:
+        return 'alive'
+    if at[2] - actor['pos'][2] > STANDING_HEIGHT:
+        return 'stands'
+    return '' if owners and math.dist(at, owners) <= BODY_LIES else 'lies %s units away' % (round(math.dist(at, owners)) if owners else '?')
+
+
+def t_cleared_room(r, n):
+    """2026-12-26: the second player comes into a room the first has cleared; its own game has the same leveled NPCs alive, often of another kind.
+    Each must be dead there, lie down, and lie within 128 units of its owner's body.
+    None may be built again for its owner's kind: that is for the living, and a body switched off for it vanishes and can come back standing."""
+    for g in (r.a, r.b):
+        g.tough()
+    for place, door in CLEARED_ROOMS.items():
+        bring_to(r.a, door)
+        r.wait_for_load()
+        room = r.a.view()
+        bodies = [x['form'] for x in room['actors'] if x['alive'] and x['has3d'] and not x['form'].startswith('0xFF') and math.dist(x['pos'], room['at']) < 2500]
+        for form in bodies:
+            r.a.papyrus('Actor', 'Kill', form, [{'form': '0x00000014'}])
+        time.sleep(5)
+        # Not read_log, which the scanner reads from too.
+        before = len(r.b.session_log())
+        bring_to(r.b, door)
+        r.wait_for_load()
+        time.sleep(4)
+        wrong = {form: what for form in bodies for what in [body_there(r.b, form, pelvis_at(r.a, form))] if what}
+        n.append('%s: %s, the bodies the first player left are dead and lie the same in the second game (%d bodies; wrong: %s)' % (
+            'PASS' if len(bodies) >= 4 and not wrong else 'FAIL', place, len(bodies), wrong or 'none'))
+        text = r.b.session_log()[before:]
+        rebuilt = [form for form in bodies if 'Queued leveled NPC reconciliation for actor %X,' % int(form, 16) in text]
+        n.append('%s: %s, no body was built again for its owner\'s kind (%d were: %s)' % ('PASS' if not rebuilt else 'FAIL', place, len(rebuilt), rebuilt))
+        n.append('   the second game killed %d, %d of them with no 3D, and laid down %d that stood' % (
+            len(re.findall('set dead by its owner', text)), len(re.findall('set dead by its owner .*with no 3D', text)), len(re.findall('BodyStand: dead .* stands', text))))
+
+
+# Saarthal's second pillar puzzle: the use of the first pillar is passed on from each to the next, half a second later.
+SAARTHAL_LEVER, SAARTHAL_PILLARS = '0x000F13B0', ('0x000725B9', '0x000725B8', '0x000725B7', '0x000725B6')
+# Reachwater Rock: the claw opens the first lock, and that one the three doors behind it. The rings, and where each is right.
+REACHWATER_LOCKS = ('0x000ED404', '0x000ED41A', '0x000ED422', '0x000ED42A')
+REACHWATER_RINGS, REACHWATER_CLAW = {'0x000ED401': 2, '0x000ED402': 2, '0x000ED403': 3}, '0x000ED417'
+# Bleak Falls Barrow: the pillars and where each is right, the lever, its gate, and a marker beside them.
+BLEAK_MARKER, BLEAK_LEVER, BLEAK_GATE = '0x0003E728', '0x000AA8C3', '0x0003B9F1'
+BLEAK_PILLARS = {'0x000AA8CB': 3, '0x000AA8CC': 2, '0x000AA8CD': 2}
+
+
+def script_state(game, script, form):
+    """The state that object's script is in there, in lower case; a pillar's or a ring's position as its number alone."""
+    return str(game.papyrus(script, 'GetState', form)).lower().replace('position0', '')
+
+
+def when_same(r, read, right, limit):
+    """What read gives for each game, waited for until it is right in both, that long at most, and how many seconds it took."""
+    start = time.time()
+    while True:
+        states = [read(g) for g in (r.a, r.b)]
+        if all(right(s) for s in states) or time.time() - start > limit:
+            return states, round(time.time() - start)
+        time.sleep(0.5)
+
+
+def bring_to(game, form, y=0.0):
+    """That game's player to that object; the loading screen, if any, is not waited for."""
+    try:
+        game.papyrus('ObjectReference', 'MoveTo', '0x14', [{'form': form}, 0.0, y, 0.0, False])
+    except urllib.error.HTTPError as error:
+        # The game answers only after its loading screen.
+        if error.code != 504:
+            raise
+
+
+def bring_both_to(r, form, y=0.0):
+    """Both players to that object, and the 12 s in which their games find the pieces of a puzzle there."""
+    for g in (r.a, r.b):
+        bring_to(g, form, y)
+    r.wait_for_load()
+    time.sleep(4)
+
+
+def turn_to(game, script, form, position):
+    """That game's player uses the pillar or ring until it stands at that position."""
+    end = time.time() + 20
+    while time.time() < end:
+        state = script_state(game, script, form)
+        if state == str(position):
+            return
+        if state != 'busy':
+            game.papyrus('ObjectReference', 'Activate', form, [{'form': '0x14'}, False])
+            time.sleep(0.4)
+        time.sleep(0.2)
+
+
+def t_puzzles(r, n):
+    """2026-12-25 evening: a pillar combination and the temple's claw door stood differently in the two games.
+    Saarthal, where one use turns four pillars: each must have turned once, in both games, and stay so for 12 s; the first build that kept puzzles the same turned three back for a minute.
+    Reachwater Rock, where one claw opens four locks: all must be open in both games.
+    Bleak Falls: the first player solves the pillars and pulls the lever, and its gate must move in both games.
+    Then the second game alone turns each pillar away, and must turn them back; its own player's lever must then still move the gate in both games.
+    A pillar's script loses count when two turn at the same instant, and the lever then moves nothing (2026-12-26).
+    Then the first game alone moves that gate, and the server must name it; one that the second game moves is told on, as it told of it last. The note says PASS or FAIL for each."""
+    for g in (r.a, r.b):
+        g.tough()
+
+    def pillars(g):
+        return [script_state(g, 'defaultPuzzlePillarNoFurn', p) for p in SAARTHAL_PILLARS]
+    bring_both_to(r, SAARTHAL_LEVER)
+    start, _ = when_same(r, pillars, lambda s: 'busy' not in s, 10)
+    turned = [str(int(s) % 3 + 1) if s.isdigit() else s for s in start[0]]
+    r.a.papyrus('ObjectReference', 'Activate', SAARTHAL_PILLARS[0], [{'form': '0x14'}, False])
+    _, took = when_same(r, pillars, lambda s: s == turned, 12)
+    time.sleep(12)
+    states = [pillars(g) for g in (r.a, r.b)]
+    n.append('%s: Saarthal, one use turned each of the four pillars once in both games (from %s; first %s, second %s; right after %d s)' % (
+        'PASS' if start[0] == start[1] and states == [turned, turned] else 'FAIL', start, states[0], states[1], took))
+
+    def locks(g):
+        return [script_state(g, 'HallofStoriesKeyholeScript', k) for k in REACHWATER_LOCKS]
+    bring_both_to(r, REACHWATER_LOCKS[0], -150.0)
+    for ring, position in REACHWATER_RINGS.items():
+        turn_to(r.a, 'HallofStoriesDiskScript', ring, position)
+    when_same(r, lambda g: [script_state(g, 'HallofStoriesDiskScript', x) for x in REACHWATER_RINGS], lambda s: s == [str(p) for p in REACHWATER_RINGS.values()], 10)
+    r.a.papyrus('ObjectReference', 'AddItem', '0x14', [{'form': REACHWATER_CLAW}, 1, True])
+    r.a.papyrus('ObjectReference', 'Activate', REACHWATER_LOCKS[0], [{'form': '0x14'}, False])
+    states, took = when_same(r, locks, lambda s: s == ['done'] * 4, 30)
+    n.append('%s: Reachwater Rock, the claw opened all four locks in both games (first %s, second %s; after %d s)' % (
+        'PASS' if states == [['done'] * 4] * 2 else 'FAIL', states[0], states[1], took))
+
+    def gate(g):
+        return g.papyrus('ObjectReference', 'GetOpenState', BLEAK_GATE)
+    bring_both_to(r, BLEAK_MARKER)
+    for pillar, position in BLEAK_PILLARS.items():
+        turn_to(r.a, 'defaultPuzzlePillarScript', pillar, position)
+    time.sleep(3)
+
+    def pull_lever(g, whose):
+        # In a round after the first the gate may stand open at the start, and the lever shuts it.
+        before = gate(g)
+        g.papyrus('ObjectReference', 'Activate', BLEAK_LEVER, [{'form': '0x14'}, False])
+        states, took = when_same(r, gate, lambda s: s != before and s in (1, 3), 20)
+        n.append('%s: Bleak Falls, the %s player\'s lever moved the gate in both games (open state from %s, 1 is open and 3 shut: %s; after %d s)' % (
+            'PASS' if states[0] == states[1] != before else 'FAIL', whose, before, states, took))
+    pull_lever(r.a, 'first')
+
+    def bleak_pillars(g):
+        return [script_state(g, 'defaultPuzzlePillarScript', p) for p in BLEAK_PILLARS]
+    solved = [str(p) for p in BLEAK_PILLARS.values()]
+    # Used by no player, so in the second game only.
+    for pillar in BLEAK_PILLARS:
+        r.b.papyrus('ObjectReference', 'Activate', pillar, [{'form': BLEAK_MARKER}, False])
+        time.sleep(1.2)
+    away = bleak_pillars(r.b)
+    states, took = when_same(r, bleak_pillars, lambda s: s == solved, 30)
+    n.append('%s: the pillars the second game alone turned to %s came back (first %s, second %s; after %d s)' % (
+        'PASS' if away != solved and states == [solved, solved] else 'FAIL', away, states[0], states[1], took))
+    time.sleep(3)
+    pull_lever(r.b, 'second')
+
+    # Used by no player, so in the first game only; the second game's word on it is given time to arrive.
+    time.sleep(5)
+    _, offset = server_log_from(0)
+    r.a.papyrus('ObjectReference', 'Activate', BLEAK_GATE, [{'form': BLEAK_MARKER}, False])
+    log, _ = wait_for_server(offset, [r'Audit: differs kind=puzzle-piece'], 30)
+    _, problems = world_lines(log, ('puzzle-piece',))
+    n.append('%s: the gate the first game alone moved was named (%d line(s))' % ('PASS' if problems else 'FAIL', len(problems)))
+    for line in problems[:3]:
+        n.append('   ' + line)
+
+
 # Mistwatch's wooden door into the fort, by the rig's start: console travel does not move a connected player.
 # The civil war's journal quest, the first hold and the keyword whose data says who holds it (WarState.h).
 MISTWATCH_DOOR = '0x0003F562'
@@ -1813,7 +2072,9 @@ def t_audit_quests(r, n):
     r.a.papyrus('Quest', 'SetCurrentStageID', JAGGED_CROWN, [100])
     time.sleep(3)
     r.a.papyrus('Scene', 'Start', JAGGED_CROWN_ESCORT)
-    time.sleep(75)
+    # A minute line is written each minute, and the one after it holds what was still being matched.
+    _, counted = wait_for_server(before, [minute_pattern('quest-stage-set', 'events')], 125)
+    wait_for_server(counted, [r'Audit: minute tick=\d+ '], 65)
     log, _ = server_log_from(before)
     quest = r'quest [0-9A-F]*2610B'
     missed_stage = [line.split('Audit: ', 1)[1][:260] for line in log.splitlines() if re.search(r'Audit: missed kind=quest-stage-set .*%s' % quest, line)]
@@ -2059,7 +2320,7 @@ def t_sword_pause(r, n):
     call(drawer, 'SheatheWeapon')
 
 
-TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'audit': t_audit, 'audit-npcs': t_audit_npcs, 'audit-fights': t_audit_fights, 'audit-quests': t_audit_quests, 'audit-impacts': t_audit_impacts, 'audit-world': t_audit_world, 'audit-bodies': t_audit_bodies, 'npc-draw': t_npc_draw, 'npc-sheathe': t_npc_sheathe, 'dead-gear': t_dead_gear, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
+TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'audit': t_audit, 'audit-npcs': t_audit_npcs, 'audit-fights': t_audit_fights, 'audit-quests': t_audit_quests, 'audit-impacts': t_audit_impacts, 'audit-world': t_audit_world, 'audit-bodies': t_audit_bodies, 'dead-bodies': t_dead_bodies, 'cleared-room': t_cleared_room, 'puzzles': t_puzzles, 'npc-draw': t_npc_draw, 'npc-sheathe': t_npc_sheathe, 'dead-gear': t_dead_gear, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
 
 
 def game_ids():
