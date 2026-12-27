@@ -285,7 +285,7 @@ void PlayerService::OnConnected(const ConnectedEvent& acEvent) noexcept
 void PlayerService::OnDisconnected(const DisconnectedEvent& acEvent) noexcept
 {
     PlayerCharacter::Get()->SetDifficulty(m_previousDifficulty);
-    m_serverDifficulty = m_previousDifficulty = 6;
+    m_serverDifficulty = m_previousDifficulty = cNoDifficulty;
 
     // Down or respawning as the connection goes: health above zero first, or the game kills the player once it is no longer essential and loads the last save (live-down-disconnect).
     // Then the game's own bleedout recovery stands the player up where it lies; nothing here waits for a revive any more.
@@ -334,7 +334,9 @@ void PlayerService::OnDisconnected(const DisconnectedEvent& acEvent) noexcept
 
 void PlayerService::OnServerSettingsReceived(const ServerSettings& acSettings) noexcept
 {
-    m_previousDifficulty = *Settings::GetDifficulty();
+    // Settings changed during a session come here too, when the game already plays at the server's difficulty: the player's own is the one before the first.
+    if (m_previousDifficulty == cNoDifficulty)
+        m_previousDifficulty = *Settings::GetDifficulty();
     PlayerCharacter::Get()->SetDifficulty(acSettings.Difficulty);
     m_serverDifficulty = acSettings.Difficulty;
 
