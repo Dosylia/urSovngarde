@@ -76,6 +76,9 @@ if (Test-Path $serverLogPath) { $logBeforeStart = @(Get-Content $serverLogPath).
 
 $startedServer = $false
 if (-not (Get-Process urSovngardeServer, SkyrimTogetherServer -ErrorAction SilentlyContinue)) {
+    # The server keeps dropped items between runs, and one an earlier test left lying there is taken for the pair's own (dropmove).
+    $keptItems = Join-Path $release 'dropped_items.bin'
+    if (Test-Path $keptItems) { Move-Item -LiteralPath $keptItems -Destination "$keptItems.before-pairs" -Force }
     Start-Process -FilePath $serverExe -WorkingDirectory $release -WindowStyle Hidden | Out-Null
     $startedServer = $true
     $deadline = (Get-Date).AddSeconds(30)

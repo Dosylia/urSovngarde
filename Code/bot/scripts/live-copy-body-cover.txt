@@ -9,7 +9,7 @@
 # His copy here has to wear the cuirass and the cover.
 # Then he changes it for a steel one and back again: the cover has to come back each time.
 # A temporary NPC, so that this game, the party's leader, does not claim him from the bot.
-# MGO only: FUS has no such mod, so the checks of the cover fail there.
+# MGO only: FUS has no such mod, so the checks of the cover are invalid there.
 log live copy body cover
 waitfor connected 45
 collect spawn ownership equipment

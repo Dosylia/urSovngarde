@@ -54,8 +54,14 @@ wait 3
 additem 12EB7 1
 equip 12EB7
 draw on
+# Put away for the recording, so the copy's sword keeps its own grip (live-blade).
+# Recorded drawn, both blades lie exactly along each other and cannot meet in the next step.
+log DO papyrus Actor SheatheWeapon 14
+wait 3
 capture other 12
 wait 1
+log DO papyrus Actor DrawWeapon 14
+wait 4
 log DO logmark
 holdpose on
 replay me 2
@@ -74,7 +80,7 @@ log DO swing right through copy 1500 past 0.15 hold 4000
 wait 3
 log CHECK logged Clash: our right
 log CHECK logged BladeStop: our right blade met \w+'s (left|right) blade
-wait 4
+wait until 15 logged BladeStop: our right blade let go
 log CHECK logged BladeStop: our right blade let go
 log DO swing right through copy 1500
 wait 4

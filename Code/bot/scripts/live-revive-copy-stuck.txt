@@ -2,6 +2,9 @@
 #
 #   python Tools\VR\live-check.py live-revive-copy-stuck
 #
+# Without "bleedOutStart" the copy stands while its player lies, so its hands are not where its player's are.
+# referee allows: hands
+#
 # In play the reviver's game refused the copy's "bleedOutStop", as an action and as a graph event, and the copy lay
 # on the floor for 50 s while its player stood. The copy then gets "IdleForceDefaultState", which takes its graph
 # back to standing from any state (AnimationSystem). live-revive-copy covers the plain case, where the copy takes it.
@@ -24,6 +27,9 @@ expect downstate other revived
 log REQUIRE bot logged Captured action names of \w+: .*\bbleedOutStop\b
 
 log -- without bleedOutStart: the copy refuses the bleedOutStop that comes, and gets the default state event
+# A loading screen of an earlier test leaves the headset facing another way, and a copy out of its view is not posed.
+log DO look at copy 300 hold 60000
+wait 2
 log DO logmark
 replay me 1 skip bleedOutStart
 wait 3

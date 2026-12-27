@@ -4,7 +4,8 @@
 #
 # Players saw a follower (Lydia) stay outside, or walk home, in the other player's game while her owner took her into a
 # building. live-copy-through-door checks the moment she goes in; this checks the half minute after: this game's own
-# reference must stay in the other cell, and the desync scan must find no duplicate of her drawn here.
+# reference must stay in the other cell.
+# Once inside, the server hands him to this game, so the bot holds no NPC of its own to compare with.
 # As there: the bot takes Ralof (2BF9E) as its NPC beside the player, leads the party, and sends him into Helgen keep (5DE24).
 party lead
 log live follower stays in
@@ -39,10 +40,7 @@ wait 10
 log CHECK ref 2BF9E cell other
 wait 10
 log CHECK ref 2BF9E cell other
-report
-wait 2
-log CHECK desync all
-wait 10
+wait 12
 log CHECK ref 2BF9E cell other
 log CHECK smooth all
 log CHECK game alive

@@ -15,10 +15,7 @@ wait 6
 
 log -- another character's save, loaded while connected
 log DO load save Save1_E3BA76AB_0_507269736F6E6572_Tamriel_000010_20241221110546_1_1
-wait 25
-# An old save may first ask about content no longer present; E confirms it (and does nothing in the world).
-log DO key e 200
-wait 40
+wait 65
 log CHECK logged VRConnectService: the character is now 'Prisoner', was '.+' when connecting; connecting again
 log CHECK game alive
 wait 3

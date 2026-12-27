@@ -645,17 +645,24 @@ function Set-RigConnect {
 }
 
 # The live scripts hit the player as another player does (live-copy, live-pvp-*), so the test server plays with PvP on.
-# The release folder's server is only the rig's and the bot tests'; the server writes its ini at its first start, with PvP off.
-function Set-RigServerPvp {
+# They also read the sync audit's lines in its log (live-audit-*, two-games-bugs.py), so the test server compares the games.
+# The release folder's server is only the rig's and the bot tests'; the server writes its ini at its first start, with both off.
+# An ini written before a setting existed does not hold it, so it is added there.
+function Set-RigServerSettings {
     $ini = Join-Path $release 'config\STServer.ini'
     if (-not (Test-Path -LiteralPath $ini)) {
-        Write-Host "No $ini yet: this first server start writes it with PvP off, and the next 'up' turns PvP on." -ForegroundColor Yellow
+        Write-Host "No $ini yet: this first server start writes it with PvP and the sync audit off, and the next 'up' turns them on." -ForegroundColor Yellow
         return
     }
-    $text = [IO.File]::ReadAllText($ini)
-    if ($text -notmatch '(?m)^bEnablePvp=false') { return }
-    [IO.File]::WriteAllText($ini, ($text -replace '(?m)^bEnablePvp=false', 'bEnablePvp=true'))
-    Write-Host 'The test server plays with PvP on, as the live scripts expect.'
+    $before = [IO.File]::ReadAllText($ini)
+    $text = $before
+    foreach ($name in 'bEnablePvp', 'bEnableSyncAudit') {
+        if ($text -match "(?m)^$name=") { $text = $text -replace "(?m)^$name=[^\r\n]*", "$name=true" }
+        else { $text = $text -replace '(?m)^\[Gameplay\][^\r\n]*', "`$0`r`n$name=true" }
+    }
+    if ($text -eq $before) { return }
+    [IO.File]::WriteAllText($ini, $text)
+    Write-Host 'The test server plays with PvP and the sync audit on, as the live scripts expect.'
 }
 
 function Restore-Connect {
@@ -953,7 +960,7 @@ try {
     }
 
     if (-not $NoConnect -and -not $ServerAddress -and -not (Test-Running '^(urSovngardeServer|SkyrimTogetherServer)$')) {
-        Set-RigServerPvp
+        Set-RigServerSettings
         Start-Process -FilePath (Join-Path $release 'urSovngardeServer.exe') -WorkingDirectory $release -WindowStyle Hidden
         $startedServer = $true
         Add-RunState 'startedServer' $true
