@@ -12,6 +12,10 @@ game side like everyone else (see the other README), plus this.
 4. Optional: a password. Open `Server\config\STServer.ini`, set `sPassword=` to something, and tell the
    others; they type it in `setup-connect.bat`.
 5. You connect to your own server with `127.0.0.1:10578`.
+6. Optional, to help find a sync bug: set `bEnableSyncAudit=true` under `[Gameplay]` in the same file. The server then
+   compares what each player's game shows and writes the differences to its log. It is off by default, as it costs
+   every game and the server some work. `/ToggleSyncAudit` in the server's window switches it while you play, and the
+   server remembers it when it is closed normally.
 
 Builds that exchange the same network messages connect to each other, whatever their version. When a release
 changes them it says so; then everyone updates, the server included, or the server refuses them at connect and

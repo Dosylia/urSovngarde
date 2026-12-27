@@ -21,4 +21,6 @@ struct ServerSettings
     bool SleepEnabled{};
     // VR: more menus run unpaused online (skills, map; UI.cpp kOptionalUnpausedMenus), with the fixes that needs.
     bool UnpausedMenus{};
+    // The games report what they show and saw, and the server compares them (the sync audit, Gameplay:bEnableSyncAudit).
+    bool SyncAuditEnabled{};
 };

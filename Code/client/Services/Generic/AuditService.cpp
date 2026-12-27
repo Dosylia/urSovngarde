@@ -25,6 +25,7 @@
 #include <Sky/Sky.h>
 #include <TimeManager.h>
 
+#include <atomic>
 #include <mutex>
 
 namespace
@@ -51,14 +52,18 @@ std::mutex s_eventsLock;
 TiltedPhoques::Vector<NotedEvent> s_events;
 //! Events noted and dropped since the last report, as more waited than one report takes.
 uint32_t s_eventsDropped{};
+//! Whether this game reports to the sync audit, set once a frame (ReportBetweenFrames).
+std::atomic<bool> s_isReporting{};
 
 /**
- * Keep an event noted, unless as many wait as one report takes; one dropped is counted.
+ * Keep an event noted, unless this game does not report, or as many wait as one report takes; one dropped for that is counted.
  *
  * @param aNoted The event.
  */
 void Keep(NotedEvent&& aNoted) noexcept
 {
+    if (!s_isReporting)
+        return;
     std::scoped_lock lock(s_eventsLock);
     if (s_events.size() < AuditKinds::kMostEventsPerReport)
         s_events.push_back(std::move(aNoted));
@@ -85,6 +90,17 @@ AuditService::AuditService(World& aWorld, entt::dispatcher& aDispatcher, Transpo
 #endif
     , m_askConnection(aDispatcher.sink<NotifyAuditAsk>().connect<&AuditService::OnAuditAsk>(this))
 {
+}
+
+/**
+ * Tell whether this game reports to the sync audit, as of this frame: online, on a server that compares its players' games (Gameplay:bEnableSyncAudit).
+ * For what costs something to read only for the audit; callable from any thread.
+ *
+ * @return True when it does.
+ */
+bool AuditService::IsReporting() noexcept
+{
+    return s_isReporting;
 }
 
 /**
@@ -127,7 +143,7 @@ void AuditService::NoteFormEvent(const uint16_t aKind, const uint32_t aSubjectFo
  */
 void AuditService::OnUpdate(const UpdateEvent&) noexcept
 {
-    if (m_transport.IsOnline())
+    if (IsReporting())
         BodyAudit::NoteOwnBody();
 }
 #endif
@@ -138,8 +154,9 @@ void AuditService::OnUpdate(const UpdateEvent&) noexcept
  */
 void AuditService::ReportBetweenFrames() noexcept
 {
-    // Only once the server has accepted this player: it kicks a connection that sends anything before.
-    if (!m_transport.IsOnline())
+    // Online means the server has accepted this player: it kicks a connection that sends anything before.
+    s_isReporting = m_transport.IsOnline() && m_world.GetServerSettings().SyncAuditEnabled;
+    if (!IsReporting())
     {
         ForgetSession();
         return;
@@ -162,13 +179,14 @@ void AuditService::ReportBetweenFrames() noexcept
 }
 
 /**
- * Forget what belongs to the session that ended.
+ * Forget what belongs to the session that ended, and the events noted while this game does not report.
  */
 void AuditService::ForgetSession() noexcept
 {
     {
         std::scoped_lock lock(s_eventsLock);
         s_events.clear();
+        s_eventsDropped = 0;
     }
     m_quests.ForgetSession();
     m_npcs.ForgetAll();

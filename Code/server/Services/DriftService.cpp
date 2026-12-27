@@ -106,12 +106,14 @@ DriftService::DriftService(World& aWorld, entt::dispatcher& aDispatcher) noexcep
 }
 
 /**
- * Four times a second, compare each character's copies with its owner's game, for reports not compared yet.
+ * Four times a second, while the sync audit is on, compare each character's copies with its owner's game, for reports not compared yet.
  *
  * @param acEvent The server's update.
  */
 void DriftService::OnUpdate(const UpdateEvent&) noexcept
 {
+    if (!AuditService::IsEnabled())
+        return;
     const auto cNow = std::chrono::steady_clock::now();
     if (cNow < m_nextPass)
         return;
