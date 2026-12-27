@@ -17,6 +17,7 @@ struct AnimationVariables;
 struct BipedAnim;
 struct TESWorldSpace;
 struct TESBoundObject;
+struct ExtraDataList;
 struct TESActorBase;
 struct TESContainer;
 struct BGSScene;
@@ -215,13 +216,25 @@ struct TESObjectREFR : TESForm
     void LoadAnimationVariables(const AnimationVariables& aReader) const noexcept;
     uint32_t GetAnimationVariableInt(BSFixedString* apVariableName) noexcept;
 
+    /** A weapon an actor keeps in hand while its inventory is set anew. */
+    struct KeptWeapon
+    {
+        //! The entry of the new inventory that asks for it.
+        const Inventory::Entry* pWanted;
+        TESBoundObject* pItem;
+        //! Its worn list among the actor's items.
+        const ExtraDataList* pList;
+    };
+
     /**
      * Empty this inventory, whatever it holds.
      * Not the game's RemoveAllItems: after each removal it goes back to an item's first list, and loops forever when a removal leaves that list in place.
      * Here every removal must take its list away or lower the item's count; a list or an item that does neither is left, logged, and the rest still go.
      * The changes are read again after each removal, as unequipping can merge or free an item's other lists.
+     *
+     * @param acKept The weapons that stay in hand; none by default.
      */
-    void RemoveAllItems() noexcept;
+    void RemoveAllItems(const Vector<KeptWeapon>& acKept = {}) noexcept;
 
     /**
      * Take out of this inventory the items an entry names: its base, its brew and its extra data, as many as it counts.
@@ -267,7 +280,14 @@ struct TESObjectREFR : TESForm
     void MatchCountsToExtraData() noexcept;
     //! The hands emptied on an actor since the last call, as (item, left hand).
     static Vector<std::pair<TESForm*, bool>> TakeEmptiedHands(uint32_t aFormId) noexcept;
-    Vector<uint32_t> RemoveNonQuestItems(Inventory& aCurrentInventory) noexcept;
+    /**
+     * Remove every item that is no quest item from this inventory.
+     *
+     * @param aCurrentInventory What this inventory holds; the count of each entry removed is made negative.
+     * @param acKept The weapons that stay in hand; none by default.
+     * @return The form ids of the quest items, which stay.
+     */
+    Vector<uint32_t> RemoveNonQuestItems(Inventory& aCurrentInventory, const Vector<KeptWeapon>& acKept = {}) noexcept;
     void Delete() const noexcept;
     void Disable() const noexcept;
     //! The game's own ObjectReference.SetMotionType.
@@ -304,8 +324,21 @@ struct TESObjectREFR : TESForm
 
     bool IsItemInInventory(uint32_t aFormID) const noexcept;
 
-    //! aAsOwner: the actor is this game's own from now on, and its worn items are equipped as the game equips them (AddOrRemoveItem).
-    void SetInventory(const Inventory& acContainer, bool aAsOwner = false) noexcept;
+    /**
+     * Empty this inventory and fill it with another, what is worn in it equipped.
+     *
+     * @param acInventory The inventory to set.
+     * @param aAsOwner Whether the actor is this game's own from now on: its worn items are equipped as the game equips them (AddOrRemoveItem), and a weapon it already holds stays in hand.
+     */
+    void SetInventory(const Inventory& acInventory, bool aAsOwner = false) noexcept;
+
+    /**
+     * Set this inventory as SetInventory does, but leave the quest items it holds.
+     *
+     * @param aCurrentInventory What this inventory holds; the count of each entry removed is made negative.
+     * @param acSourceInventory The inventory to set.
+     * @param aAsOwner Whether the actor is this game's own from now on, as for SetInventory.
+     */
     void SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, bool aAsOwner = false) noexcept;
     //! aPickedUp: the change came from its owner's pick-up of a reference in the world, which reached the copy already when replayed.
     //! aAsOwner: the actor is this game's own from now on: a worn item is added unworn and then equipped, a bow or a two-handed weapon in both hands.

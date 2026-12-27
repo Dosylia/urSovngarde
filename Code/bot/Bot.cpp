@@ -2464,7 +2464,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             return true;
         }
 
-        // "equip <base> [noslot] npc": the NPC this bot owns equips it, as its owner's game reports it; "noslot" sends no slot, as for arrows.
+        // "equip <base> [left|noslot] npc": the NPC this bot owns equips it, as its owner's game reports it; "noslot" sends no slot, as for arrows.
         const KnownActor* pNpc = nullptr;
         for (const auto& actor : m_actors)
             if (actor.OwnedByUs && !actor.IsPlayer && actor.ServerId != m_serverId)
@@ -2483,15 +2483,16 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.Unequip = name == "unequip";
         request.IsSpell = spell;
         // The server takes the worn flags of the whole inventory from each change, so everything the NPC wears goes along.
-        std::erase(m_npcWorn, baseId);
+        std::erase_if(m_npcWorn, [baseId](const auto& acWorn) { return acWorn.first == baseId; });
         if (name == "equip")
-            m_npcWorn.push_back(baseId);
-        for (const uint32_t cWorn : m_npcWorn)
+            m_npcWorn.emplace_back(baseId, slot == kSlotLeft);
+        for (const auto& [cWorn, cLeft] : m_npcWorn)
         {
             Inventory::Entry entry{};
             entry.BaseId = Skyrim(cWorn);
             entry.Count = 1;
-            entry.ExtraWorn = true;
+            entry.ExtraWorn = !cLeft;
+            entry.ExtraWornLeft = cLeft;
             request.CurrentInventory.Entries.push_back(entry);
         }
         SendMsg(request);

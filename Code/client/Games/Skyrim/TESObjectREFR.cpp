@@ -888,6 +888,53 @@ std::optional<MatchingStack> FindMatchingStack(TESObjectREFR* apRef, TESBoundObj
     return MatchingStack{nullptr, cLoose};
 }
 
+/**
+ * Find the weapons an actor already holds just as an inventory about to be set has them: the same item in the same hand, with the same extra data.
+ * One of which the actor has a second copy is left out, as removing the other copy may take the one in hand.
+ * They are to stay in hand: while other game jobs run, the game queues what taking a weapon off leaves to do.
+ * That queued job empties the hand if it finds the same weapon there, so a weapon taken off and put back in one go can be lost.
+ *
+ * @param apRef The actor; any other reference holds none.
+ * @param acWanted The inventory about to be set, which must outlive the result.
+ * @return The weapons; none when the hands are empty or hold something else.
+ */
+Vector<TESObjectREFR::KeptWeapon> FindWeaponsToKeep(TESObjectREFR* apRef, const Inventory& acWanted) noexcept
+{
+    Vector<TESObjectREFR::KeptWeapon> kept;
+    const Actor* pActor = Cast<Actor>(apRef);
+    if (!pActor)
+        return kept;
+    for (const Inventory::Entry& entry : acWanted.Entries)
+    {
+        if (!entry.IsWorn() || entry.Count != 1)
+            continue;
+        auto* pItem = Cast<TESBoundObject>(TESObjectREFR::GetGameItem(entry.BaseId, BrewedItem(entry.BrewedPotion)));
+        const uint32_t cHand = entry.ExtraWorn ? 1 : 0;
+        if (!pItem || pItem->formType != FormType::Weapon || pActor->GetEquippedWeapon(cHand) != pItem)
+            continue;
+        const std::optional<MatchingStack> cStack = FindMatchingStack(apRef, pItem, entry);
+        if (cStack && cStack->pList && apRef->GetItemCountInInventory(pItem) == 1)
+            kept.push_back(TESObjectREFR::KeptWeapon{&entry, pItem, cStack->pList});
+    }
+    return kept;
+}
+
+/**
+ * Tell whether an actor still wears the weapon it was to keep for an entry, once its other items are gone.
+ *
+ * @param apRef The actor.
+ * @param acKept The weapons it was to keep.
+ * @param acEntry The entry, one of the inventory the weapons were looked for in.
+ * @return True when it does, so the entry must not be added.
+ */
+bool KeepsWeaponFor(const TESObjectREFR* apRef, const Vector<TESObjectREFR::KeptWeapon>& acKept, const Inventory::Entry& acEntry) noexcept
+{
+    const auto cKept = std::find_if(acKept.begin(), acKept.end(), [&acEntry](const TESObjectREFR::KeptWeapon& acWeapon) { return acWeapon.pWanted == &acEntry; });
+    if (cKept == acKept.end() || !HoldsList(ExtraContainerChanges::FindEntry(apRef->GetContainerChanges(), cKept->pItem), cKept->pList))
+        return false;
+    return cKept->pList->Contains(ExtraDataType::Worn) || cKept->pList->Contains(ExtraDataType::WornLeft);
+}
+
 } // namespace
 
 Vector<std::pair<TESForm*, bool>> TESObjectREFR::TakeEmptiedHands(uint32_t aFormId) noexcept
@@ -1110,8 +1157,10 @@ std::string DescribeUnfinishedRemoval(const TESContainer* apBase, const ExtraCon
  * Not the game's RemoveAllItems: after each removal it goes back to an item's first list, and loops forever when a removal leaves that list in place.
  * Here every removal must take its list away or lower the item's count; a list or an item that does neither is left, logged, and the rest still go.
  * The changes are read again after each removal, as unequipping can merge or free an item's other lists.
+ *
+ * @param acKept The weapons that stay in hand; none by default.
  */
-void TESObjectREFR::RemoveAllItems() noexcept
+void TESObjectREFR::RemoveAllItems(const Vector<KeptWeapon>& acKept) noexcept
 {
     ScopedEquipOverride equipOverride;
     ScopedInventoryOverride inventoryOverride;
@@ -1120,6 +1169,8 @@ void TESObjectREFR::RemoveAllItems() noexcept
 
     const TESContainer* pBase = GetContainer();
     EmptyingNotes notes;
+    for (const KeptWeapon& weapon : acKept)
+        notes.StuckLists.push_back(ItemList{weapon.pItem, weapon.pList});
     std::map<uint32_t, uint32_t> removals;
     for (size_t left = RemovalsFor(pBase, GetContainerChanges());; --left)
     {
@@ -1634,17 +1685,24 @@ bool TESObjectREFR::IsItemInInventory(uint32_t aFormID) const noexcept
     return !inventory.Entries.empty();
 }
 
-void TESObjectREFR::SetInventory(const Inventory& aInventory, const bool aAsOwner) noexcept
+/**
+ * Empty this inventory and fill it with another, what is worn in it equipped.
+ *
+ * @param acInventory The inventory to set.
+ * @param aAsOwner Whether the actor is this game's own from now on: its worn items are equipped as the game equips them (AddOrRemoveItem), and a weapon it already holds stays in hand.
+ */
+void TESObjectREFR::SetInventory(const Inventory& acInventory, const bool aAsOwner) noexcept
 {
     spdlog::debug("Setting inventory for {:X}", formID);
 
     ScopedInventoryOverride _;
 
-    RemoveAllItems();
+    const Vector<KeptWeapon> cKept = aAsOwner ? FindWeaponsToKeep(this, acInventory) : Vector<KeptWeapon>{};
+    RemoveAllItems(cKept);
 
-    for (const Inventory::Entry& entry : aInventory.Entries)
+    for (const Inventory::Entry& entry : acInventory.Entries)
     {
-        if (entry.Count != 0)
+        if (entry.Count != 0 && !KeepsWeaponFor(this, cKept, entry))
             AddOrRemoveItem(entry, true, false, aAsOwner);
     }
 
@@ -1652,7 +1710,14 @@ void TESObjectREFR::SetInventory(const Inventory& aInventory, const bool aAsOwne
     ContainerMenuRefresh::RefreshIfShowing(this);
 }
 
-Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory) noexcept
+/**
+ * Remove every item that is no quest item from this inventory.
+ *
+ * @param aCurrentInventory What this inventory holds; the count of each entry removed is made negative.
+ * @param acKept The weapons that stay in hand; none by default.
+ * @return The form ids of the quest items, which stay.
+ */
+Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory, const Vector<KeptWeapon>& acKept) noexcept
 {
     ScopedEquipOverride equipOverride_;
 
@@ -1669,7 +1734,8 @@ Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory
             continue;
         }
 
-        if (entry.Count <= 0)
+        const bool cKept = std::any_of(acKept.begin(), acKept.end(), [&entry](const KeptWeapon& acWeapon) { return acWeapon.pWanted->CanBeMerged(entry); });
+        if (entry.Count <= 0 || cKept)
             continue;
 
         entry.Count = -entry.Count;
@@ -1679,6 +1745,13 @@ Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory
     return questEntries;
 }
 
+/**
+ * Set this inventory as SetInventory does, but leave the quest items it holds.
+ *
+ * @param aCurrentInventory What this inventory holds; the count of each entry removed is made negative.
+ * @param acSourceInventory The inventory to set.
+ * @param aAsOwner Whether the actor is this game's own from now on, as for SetInventory.
+ */
 void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, const bool aAsOwner) noexcept
 {
     spdlog::debug("Setting inventory for {:X}", formID);
@@ -1686,7 +1759,8 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
     ScopedInventoryOverride _;
 
     // Remove all non-quest items first
-    Vector<uint32_t> questItemIds = RemoveNonQuestItems(aCurrentInventory);
+    const Vector<KeptWeapon> cKept = aAsOwner ? FindWeaponsToKeep(this, acSourceInventory) : Vector<KeptWeapon>{};
+    Vector<uint32_t> questItemIds = RemoveNonQuestItems(aCurrentInventory, cKept);
     auto& modSystem = World::Get().GetModSystem();
 
     for (const auto& entry : acSourceInventory.Entries)
@@ -1696,7 +1770,7 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
         // If the item is not in the list of quest items, add it
         if (std::find(questItemIds.begin(), questItemIds.end(), gameId) == questItemIds.end())
         {
-            if (entry.Count != 0)
+            if (entry.Count != 0 && !KeepsWeaponFor(this, cKept, entry))
                 AddOrRemoveItem(entry, true, false, aAsOwner);
         }
     }

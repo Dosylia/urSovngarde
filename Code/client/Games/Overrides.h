@@ -34,6 +34,12 @@ struct Activate
 struct Inventory
 {
 };
+struct OwnerInventory
+{
+};
+struct OwnEquip
+{
+};
 struct ExtraData
 {
 };
@@ -52,6 +58,10 @@ using ScopedSaveLoadOverride = ScopedOverride<details::SaveLoad>;
 using ScopedExperienceOverride = ScopedOverride<details::Experience>;
 using ScopedActivateOverride = ScopedOverride<details::Activate>;
 using ScopedInventoryOverride = ScopedOverride<details::Inventory>;
+//! An actor this game takes over is being given its inventory: the game may not equip anything on its own meanwhile.
+using ScopedOwnerInventoryOverride = ScopedOverride<details::OwnerInventory>;
+//! The equip going on is one this client asked for.
+using ScopedOwnEquipOverride = ScopedOverride<details::OwnEquip>;
 using ScopedExtraDataOverride = ScopedOverride<details::ExtraData>;
 using ScopedQuestOverride = ScopedOverride<details::Quest>;
 using ScopedSpellCastOverride = ScopedOverride<details::SpellCast>;

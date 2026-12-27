@@ -248,8 +248,14 @@ struct Actor : TESObjectREFR
      */
     void SetWeaponDrawnEx(bool aDraw) noexcept;
     void SetPackage(TESPackage* apPackage) noexcept;
-    //! aAsOwner: the actor is this game's own from now on, and its worn items are equipped as the game equips them (TESObjectREFR::AddOrRemoveItem).
-    void SetActorInventory(const Inventory& aInventory, bool aAsOwner = false) noexcept;
+    /**
+     * Give this actor the items of an inventory, worn ones worn, and its spells in hand; an NPC keeps its quest items as well.
+     * The items are left alone when the actor already has exactly these.
+     *
+     * @param acInventory The items to have.
+     * @param aAsOwner True when the actor is this game's own from now on: its worn items are equipped as the game equips them, a weapon in hand that stays is left there, and the game equips nothing of its own meanwhile.
+     */
+    void SetActorInventory(const Inventory& acInventory, bool aAsOwner = false) noexcept;
     void SetMagicEquipment(const MagicEquipment& acEquipment) noexcept;
     void SetEssentialEx(bool aSet) noexcept;
     void SetNoBleedoutRecovery(bool aSet) noexcept;

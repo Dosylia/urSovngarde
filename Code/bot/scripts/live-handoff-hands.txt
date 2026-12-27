@@ -1,0 +1,243 @@
+# An NPC that changes hands keeps the weapons it holds, eight times in a row.
+#
+#   python Tools\VR\live-check.py live-handoff-hands
+# ticket: T-297
+#
+# The bot runs one Anoriath after another next to the player, with an iron sword in his right hand, and lets each go so that this game takes him over.
+# Every second one also has an iron war axe in his left hand, a weapon he owns no other of.
+# The take-over sets his inventory, and his hands must hold the same weapons after it, one of each.
+# Eight in a row, as a weapon is lost only when the game's other jobs still run at that moment.
+# A temporary NPC, so that this game, the party's leader, does not claim him before the bot lets him go.
+# A round counts only when (REQUIRE): his copy here held the weapons before the hand-off, and this game took him over.
+log live handoff hands
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO god on
+wait 2
+
+log -- round 1: a sword
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+wait 1
+
+log -- round 2: a sword and an axe
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+additem 13790 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 1
+equip 13790 left npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log REQUIRE npc lefthand 13790
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+log CHECK npc lefthand 13790
+log CHECK papyrus ObjectReference GetItemCount npc 13790 is 1
+wait 1
+
+log -- round 3: a sword
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+wait 1
+
+log -- round 4: a sword and an axe
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+additem 13790 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 1
+equip 13790 left npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log REQUIRE npc lefthand 13790
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+log CHECK npc lefthand 13790
+log CHECK papyrus ObjectReference GetItemCount npc 13790 is 1
+wait 1
+
+log -- round 5: a sword
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+wait 1
+
+log -- round 6: a sword and an axe
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+additem 13790 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 1
+equip 13790 left npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log REQUIRE npc lefthand 13790
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+log CHECK npc lefthand 13790
+log CHECK papyrus ObjectReference GetItemCount npc 13790 is 1
+wait 1
+
+log -- round 7: a sword
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+wait 1
+
+log -- round 8: a sword and an axe
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem 12EB7 1 npc
+additem 13790 1 npc
+wait 1
+equip 261C0 npc
+equip 13910 npc
+equip 13912 npc
+equip 12EB7 npc
+wait 1
+equip 13790 left npc
+wait 3
+log REQUIRE npc righthand 12EB7
+log REQUIRE npc lefthand 13790
+log DO logmark
+release any
+wait 3
+log REQUIRE logged Gained ownership of actor \w+ \(form FF[0-9A-F]+\)
+log CHECK npc righthand 12EB7
+log CHECK papyrus ObjectReference GetItemCount npc 12EB7 is 1
+log CHECK npc lefthand 13790
+log CHECK papyrus ObjectReference GetItemCount npc 13790 is 1
+wait 1
+
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop
