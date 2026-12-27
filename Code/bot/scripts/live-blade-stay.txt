@@ -1,5 +1,8 @@
 # My sword stops on the other player's sword when they drew it standing by me, with no trip away and back.
 #
+# The hand targets here are places a real arm cannot reach, so the copy's hands are not where the owner has them.
+# referee allows: hands
+#
 #   python Tools\VR\live-check.py live-blade-stay
 #
 # live-blade's steps, but the copy draws while in range, which is how players usually draw.

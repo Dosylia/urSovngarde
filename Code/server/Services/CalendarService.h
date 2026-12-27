@@ -61,6 +61,14 @@ public:
      */
     float GetCurrentHour() const noexcept;
 
+    /**
+     * Set the shared clock and its speed, and tell every player.
+     *
+     * @param aHour The hour, from 0 to 23.
+     * @param aMinutes The minutes, from 0 to 59.
+     * @param aScale How many game seconds pass in one real second.
+     * @return False when the hour or minutes are out of range; the speed is set all the same.
+     */
     bool SetTime(int aHour, int aMinutes, float aScale) noexcept;
     bool SetDate(int aDay, int aMonth, float aYear) noexcept;
 

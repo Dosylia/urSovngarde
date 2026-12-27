@@ -41,6 +41,21 @@ struct CellIdComponent
         return GridCellCoords::IsCellInGridCell(acRhs.CenterCoords, CenterCoords, aIsDragon);
     }
 
+    /**
+     * Check whether getting from one place to another took a load door or a teleport: another interior, another world, or in or out of one.
+     * A walk from cell to cell outdoors stays in its world.
+     *
+     * @param acRhs The other place.
+     * @return True when both places are known and nobody walks from one to the other.
+     */
+    bool IsApartFrom(const CellIdComponent& acRhs) const noexcept
+    {
+        if (!Cell || !acRhs.Cell)
+            return false;
+
+        return IsInInteriorCell() ? Cell != acRhs.Cell : WorldSpaceId != acRhs.WorldSpaceId;
+    }
+
     GameId Cell{};
     GameId WorldSpaceId{};
     GridCellCoords CenterCoords{};

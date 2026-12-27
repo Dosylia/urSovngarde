@@ -59,9 +59,23 @@ void sendPlayerMessage(const ChatMessageType acType, const String acContent, Pla
     }
 }
 
+/**
+ * Relay a chat message to those it is for, unless a script stops it.
+ * A player with no character yet is not heard, as chat scripts are given the character; this is logged.
+ *
+ * @param acMessage The message and who sent it.
+ */
 void OverlayService::HandleChatMessage(const PacketEvent<SendChatMessageRequest>& acMessage) const noexcept
 {
-    auto [canceled, reason] = m_world.GetScriptService().HandleChatMessage(*acMessage.pPlayer->GetCharacter(), acMessage.Packet.ChatMessage);
+    // A player who has no character yet cannot be heard: chat scripts are given the character.
+    const auto cCharacter = acMessage.pPlayer->GetCharacter();
+    if (!cCharacter)
+    {
+        spdlog::info("Chat from player {:X} dropped: they have no character yet", acMessage.pPlayer->GetId());
+        return;
+    }
+
+    auto [canceled, reason] = m_world.GetScriptService().HandleChatMessage(*cCharacter, acMessage.Packet.ChatMessage);
     if (canceled)
         return;
 

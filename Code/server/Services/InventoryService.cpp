@@ -12,6 +12,7 @@
 #include <Messages/NotifyEquipmentChanges.h>
 #include <Messages/DrawWeaponRequest.h>
 #include <Messages/NotifyDrawWeapon.h>
+#include <Messages/RequestSetOwnInventory.h>
 
 #include <Setting.h>
 
@@ -21,6 +22,7 @@ InventoryService::InventoryService(World& aWorld, entt::dispatcher& aDispatcher)
     m_inventoryChangeConnection = aDispatcher.sink<PacketEvent<RequestInventoryChanges>>().connect<&InventoryService::OnInventoryChanges>(this);
     m_equipmentChangeConnection = aDispatcher.sink<PacketEvent<RequestEquipmentChanges>>().connect<&InventoryService::OnEquipmentChanges>(this);
     m_drawWeaponConnection = aDispatcher.sink<PacketEvent<DrawWeaponRequest>>().connect<&InventoryService::OnWeaponDrawnRequest>(this);
+    m_ownInventoryConnection = aDispatcher.sink<PacketEvent<RequestSetOwnInventory>>().connect<&InventoryService::OnSetOwnInventory>(this);
 }
 
 void InventoryService::OnInventoryChanges(const PacketEvent<RequestInventoryChanges>& acMessage) noexcept
@@ -92,6 +94,28 @@ void InventoryService::OnInventoryChanges(const PacketEvent<RequestInventoryChan
     const entt::entity cOrigin = static_cast<entt::entity>(message.ServerId);
     if (!GameServer::Get()->SendToPlayersInRange(notify, cOrigin, acMessage.GetSender()))
         spdlog::error("{}: SendToPlayersInRange failed", __FUNCTION__);
+}
+
+/**
+ * Replace the server's list of what a player carries with what their game sends after loading a save.
+ * Nothing is relayed: the other games hear of what the player wears through the equipment messages.
+ * A player without a character is ignored.
+ *
+ * @param acMessage The inventory and who sent it.
+ */
+void InventoryService::OnSetOwnInventory(const PacketEvent<RequestSetOwnInventory>& acMessage) noexcept
+{
+    const auto cCharacter = acMessage.pPlayer->GetCharacter();
+    if (!cCharacter)
+        return;
+    auto* pInventory = m_world.try_get<InventoryComponent>(*cCharacter);
+    if (!pInventory)
+        return;
+
+    const size_t cBefore = pInventory->Content.Entries.size();
+    const size_t cNow = acMessage.Packet.Content.Entries.size();
+    spdlog::info("Player {:X} loaded a save: inventory list replaced, {} entries for {}", acMessage.pPlayer->GetId(), cBefore, cNow);
+    pInventory->Content = acMessage.Packet.Content;
 }
 
 void InventoryService::OnEquipmentChanges(const PacketEvent<RequestEquipmentChanges>& acMessage) noexcept

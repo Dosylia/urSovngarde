@@ -1,0 +1,40 @@
+# The other bot drops out mid-exchange twice, no game needed. Nothing may be lost or doubled.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Pair tradedrop
+#
+# 1. The other bot drops after both took out, before applying what it received: this side still receives.
+# 2. The other bot drops before reporting its take-out: the exchange is voided and this side gets its gold back.
+# The other side reconnects after each drop and asks for its step (trade resume); its own checks are in tradedrop-watcher.txt.
+
+log tradedrop actor
+waitfor connected 45
+waitfor players >= 1 30
+waitfor known other 40
+
+log 1. the other bot drops after the decision
+trade invite other
+waitfor tradeopen 15
+trade offer F:100
+waitfor traderevision >= 3 15
+trade confirm
+waitfor tradereceived >= 1 20
+waitfor tradeend completed 5
+expect tradegivenback == 0
+
+log 2. the other bot asks again after its reconnect, then drops before taking out
+waitfor tradeinvites >= 1 90
+trade accept
+waitfor tradeopen 15
+trade offer F:50
+waitfor traderevision >= 3 15
+trade confirm
+waitfor tradegivenback >= 1 30
+waitfor tradeend exchange_failed 5
+expect tradereceived == 1
+expect connected
+
+# Outlive the other side, whose last checks are of its resume.
+wait 25
+report bot-tradedrop-actor.txt
+log done
+stop

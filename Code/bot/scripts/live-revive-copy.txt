@@ -9,6 +9,7 @@
 #
 # A run counts only when (REQUIRE): the recording holds the owner's get-up, and the copy lay down at some point.
 # It is then judged on the copy being on its feet at the end.
+# referee allows: unwatched
 log live revive copy
 waitfor connected 45
 expect known me

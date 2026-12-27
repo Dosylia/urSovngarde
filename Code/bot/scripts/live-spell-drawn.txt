@@ -1,0 +1,58 @@
+# Spells readied while the hands are already raised show on the copy's hands.
+#
+#   python Tools\VR\live-check.py live-spell-drawn
+#
+# A player with a sword out switches to a spell in each hand, as from the favorites menu.
+# The other spell scripts ready the spells first and raise the hands after, which does not cover it.
+# Two cases: from what the player carried when the bot joined, after a while without a pose, and from a sword the bot drew.
+# SpellArtDiag says, every 5 s, how far each magic node with a spell's art on it is drawn from the hand.
+log live spell drawn
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 120000
+wait 1
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+# The last replayed pose is held after a replay ends, so the spells are readied with the hands still raised.
+holdpose on
+log -- what the player's weapons are when the bot joins, raised by the replayed pose, then left alone for a while
+replay me 1
+wait 20
+log DO logmark
+equip 12FCD spell
+equip 12FCD left spell
+draw on
+replay me 2
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ left magic node \d+ from the hand
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ right magic node \d+ from the hand
+wait 6
+log CHECK absent SpellArtDiag: copy [0-9A-F]+ \w+ magic node (1[6-9]|[2-9]\d|\d{3,}) from the hand
+draw off
+wait 6
+
+log -- a sword, hands raised
+additem 12EB7 1
+equip 12EB7
+draw on
+replay me 1
+wait 2
+log -- a spell into each hand, the hands still raised
+log DO logmark
+equip 12FCD spell
+equip 12FCD left spell
+replay me 2
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ left magic node \d+ from the hand
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ right magic node \d+ from the hand
+log CHECK absent SpellArtDiag: copy [0-9A-F]+ \w+ magic node (1[6-9]|[2-9]\d|\d{3,}) from the hand
+log SHOT spells on the copy's raised hands
+wait 4
+holdpose off
+log CHECK game alive
+wait 3
+log done
+stop

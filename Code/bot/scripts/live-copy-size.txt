@@ -1,0 +1,36 @@
+# A VR player's copy keeps its owner's size when its own actor is scaled, as a race or height setting scales it.
+#
+#   python Tools\VR\live-check.py live-copy-size
+#
+# The setup is live-hands': the bot replays the player's own stream as its character, 50 units in front of the headset,
+# so its copy here is posed from a VR pose, which carries the owner's body size. The copy's actor is then scaled to 1.08;
+# the pose sets the skeleton root so the body keeps the owner's size, and VRBodySync says every 5 s how high its head is.
+# This replay's head is drawn 42 to 43 units above the root (2026-12-12); a body that grows or shrinks leaves that band.
+# Red without a body size read from the skeleton root's parent: the head went to 2000 units or below 15 in play.
+# A run counts only when (REQUIRE): the copy's actor really is at scale 1.08.
+log live copy size
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log -- recording the player's stream for 12 s
+capture other 12
+wait 1
+log -- this bot plays it back as its own character; its copy here is scaled to 1.08
+handtargets -2 -18 38 8 -16 40
+log DO papyrus ObjectReference SetScale copy f:1.08
+wait 1
+log REQUIRE papyrus ObjectReference GetScale copy is 1.08
+log DO logmark
+replay me 3
+wait 16
+log CHECK logged VRBodySync: actor [0-9A-F]+ body -- .* head (2[89]|[345]\d) above the root
+log CHECK absent VRBodySync: actor [0-9A-F]+ body -- .* head (\d|1\d|2[0-7]|[6-9]\d|\d{3,}) above the root
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop

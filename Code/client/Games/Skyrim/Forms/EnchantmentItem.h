@@ -8,6 +8,12 @@
 
 struct EnchantmentItem : MagicItem
 {
+    /**
+     * Make an enchantment another game's player made, from its effects.
+     *
+     * @param aData The enchantment as sent.
+     * @return The enchantment, or null when it has no effects or a magic effect of it is not in this game.
+     */
     static EnchantmentItem* Create(const Inventory::EnchantmentData& aData) noexcept;
 
     int32_t iCostOverride;

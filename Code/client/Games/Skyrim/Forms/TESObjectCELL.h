@@ -9,7 +9,20 @@ struct LoadedCellData;
 
 struct TESObjectCELL : TESForm
 {
+    /**
+     * List the references of the cell whose base form is of one of some types.
+     *
+     * @param aFormTypes The types.
+     * @return The references.
+     */
     Vector<TESObjectREFR*> GetRefsByFormTypes(const Vector<FormType>& aFormTypes) const noexcept;
+
+    /**
+     * List every reference of the cell that has its base form.
+     *
+     * @return The references.
+     */
+    Vector<TESObjectREFR*> GetRefs() const noexcept;
     void GetCOCPlacementInfo(NiPoint3* aOutPos, NiPoint3* aOutRot, bool aAllowCellLoad) noexcept;
 
     enum class CellState : uint8_t
@@ -18,6 +31,16 @@ struct TESObjectCELL : TESForm
     };
 
     bool IsAttached() const { return cellState == CellState::Attached; }
+
+    // The cellFlags bit of an interior cell (CommonLibSSE: TESObjectCELL::Flag::kIsInteriorCell).
+    static constexpr uint16_t kInteriorFlag = 1 << 0;
+
+    /**
+     * Check whether this is an interior cell, one that belongs to no worldspace.
+     *
+     * @return True for an interior cell.
+     */
+    bool IsInterior() const { return (cellFlags & kInteriorFlag) != 0; }
 
     struct ReferenceData
     {

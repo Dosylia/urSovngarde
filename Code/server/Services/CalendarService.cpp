@@ -1,6 +1,7 @@
 #include <Services/CalendarService.h>
 
 #include <GameServer.h>
+#include <HourMove.h>
 #include <World.h>
 
 #include <Events/PlayerJoinEvent.h>
@@ -126,16 +127,21 @@ void CalendarService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
         acEvent.pPlayer->Send(timeMsg);
 }
 
+/**
+ * Set the shared clock and its speed, and tell every player.
+ *
+ * @param aHours The hour, from 0 to 23.
+ * @param aMinutes The minutes, from 0 to 59.
+ * @param aScale How many game seconds pass in one real second.
+ * @return False when the hour or minutes are out of range; the speed is set all the same.
+ */
 bool CalendarService::SetTime(int aHours, int aMinutes, float aScale) noexcept
 {
     m_dateTime.m_timeModel.TimeScale = aScale;
 
     if (aHours >= 0 && aHours <= 23 && aMinutes >= 0 && aMinutes <= 59)
     {
-        // encode time as skyrim time
-        auto minutes = static_cast<float>(aMinutes) * 0.17f;
-        minutes = floor(minutes * 100) / 1000;
-        m_dateTime.m_timeModel.Time = static_cast<float>(aHours) + minutes;
+        m_dateTime.m_timeModel.Time = HourMove::HourOf(aHours, aMinutes);
 
         SendTimeResync();
 

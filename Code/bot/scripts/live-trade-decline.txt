@@ -1,0 +1,58 @@
+# A declined invitation and a cancelled trade move nothing: the player keeps the dagger, the bot keeps its gold.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-decline
+#
+# 1. The bot asks; the player declines. The bot hears "declined".
+# 2. The bot asks again; the player accepts and offers the dagger, the bot offers gold; the player cancels before accepting.
+# Red without the client's trade service: the build has no urSovngarde_TradeAnswer, and the bot never hears "declined".
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+log live trade decline
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log 1. the bot asks; the player declines
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 0
+waitfor tradeend declined 15
+expect not tradeopen
+
+log 2. the bot asks again; the player accepts, both offer, the player cancels
+trade invite other
+wait 2
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+trade confirm
+wait 2
+log DO export urSovngarde_TradeCancel
+waitfor tradeend cancelled 15
+expect tradereceived == 0
+expect tradegivenback == 0
+
+log -- nothing moved
+wait 3
+log CHECK logged Trade: declined player \d+'s invitation
+log CHECK logged Trade: cancelled trade \d+
+log CHECK absent Trade: took out the offer
+log CHECK ref 14 count 1397E 1
+log CHECK ref 14 count F 0
+log CHECK game alive
+log done
+stop

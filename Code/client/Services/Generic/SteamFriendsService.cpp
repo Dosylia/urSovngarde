@@ -6,7 +6,6 @@
 #include <Services/OverlayService.h>
 #include <Services/TransportService.h>
 #include <Services/VRConnectService.h>
-#include <OverlayApp.hpp>
 
 #include <Events/UpdateEvent.h>
 
@@ -392,7 +391,7 @@ void SteamFriendsService::JoinFriend(const std::string& acFriendId, const std::s
     {
         spdlog::info("SteamFriends: a Steam friend's server can't be reached from here (no network in common, no public address)");
         Utils::ShowModHudMessage("your friend's server can't be reached from here; a virtual LAN or an open port is needed");
-        SendToPage("steamJoinFailed", "notReachable");
+        m_world.GetOverlayService().SendTextToPage("steamJoinFailed", "notReachable");
         return;
     }
 
@@ -580,7 +579,7 @@ void SteamFriendsService::SendFriends(const std::chrono::steady_clock::time_poin
         return;
     m_sentFriends = cText;
     m_resendFriends = aNow + kResendFriendsEvery;
-    SendToPage("steamFriends", cText);
+    m_world.GetOverlayService().SendTextToPage("steamFriends", cText);
 }
 
 void SteamFriendsService::AskPublicAddress() noexcept
@@ -598,15 +597,4 @@ void SteamFriendsService::AskPublicAddress() noexcept
             lookup->Busy = false;
         })
         .detach();
-}
-
-void SteamFriendsService::SendToPage(const char* apEvent, const std::string& acText) const noexcept
-{
-    auto* pApp = m_world.ctx().at<OverlayService>().GetOverlayApp();
-    if (!pApp)
-        return;
-
-    auto pArguments = CefListValue::Create();
-    pArguments->SetString(0, acText);
-    pApp->ExecuteAsync(apEvent, pArguments);
 }

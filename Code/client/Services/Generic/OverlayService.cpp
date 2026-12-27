@@ -105,11 +105,13 @@ float CalculateHealthPercentage(Actor* apActor) noexcept
     const float maxHealth = apActor->GetActorPermanentValue(ActorValueInfo::kHealth);
     const float tempModHealth = apActor->healthModifiers.temporaryModifier;
 
-    if (maxHealth == 0.f)
+    // A temporary modifier can take the whole maximum away: no division by zero then.
+    const float cFullHealth = maxHealth + tempModHealth;
+    if (maxHealth == 0.f || cFullHealth <= 0.f)
         return 0.f;
     const float health = apActor->GetActorValue(ActorValueInfo::kHealth);
 
-    float percentage = health / (maxHealth + tempModHealth) * 100.f;
+    float percentage = health / cFullHealth * 100.f;
     if (percentage < 0.f)
         percentage = 0.f;
 
@@ -361,6 +363,22 @@ void OverlayService::SetVersion(const std::string& acVersion)
     m_pOverlay->ExecuteAsync("setVersion", pArguments);
 }
 
+/**
+ * Call one of the menu page's events with a text; nothing happens while there is no page.
+ *
+ * @param apEvent The event's name on the page.
+ * @param acText The text it is given.
+ */
+void OverlayService::SendTextToPage(const char* apEvent, const std::string& acText) const noexcept
+{
+    if (!m_pOverlay)
+        return;
+
+    auto pArguments = CefListValue::Create();
+    pArguments->SetString(0, acText);
+    m_pOverlay->ExecuteAsync(apEvent, pArguments);
+}
+
 void OverlayService::SendSystemMessage(const std::string& acMessage)
 {
     if (!m_pOverlay)
@@ -455,12 +473,15 @@ void OverlayService::OnWaitingFor3DRemoved(entt::registry& aRegistry, entt::enti
     if (!pPlayerComponent)
         return;
 
-    const auto& formIdComponent = m_world.get<FormIdComponent>(aEntity);
+    // A copy removed before its actor was found (its player left as it spawned here) has no form id yet, and no 3D was loaded.
+    const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(aEntity);
+    if (!pFormIdComponent)
+        return;
 
-    Actor* pActor = Cast<Actor>(TESForm::GetById(formIdComponent.Id));
+    Actor* pActor = Cast<Actor>(TESForm::GetById(pFormIdComponent->Id));
     if (!pActor)
     {
-        spdlog::error("{}: cannot find actor for form id {:X}", __FUNCTION__, formIdComponent.Id);
+        spdlog::error("{}: cannot find actor for form id {:X}", __FUNCTION__, pFormIdComponent->Id);
         return;
     }
 

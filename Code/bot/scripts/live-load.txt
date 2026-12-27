@@ -18,15 +18,23 @@ log CHECK game inworld
 wait 3
 
 log -- loading the last save while connected
+log DO logmark
 log DO load last
-wait 45
+# The load is done when the game says so; then time for what breaks a little later.
+wait until 90 logged Finished loading, triggering visit cell
+log CHECK logged Finished loading, triggering visit cell
+wait 15
 log CHECK game inworld
 log CHECK player alive
 wait 3
 
 log -- and again
+log DO logmark
 log DO load last
-wait 45
+# The load is done when the game says so; then time for what breaks a little later.
+wait until 90 logged Finished loading, triggering visit cell
+log CHECK logged Finished loading, triggering visit cell
+wait 15
 log CHECK game inworld
 log CHECK player alive
 wait 3
@@ -43,8 +51,12 @@ waitfor downstate other down 20
 # The client's info lines reach the file a moment later: the line is read after a short wait.
 wait 2
 log REQUIRE logged PlayerService: player is down, waiting for a revive
+log DO logmark
 log DO load last
-wait 45
+# The load is done when the game says so; then time for what breaks a little later.
+wait until 90 logged Finished loading, triggering visit cell
+log CHECK logged Finished loading, triggering visit cell
+wait 15
 log CHECK game inworld
 log CHECK player alive
 wait 3
@@ -56,8 +68,12 @@ log DO console player.kill
 wait 14
 log CHECK player alive
 wait 2
+log DO logmark
 log DO load last
-wait 45
+# The load is done when the game says so; then time for what breaks a little later.
+wait until 90 logged Finished loading, triggering visit cell
+log CHECK logged Finished loading, triggering visit cell
+wait 15
 log CHECK game inworld
 log CHECK player alive
 wait 3

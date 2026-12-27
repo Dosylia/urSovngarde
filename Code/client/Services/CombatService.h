@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Audit/FightAudit.h>
+
 struct World;
 struct TransportService;
 struct UpdateEvent;
@@ -37,8 +39,33 @@ struct CombatService
 protected:
     void OnUpdate(const UpdateEvent& acEvent) const noexcept;
     void OnLocalComponentRemoved(entt::registry& aRegistry, entt::entity aEntity) const noexcept;
+    /**
+     * Send a projectile this game's own shooter launched, so the other games launch it from its copy, and tell the sync audit.
+     *
+     * @param acEvent The launch, as this game made it.
+     */
     void OnProjectileLaunchedEvent(const ProjectileLaunchedEvent& acEvent) const noexcept;
+
+    /**
+     * Launch a projectile another player's game launched, and tell the sync audit what came of it.
+     *
+     * @param acMessage The launch, as the shooter's game sent it.
+     */
     void OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMessage) const noexcept;
+
+    /**
+     * Launch a projectile another player's game launched, from its shooter's copy here.
+     *
+     * @param acMessage The launch, as the shooter's game sent it.
+     * @return Launched; refused by the game; or not shown here (no copy of the shooter, this game paused, its projectile or cell not here).
+     */
+    FightAudit::Outcome LaunchRemoteProjectile(const NotifyProjectileLaunch& acMessage) const noexcept;
+
+    /**
+     * Tell the sync audit that this game saw one actor hit another: at most once each half second for one pair, as a beam hits every frame.
+     *
+     * @param acEvent The hit.
+     */
     void OnHitEvent(const HitEvent& acEvent) const noexcept;
 
     void RunTargetUpdates(const float acDelta) const noexcept;

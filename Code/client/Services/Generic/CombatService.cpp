@@ -1,4 +1,7 @@
 #include <Services/CombatService.h>
+#include <Services/AuditService.h>
+#include <AuditKinds.h>
+#include <Audit/ImpactAudit.h>
 #include <Helpers/PerfScope.h>
 #include <Services/TransportService.h>
 
@@ -166,6 +169,11 @@ void CombatService::OnLocalComponentRemoved(entt::registry& aRegistry, entt::ent
     m_world.remove<CombatComponent>(aEntity);
 }
 
+/**
+ * Send a projectile this game's own shooter launched, so the other games launch it from its copy, and tell the sync audit.
+ *
+ * @param acEvent The launch, as this game made it.
+ */
 void CombatService::OnProjectileLaunchedEvent(const ProjectileLaunchedEvent& acEvent) const noexcept
 {
     ModSystem& modSystem = m_world.Get().GetModSystem();
@@ -214,9 +222,47 @@ void CombatService::OnProjectileLaunchedEvent(const ProjectileLaunchedEvent& acE
     request.UnkBool2 = acEvent.UnkBool2;
 
     m_transport.Send(request);
+    // The sync audit matches it with its replay in each other game.
+    FightAudit::NoteProjectile(request.ShooterID, request.ProjectileBaseID, FightAudit::kPlayed);
 }
 
+/**
+ * Read the point a launch left from.
+ *
+ * @param acMessage The launch, as the shooter's game sent it.
+ * @return The point.
+ */
+static NiPoint3 OriginOf(const NotifyProjectileLaunch& acMessage) noexcept
+{
+    NiPoint3 origin{};
+    origin.x = acMessage.OriginX;
+    origin.y = acMessage.OriginY;
+    origin.z = acMessage.OriginZ;
+    return origin;
+}
+
+/**
+ * Launch a projectile another player's game launched, and tell the sync audit what came of it.
+ *
+ * @param acMessage The launch, as the shooter's game sent it.
+ */
 void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMessage) const noexcept
+{
+    const FightAudit::Outcome cOutcome = LaunchRemoteProjectile(acMessage);
+    FightAudit::NoteProjectile(acMessage.ShooterID, acMessage.ProjectileBaseID, cOutcome);
+    // These two are named with the projectile, and a paused game shows no shot on purpose; any other shot not shown here is named by its missing impact.
+    const bool cNamedWithProjectile = cOutcome == FightAudit::kRefused || cOutcome == FightAudit::kNoSuchFormHere;
+    if (cNamedWithProjectile || UI::IsGamePaused())
+        ImpactAudit::NoteNotLaunched(acMessage.ShooterID, OriginOf(acMessage));
+}
+
+/**
+ * Launch a projectile another player's game launched, from its shooter's copy here.
+ *
+ * @param acMessage The launch, as the shooter's game sent it.
+ * @return Launched; refused by the game; its projectile does not exist here; or not shown here (no copy of the shooter, this game paused, its cell not here).
+ */
+FightAudit::Outcome CombatService::LaunchRemoteProjectile(const NotifyProjectileLaunch& acMessage) const noexcept
 {
     ModSystem& modSystem = World::Get().GetModSystem();
 
@@ -226,14 +272,14 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
     if (!cShooterEntity)
     {
         spdlog::warn("Shooter with remote id {:X} not found.", acMessage.ShooterID);
-        return;
+        return FightAudit::kNotShownHere;
     }
 
     FormIdComponent formIdComponent = remoteView.get<FormIdComponent>(*cShooterEntity);
 
     // Not while this game is paused (the journal, the console).
     // A projectile launched into a paused world hangs where it was made, and all of them land at once on unpause.
-    if (const UI* pUI = UI::Get(); pUI && pUI->numPausesGame > 0)
+    if (UI::IsGamePaused())
     {
         static std::chrono::steady_clock::time_point s_nextSaid{};
         if (std::chrono::steady_clock::now() >= s_nextSaid)
@@ -241,7 +287,7 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
             s_nextSaid = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             spdlog::info("Remote projectile from {:X} not launched: this game is paused, and it would land only on unpause", formIdComponent.Id);
         }
-        return;
+        return FightAudit::kNotShownHere;
     }
 
     Projectile::LaunchData launchData{};
@@ -254,7 +300,7 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
     if (!launchData.pParentCell)
     {
         spdlog::warn("Cannot launch projectile, invalid parent cell: {:X}", cParentCellId);
-        return;
+        return FightAudit::kNotShownHere;
     }
 
     // A projectile needs its shooter: the copy may be gone from this game (unloaded, being replaced) while its id is still known.
@@ -262,12 +308,10 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
     if (!launchData.pShooter)
     {
         spdlog::debug("Remote projectile not launched: shooter {:X} is not loaded here", formIdComponent.Id);
-        return;
+        return FightAudit::kNotShownHere;
     }
 
-    launchData.Origin.x = acMessage.OriginX;
-    launchData.Origin.y = acMessage.OriginY;
-    launchData.Origin.z = acMessage.OriginZ;
+    launchData.Origin = OriginOf(acMessage);
 
     const uint32_t cProjectileBaseId = modSystem.GetGameId(acMessage.ProjectileBaseID);
     launchData.pProjectileBase = TESForm::GetById(cProjectileBaseId);
@@ -283,7 +327,7 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
             spdlog::info("Remote projectile from {:X} not launched: its projectile {:X}:{:X} of spell {:X}:{:X} does not exist here", formIdComponent.Id,
                          acMessage.ProjectileBaseID.ModId, acMessage.ProjectileBaseID.BaseId, acMessage.SpellID.ModId, acMessage.SpellID.BaseId);
         }
-        return;
+        return FightAudit::kNoSuchFormHere;
     }
 
     const uint32_t cFromWeaponId = modSystem.GetGameId(acMessage.WeaponID);
@@ -321,6 +365,10 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
 
     Projectile::Launch(&result, launchData);
 
+    // Its first impact here is compared with the shooter's game's, the shot known by the point the shooter's game sent.
+    if (TESObjectREFR* pProjectile = result.handle.iBits != 0 ? TESObjectREFR::GetByHandle(result.handle.iBits) : nullptr)
+        ImpactAudit::NoteLaunched(pProjectile, pProjectile->baseForm, formIdComponent.Id, NiPoint3(glm::vec3(acMessage.OriginX, acMessage.OriginY, acMessage.OriginZ)), false);
+
     // Another player's arrow: its hit or miss here decides the hit their game reports on this player (the defender's own copy).
     // A spell's hit is their game's alone: it is what the caster's game saw that counts, so a sword blow after it is not the spell.
     if (result.handle.iBits != 0 && acMessage.SpellID.BaseId == 0 && m_world.all_of<PlayerComponent>(*cShooterEntity))
@@ -329,10 +377,27 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
     // Pairs with the sender's "Projectile launch" line: what this side actually launched for a remote shooter.
     spdlog::info("Remote projectile launched: shooter {:X}, base {:X}, weapon {:X}, ammo {:X}, spell {:X}, handle {}", formIdComponent.Id, cProjectileBaseId, cFromWeaponId, cFromAmmoId,
                  cSpellId, result.handle.iBits != 0);
+    return result.handle.iBits != 0 ? FightAudit::kPlayed : FightAudit::kRefused;
 }
 
+/**
+ * Tell the sync audit that this game saw one actor hit another: at most once each half second for one pair, as a beam hits every frame.
+ *
+ * @param acEvent The hit.
+ */
 void CombatService::OnHitEvent(const HitEvent& acEvent) const noexcept
 {
+    static TiltedPhoques::Map<uint64_t, std::chrono::steady_clock::time_point> s_lastNoted;
+    const auto cNow = std::chrono::steady_clock::now();
+    const uint64_t cPair = static_cast<uint64_t>(acEvent.HitterId) << 32 | acEvent.HitteeId;
+    if (auto& lastNoted = s_lastNoted[cPair]; cNow - lastNoted >= std::chrono::milliseconds(500))
+    {
+        lastNoted = cNow;
+        AuditService::NoteFormEvent(AuditKinds::kHit, acEvent.HitteeId, acEvent.HitterId, true, 0, {});
+    }
+    if (s_lastNoted.size() > 4096)
+        s_lastNoted.clear();
+
 #if 0
     if (!m_transport.IsConnected())
         return;

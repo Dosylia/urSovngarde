@@ -4,7 +4,6 @@
 #include <Services/ConnectFile.h>
 #include <Services/JsonText.h>
 #include <Services/OverlayService.h>
-#include <OverlayApp.hpp>
 
 #include <Events/UpdateEvent.h>
 
@@ -120,11 +119,5 @@ void LauncherLinkService::OnUpdate(const UpdateEvent&) noexcept
 
 void LauncherLinkService::SendState(const std::string& acText) const noexcept
 {
-    auto* pApp = m_world.ctx().at<OverlayService>().GetOverlayApp();
-    if (!pApp)
-        return;
-
-    auto pArguments = CefListValue::Create();
-    pArguments->SetString(0, acText);
-    pApp->ExecuteAsync("launcherState", pArguments);
+    m_world.GetOverlayService().SendTextToPage("launcherState", acText);
 }

@@ -23,6 +23,7 @@ void Set(RemoteComponent& aRemote, Actor* apActor, bool aDead) noexcept;
 
 /**
  * Record the owner's word on a copy's actor alone: one found after its RemoteComponent was set, or made again by the game.
+ * Word that it lives calls off a kill still to be carried out here (FrameStartKills).
  *
  * @param apActor The copy, or null.
  * @param aDead Whether the owner's game has said the actor is dead.

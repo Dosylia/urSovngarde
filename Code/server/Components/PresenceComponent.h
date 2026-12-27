@@ -15,6 +15,14 @@ struct PresenceComponent
         ActorPresenceKind Kind{ActorPresenceKind::Own};
         bool Dead{};
         std::chrono::steady_clock::time_point At{};
+        //! What that game shows of it, at SampleTick on the server's clock; compared only when Measured (DriftService).
+        bool Measured{};
+        glm::vec3 Position{};
+        float Health{};
+        uint64_t SampleTick{};
+        //! Where that game showed it at its report before, and when: how fast it moves there.
+        glm::vec3 PreviousPosition{};
+        uint64_t PreviousTick{};
     };
 
     //! A game reports every 2 s, so a report older than this means it no longer has the character.

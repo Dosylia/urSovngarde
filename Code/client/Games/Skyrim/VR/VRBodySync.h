@@ -2,6 +2,8 @@
 
 #include <Structs/VRPose.h>
 
+#include <chrono>
+
 struct Actor;
 struct PlayerCharacter;
 
@@ -13,7 +15,7 @@ struct PlayerCharacter;
 //! Writing from the animation job threads would let the renderer read half-written bones.
 namespace VRBodySync
 {
-//! Renderer frame end (BSGraphics StopTimer). One thread, once per frame.
+//! Renderer frame end (BSGraphics StopTimer), once per frame; it works only on the game's main thread, so a loading screen's frames, which end on another, do nothing.
 void OnFrameEnd() noexcept;
 //! The start of a frame, on the main thread: weapon bodies found at the last frame end go in the world here.
 void AddPendingWeaponBodies() noexcept;
@@ -49,6 +51,7 @@ void PulseClashHaptics(uint8_t aSide) noexcept;
  * Move a dead body whose owner has it elsewhere to where the owner has it, by moving its ragdoll, which it is drawn from.
  * A living NPC knocked down here is moved only right after its owner carried it.
  * Every rigid body moves by the same offset, when it lies more than 64 units away across the ground, or more than 256 below (at most twice a second).
+ * One that lay that deep is put back up once only, until its owner has it somewhere else.
  * A copy made here whose ragdoll lies deep under the ground and still drops is not moved but switched off (FallStop).
  *
  * @param apActor The body's copy.
@@ -62,25 +65,6 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept;
  * @param aFormId The copy.
  */
 void ForgetCorpse(uint32_t aFormId) noexcept;
-/**
- * List the names of the nodes in an actor's 3D whose name contains a part, in any case, for checks that cannot look at the screen (the rig).
- *
- * @param apActor The actor.
- * @param acpPart The part of the name to look for.
- * @param aMax The most names listed.
- * @param aCount Receives how many nodes have such a name in all.
- * @return The names, comma separated; empty when there is none.
- */
-std::string NodesNamedLike(Actor* apActor, const char* acpPart, size_t aMax, size_t& aCount) noexcept;
-/**
- * Log the local player's nodes named like an arrow (VR, first and third person) when their names, parents or hidden flags change.
- * Measurement only: where the game keeps the arrow taken from the quiver and the one on the string.
- * It walks the nodes at most every 200 ms.
- *
- * @param apPlayer The local player.
- * @param aAttackState The player's attack state, written in the line.
- */
-void LogLocalArrowNodes(PlayerCharacter* apPlayer, uint32_t aAttackState) noexcept;
 //! Measurement: the heading sent for this player against the headset's yaw and the VRIK body's facing (from the thighs).
 //! Sampled ten times a second, one `HeadingDiag:` line every 30 s.
 void NoteHeading(PlayerCharacter* apPlayer) noexcept;
@@ -127,6 +111,41 @@ bool LastLocalPose(PlayerCharacter* apPlayer, VRPose& aOutPose) noexcept;
 //! Upper body, and the legs when the skeleton has them.
 //! Returns false, leaving the pose empty, when the body has not moved since the last send.
 bool CaptureBodyPose(Actor* apActor, VRPose& aOutPose) noexcept;
+/**
+ * Read the pose of a living NPC while one of this player's HIGGS hands holds it, so the other players see what the hand does to it.
+ * It is this game's own NPC, or another game's that stays there while it is held (HeldElsewhere).
+ * Upper body, and the legs when the skeleton has them; not where it stands, which its movement sends.
+ *
+ * @param apActor The NPC.
+ * @param aOutPose Set to its bones, relative to its 3D root.
+ * @return False, leaving the pose empty, when it has no humanoid skeleton.
+ */
+bool CaptureHeldPose(Actor* apActor, VRPose& aOutPose) noexcept;
+/**
+ * Check whether an actor a hand moves has a human's bones, which are the only ones a pose can hold; a horse, a wolf or a spider has none.
+ *
+ * @param apActor The actor.
+ * @return False when it has none, or no 3D now.
+ */
+bool HasHumanoidSkeleton(Actor* apActor) noexcept;
+//! How long after a hand lets go of a living NPC its bones are still sent, while the body goes back to its animation.
+constexpr std::chrono::milliseconds cHeldPoseAfter{1000};
+/**
+ * Tell how long one of this player's HIGGS hands has held a living actor without letting go.
+ * Holds are read right before Havok's step, where HIGGS's grab can be read safely, and noted at the frame end, about every 30 ms.
+ *
+ * @param aFormId The actor.
+ * @return The time since the hand closed on it; zero when no hand of this player's holds it now.
+ */
+std::chrono::milliseconds HeldByThisPlayerFor(uint32_t aFormId) noexcept;
+/**
+ * Check whether one of this player's HIGGS hands holds a living actor now, or let go of it a short time ago.
+ *
+ * @param aFormId The actor.
+ * @param aAfter How long after the hand let go it still counts.
+ * @return True while held, and for aAfter after the hand let go.
+ */
+bool WasHeldByThisPlayerWithin(uint32_t aFormId, std::chrono::milliseconds aAfter) noexcept;
 //! Watch a dead body this client does not own for signs of being handled here.
 //! True once per grab, after a third of a second of motion; the caller then asks for the body so that this side sends it.
 //! acOwnerPosition is where the owner's updates put it: motion that follows those is the owner's, not a hand here.
@@ -143,8 +162,14 @@ void EndWeaponTouch() noexcept;
 
 //! TEMPORARY: a pose as it arrives for a remote player's copy, for the PoseFlipDiag line (a copy flipping between two poses).
 void NoteReceivedPose(uint32_t aFormId, uint64_t aTick, const VRPose& acPose) noexcept;
-//! A pose without data clears the actor's pose.
-void SetRemotePose(Actor* apActor, const VRPose& acPose) noexcept;
+/**
+ * Give a copy the pose its owner had, drawn at each frame end until the next one; a pose without data clears it.
+ *
+ * @param apActor The copy.
+ * @param acPose The pose.
+ * @param aShownTick The moment of its owner's game the pose is of, on the server's clock.
+ */
+void SetRemotePose(Actor* apActor, const VRPose& acPose, double aShownTick) noexcept;
 void ClearRemotePose(uint32_t aFormId) noexcept;
 
 //! Where this player's held spell goes now, in the game's angles.
@@ -153,9 +178,6 @@ void NoteSpellAim(float aZAngle, float aXAngle) noexcept;
 //! Where the held spell of another player's copy goes, if its owner sends that. From any thread.
 bool CopySpellAim(uint32_t aFormId, float& aZAngle, float& aXAngle) noexcept;
 
-//! A cheap fingerprint of the local transforms of the first nodes below an actor's 3D root; 0 when the actor has no 3D.
-//! Equal fingerprints across frames on a moving body mean its animation graph is not advancing.
-uint64_t SkeletonMotionFingerprint(Actor* apActor) noexcept;
 /**
  * Work out how far a position is from where the player is looking, to tell whether they are looking at it.
  *
@@ -177,6 +199,33 @@ bool HeadsetPose(glm::vec3& aPosition, glm::vec3& aForward, glm::vec3& aRight) n
 //! Whether the game has moved the VR rig away from the player, as the world map does (to its camera, ~107000 units).
 //! Bounded by distance, not by the menu: the rig is not back yet when the map reports itself closed.
 bool IsRigParked(const PlayerCharacter* apPlayer) noexcept;
+
+/**
+ * Whether a weapon hangs first in one of the sheaths a right-hand weapon is put in (sword, dagger, axe, mace, back), as the game's draw moves it from there.
+ * The draw moves the sheath's first child slot only, so a scabbard ("Scb") or an empty first slot does not count.
+ * A skeleton's weapon styles (XPMSE: sword on the back, left hip, ...) move these same nodes under another parent, so the names find the sheath in every style.
+ *
+ * @param apActor The actor.
+ * @return True when such a sheath's first slot holds a weapon; false without one, or without 3D.
+ */
+bool HasWeaponInSheath(Actor* apActor) noexcept;
+
+/**
+ * Whether a bow hangs first in the node a bow is put away on, as HasWeaponInSheath tells it for the weapons that are swung.
+ *
+ * @param apActor The actor.
+ * @return True when it does; false without one, or without 3D.
+ */
+bool HasBowInSheath(Actor* apActor) noexcept;
+
+/**
+ * Whether a weapon hangs below an attach node, found by the form id its 3D is named with ("Weapon  (00012EB7)").
+ *
+ * @param apAttach The attach node, or null.
+ * @param aFormId The weapon's form id.
+ * @return True when one of the node's children carries that form id in its name.
+ */
+bool AttachHolds(void* apAttach, uint32_t aFormId) noexcept;
 
 //! TEMPORARY: one line about an actor's 3D for the invisible-copy diagnosis.
 //! It lists the root, its children, and the skeleton root's world scale and position.

@@ -1,0 +1,19 @@
+# The sync audit matches one event across the games that should see it, and names a game that missed it.
+#
+#   python Tools\VR\live-check.py live-audit-probe
+#   python Tools\VR\live-check.py --expect-fail live-audit-probe     on a build without the audit: must be RED
+#
+# The bot reports a test event the player's game never sees; after the event's 3 s window the server must say the player's game missed it.
+log live audit probe
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO logmark
+
+audit probe 7E57
+wait 6
+log CHECK server logged Audit: missed kind=probe tick=\d+ probe 7E57 detail 0: seen by player \d+ '[^']*', not by player \d+
+log CHECK game alive
+log done
+stop

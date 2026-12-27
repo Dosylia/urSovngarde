@@ -282,14 +282,15 @@ void DroppedItemService::Save() const noexcept
 
     // Written aside and swapped in, so a crash mid-write leaves the previous list rather than half of one.
     const std::string temporary = std::string(kFile) + ".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file)
-        {
-            spdlog::error("Could not write {}: dropped items will not survive a server restart", temporary);
-            return;
-        }
+    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+    if (file)
         file.write(reinterpret_cast<const char*>(buffer.GetData()), static_cast<std::streamsize>(writer.Size()));
+    // Asked after closing, which writes the rest: a full disk shows only then.
+    file.close();
+    if (!file)
+    {
+        spdlog::error("Could not write {}: dropped items will not survive a server restart", temporary);
+        return;
     }
     std::error_code error;
     std::filesystem::rename(temporary, kFile, error);
@@ -298,7 +299,8 @@ void DroppedItemService::Save() const noexcept
 }
 
 /**
- * Read the kept items from dropped_items.bin, a file of any version up to kVersion; a file of an unknown layout is left unread.
+ * Read the kept items from dropped_items.bin, a file of any version up to kVersion.
+ * A file of an unknown layout is left unread and put aside as dropped_items.bin.old.
  */
 void DroppedItemService::Load() noexcept
 {
@@ -320,6 +322,16 @@ void DroppedItemService::Load() noexcept
     {
         // A file with an unknown layout is not read: guessing could place nonsense in every world.
         spdlog::warn("{} is not a list of dropped items this server can read (version {}, up to {} known); starting without it", kFile, version, kVersion);
+
+        // Put aside, as the next drop writes a new list under its name.
+        file.close();
+        const std::string cAside = std::string(kFile) + ".old";
+        std::error_code error;
+        std::filesystem::rename(kFile, cAside, error);
+        if (error)
+            spdlog::error("Could not put {} aside as {}: {}", kFile, cAside, error.message());
+        else
+            spdlog::info("{} was put aside as {}", kFile, cAside);
         return;
     }
 

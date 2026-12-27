@@ -27,7 +27,7 @@ log DO f6
 wait 35
 log REQUIRE logged Connected: the server accepted
 # A few locks in the cells loaded here may change with the hour; hundreds would be the houses of all Skyrim.
-log CHECK fewer 20 Lock: \w+ (un)?locked here; sent
+log CHECK fewer 20 Lock: \w+ (un)?locked here \(level \d+\); sent
 wait 2
 
 log -- offline, the hour set to 15, then back online: the clock sweeps forward to the server's hour
@@ -41,7 +41,7 @@ log DO f6
 wait 35
 log REQUIRE logged Connected: the server accepted
 # A few locks in the cells loaded here may change with the hour; hundreds would be the houses of all Skyrim.
-log CHECK fewer 20 Lock: \w+ (un)?locked here; sent
+log CHECK fewer 20 Lock: \w+ (un)?locked here \(level \d+\); sent
 wait 2
 
 log CHECK game alive

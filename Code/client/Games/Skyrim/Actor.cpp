@@ -15,6 +15,8 @@
 #include <Games/Memory.h>
 #include <Combat/CombatController.h>
 #include <CrashHandler.h>
+#include <Copies/FrameStartKills.h>
+#include <Copies/NpcHitDiag.h>
 #include <Copies/RecentModelChanges.h>
 #include <Copies/SceneLines.h>
 
@@ -24,6 +26,7 @@
 #include <Events/DialogueEvent.h>
 #include <Games/Misc/MenuTopicManager.h>
 #include <Events/HitEvent.h>
+#include <Audit/SpeechAudit.h>
 #include <Services/ActorValueService.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
 #ifdef SKYRIMVR
@@ -947,7 +950,7 @@ int32_t Actor::GetGoldAmount() const noexcept
     return TiltedPhoques::ThisCall(s_getGoldAmount, this);
 }
 
-void Actor::SetActorInventory(const Inventory& acInventory) noexcept
+void Actor::SetActorInventory(const Inventory& acInventory, const bool aAsOwner) noexcept
 {
     PerfCounterScope perfScope(PerfCounter::kInventoryApply);
     spdlog::debug("Setting inventory for actor {:X}", formID);
@@ -978,39 +981,46 @@ void Actor::SetActorInventory(const Inventory& acInventory) noexcept
         RecentModelChanges::Note(this, RecentModelChanges::Kind::ItemsChanged);
         const ActorExtension* pSelfExtension = this->GetExtension();
         if (pSelfExtension && !pSelfExtension->IsPlayer() && currentInventory.ContainsQuestItems())
-            SetInventoryRetainingQuestItems(currentInventory, acInventory);
+            SetInventoryRetainingQuestItems(currentInventory, acInventory, aAsOwner);
         else
-            SetInventory(acInventory);
+            SetInventory(acInventory, aAsOwner);
     }
 
     SetMagicEquipment(acInventory.CurrentMagicEquipment);
 }
 
+/**
+ * Find the spell or shout an actor's owner has equipped on it.
+ * One made at run time over there, or from a mod missing here, does not exist in this game and is logged.
+ *
+ * @param acId Its id as sent.
+ * @param acActor The actor, for the log.
+ * @param acpWhat What it is, for the log.
+ * @return The spell or shout, or null when this game does not have it.
+ */
+static TESForm* FindSentMagic(const GameId& acId, const Actor& acActor, const char* acpWhat) noexcept
+{
+    TESForm* pMagic = TESForm::GetById(World::Get().GetModSystem().GetGameId(acId));
+    if (!pMagic)
+        spdlog::warn("Actor {:X}: its {} {:X}:{:X} is not in this game and is left out", acActor.formID, acpWhat, acId.ModId, acId.BaseId);
+    return pMagic;
+}
+
 void Actor::SetMagicEquipment(const MagicEquipment& acEquipment) noexcept
 {
     auto* pEquipManager = EquipManager::Get();
-    auto& modSystem = World::Get().GetModSystem();
 
     if (acEquipment.LeftHandSpell)
-    {
-        uint32_t mainHandWeaponId = modSystem.GetGameId(acEquipment.LeftHandSpell);
-        spdlog::debug("Setting left hand spell: {:X}", mainHandWeaponId);
-        pEquipManager->EquipSpell(this, TESForm::GetById(mainHandWeaponId), 0);
-    }
+        if (TESForm* pSpell = FindSentMagic(acEquipment.LeftHandSpell, *this, "left hand spell"))
+            pEquipManager->EquipSpell(this, pSpell, 0);
 
     if (acEquipment.RightHandSpell)
-    {
-        uint32_t secondaryHandWeaponId = modSystem.GetGameId(acEquipment.RightHandSpell);
-        spdlog::debug("Setting right hand spell: {:X}", secondaryHandWeaponId);
-        pEquipManager->EquipSpell(this, TESForm::GetById(secondaryHandWeaponId), 1);
-    }
+        if (TESForm* pSpell = FindSentMagic(acEquipment.RightHandSpell, *this, "right hand spell"))
+            pEquipManager->EquipSpell(this, pSpell, 1);
 
     if (acEquipment.Shout)
-    {
-        uint32_t shoutId = modSystem.GetGameId(acEquipment.Shout);
-        spdlog::debug("Setting shout: {:X}", shoutId);
-        pEquipManager->EquipShout(this, TESForm::GetById(shoutId));
-    }
+        if (TESForm* pShout = FindSentMagic(acEquipment.Shout, *this, "shout"))
+            pEquipManager->EquipShout(this, pShout);
 }
 
 void Actor::SetActorValues(const ActorValues& acActorValues) noexcept
@@ -1105,11 +1115,16 @@ void Actor::GenerateMagicCasters() noexcept
     }
 }
 
+/**
+ * Check whether this actor is dead, or dies at the start of the next frame from a kill asked for here (IsAboutToDie).
+ *
+ * @return True for both, so code that runs after Kill in the same update finds it dead.
+ */
 bool Actor::IsDead() const noexcept
 {
     PAPYRUS_FUNCTION(bool, Actor, IsDead);
 
-    return s_pIsDead(this);
+    return IsAboutToDie() || s_pIsDead(this);
 }
 
 /**
@@ -1224,25 +1239,85 @@ bool TP_MAKE_THISCALL(HookCanBeKilledBy, Actor, Actor* apAttacker)
 }
 #endif
 
+/**
+ * Check whether Kill is killing this copy now, on this thread, as its owner's game said it died.
+ *
+ * @return True inside that call; always false on flat, which does not mark it.
+ */
+bool Actor::IsDyingOnOwnersWord() const noexcept
+{
+#ifdef SKYRIMVR
+    return t_killedOnOwnersWord == this;
+#else
+    return false;
+#endif
+}
+
+/**
+ * Have this actor die; never a player.
+ * On VR it dies at the start of the next frame, on the main thread (FrameStartKills); IsDead already says so.
+ *
+ * @param apKiller Its killer, or null; a protected NPC this game owns dies only with this game's player as the killer.
+ */
 void Actor::Kill(Actor* apKiller) noexcept
 {
-    // Never kill players
-    ActorExtension* pExtension = GetExtension();
-    if (pExtension->IsPlayer())
+    if (GetExtension()->IsPlayer())
         return;
+#ifdef SKYRIMVR
+    FrameStartKills::Queue(this, apKiller);
+#else
+    KillNow(apKiller, GetExtension()->IsRemote());
+#endif
+}
 
+/**
+ * Check whether a kill asked for here (Kill) is still to be carried out, at the start of the next frame.
+ *
+ * @return True until the game has killed it, or the kill is called off.
+ */
+bool Actor::IsAboutToDie() const noexcept
+{
+    const ActorExtension* pExtension = const_cast<Actor*>(this)->GetExtension();
+    return pExtension && pExtension->KillQueued;
+}
+
+/**
+ * Note how a kill went: the kills in a row this actor lived through, and a line in the log.
+ *
+ * @param apActor The actor killed.
+ * @param aOnOwnersWord Whether it died as a copy.
+ */
+static void NoteKill(Actor* apActor, const bool aOnOwnersWord) noexcept
+{
+    ActorExtension* pExtension = apActor->GetExtension();
+    const bool cDead = apActor->IsDead();
+    pExtension->RefusedKills = cDead ? 0 : pExtension->RefusedKills + 1;
+    const char* cpBody = apActor->GetNiNode() ? "" : ", with no 3D";
+    if (aOnOwnersWord)
+        spdlog::info("Death sync: remote actor {:X} set dead by its owner (now dead: {}){}", apActor->formID, cDead, cpBody);
+    else
+        spdlog::info("Death sync: actor {:X} of this game killed (now dead: {}){}", apActor->formID, cDead, cpBody);
+}
+
+/**
+ * Kill this actor here and now; on VR only for the main thread (Kill).
+ *
+ * @param apKiller Its killer, or null.
+ * @param aOnOwnersWord Whether it dies as a copy: even when protected or essential, since its owner's game decided.
+ */
+void Actor::KillNow(Actor* apKiller, const bool aOnOwnersWord) noexcept
+{
     RecentModelChanges::Note(this, RecentModelChanges::Kind::Killed);
 
     // Remote actors only play animations sent by their owner (HookPerformAction).
     // The death animation and ragdoll have to go through here, or the body dies standing up.
-    const bool forceAnimation = pExtension->IsRemote();
-    if (forceAnimation)
+    if (aOnOwnersWord)
         g_forceAnimation = true;
 
 #ifdef SKYRIMVR
     // A copy dies on its owner's word even when protected or essential (see HookCanBeKilledBy).
     const Actor* pKilledBefore = t_killedOnOwnersWord;
-    if (pExtension->IsRemote())
+    if (aOnOwnersWord)
         t_killedOnOwnersWord = this;
 
     // Call KillImpl (SE 36872) by address rather than through the virtual, whose VR slot is unverified.
@@ -1251,15 +1326,16 @@ void Actor::Kill(Actor* apKiller) noexcept
     TiltedPhoques::ThisCall(s_killImpl, this, apKiller, 100.f, true, true);
 
     t_killedOnOwnersWord = pKilledBefore;
-    if (forceAnimation)
-        g_forceAnimation = false;
-    return;
-#endif
+#else
     // TODO: these args are kind of bogus of course
     KillImpl(apKiller, 100.f, true, true);
+#endif
 
-    if (forceAnimation)
+    if (aOnOwnersWord)
         g_forceAnimation = false;
+    // Only now, so that no other thread finds it neither about to die nor dead.
+    GetExtension()->KillQueued = false;
+    NoteKill(this, aOnOwnersWord);
 
     // Papyrus kill will not go through if it is queued by a kill move
     /*
@@ -1540,6 +1616,10 @@ bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bo
                 realDamage = cReported;
             }
         }
+
+        // TEMPORARY (NpcHitDiag): whether NPCs' hits reach this player.
+        if (const ActorExtension* pExNpcHitter = apHitter ? apHitter->GetExtension() : nullptr; pExNpcHitter && !pExNpcHitter->IsPlayer())
+            NpcHitDiag::NoteHitOnPlayer(apHitter->formID, realDamage);
 
         World::Get().GetRunner().Trigger(HealthChangeEvent(apThis->formID, -realDamage));
         return TiltedPhoques::ThisCall(RealDamageActor, apThis, aDamage, apHitter, aKillMove);
@@ -1911,6 +1991,11 @@ float TP_MAKE_THISCALL(HookSpeakSoundFunction, Actor, const char* apName, uint32
         scenePhase = pScene->currentPhaseIndex;
     }
 
+    // The sync audit hears the lines this game starts and sends, and a copy's lines in a scene of its own; a copy's own bark is never sent, so it is not heard.
+    // Lines replayed from another game start in StartLine.
+    if (cShouldSync || (sceneId && pSpeakerExtension && pSpeakerExtension->IsRemote()))
+        SpeechAudit::NoteLine(apThis->formID, apName, SpeechAudit::kPlayed);
+
     if (cShouldSync)
         World::Get().GetRunner().Trigger(DialogueEvent(apThis->formID, apName, sceneId, scenePhase));
     // A copy speaking in a scene shows the scene runs here too, so lines of it from the speakers' owners are left to it.
@@ -1930,11 +2015,20 @@ float Actor::SpeakSound(const char* pFile, uint32_t* apSoundHandle)
     return cAnswer;
 }
 
+/**
+ * Skips the AI of an actor another game drives, so its copy here only does what its owner sends.
+ * On VR this is the actor's AI update (VRAddressOverrides.h, id 37356): packages, what it notices, the fights it starts.
+ *
+ * @param apThis The actor the game updates.
+ * @param aDeltaTime The time step.
+ * @return The game's own answer, or 0 when the AI was skipped (the VR function returns nothing, and its callers read nothing).
+ */
 char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
 {
     // Remote actors are driven by their owner, so their AI doesn't run here. A remote corpse still updates, or its ragdoll never falls.
     // The character controller's timestep is kept valid while the AI is skipped (upstream #901).
     // A controller created during the skip would otherwise have a zero step and glide after a collision.
+    // On VR the game's Actor::Update, which steps the controller, runs apart from the AI update and is not skipped.
     //
     // GetExtension() returns null for anything this client did not allocate as an ExActor, and this hook sees every actor.
     // An actor we do not extend is not remote, so it takes the normal path.
@@ -1944,25 +2038,16 @@ char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
     const ActorExtension* pExtension = apThis->GetExtension();
     const bool cKnockedNpc = pExtension && !pExtension->IsRemotePlayer() && apThis->actorState.IsKnockedDown();
 
-    // TEMPORARY: whether this hook ever sees an actor, or only the address of a local smart pointer, and whether it ever skips.
-    static std::atomic<uint32_t> s_calls{0};
-    static std::atomic<uint32_t> s_onStack{0};
-    static std::atomic<uint32_t> s_actors{0};
-    static std::atomic<uint32_t> s_skips{0};
-    const auto cFromHere = reinterpret_cast<intptr_t>(apThis) - reinterpret_cast<intptr_t>(&pExtension);
-    s_onStack += cFromHere > -0x10000 && cFromHere < 0x10000 ? 1 : 0;
-    s_actors += pExtension ? 1 : 0;
-    s_skips += pExtension && pExtension->IsRemote() && !apThis->actorState.IsDeadOrDying() && !apThis->actorState.IsBleedingOut() && !cKnockedNpc ? 1 : 0;
-    if (const uint32_t cCalls = ++s_calls; cCalls <= 5 || cCalls % 1000 == 0)
-        spdlog::info("ActorProcessDiag: of {} calls, {} had their argument on the stack, {} saw an actor, {} skipped it", cCalls, s_onStack.load(), s_actors.load(), s_skips.load());
-
-    if (pExtension && pExtension->IsRemote() && !apThis->actorState.IsDeadOrDying() && !apThis->actorState.IsBleedingOut() && !cKnockedNpc)
+    const bool cDrivenElsewhere = pExtension && pExtension->IsRemote() && !apThis->actorState.IsDeadOrDying() && !apThis->actorState.IsBleedingOut() && !cKnockedNpc;
+    if (cDrivenElsewhere)
     {
+#ifndef SKYRIMVR
         if (apThis->currentProcess)
         {
             if (auto* pController = apThis->currentProcess->GetCharController())
                 pController->UpdateStepTiming(aDeltaTime);
         }
+#endif
         return 0;
     }
 
@@ -2027,8 +2112,33 @@ static bool CallStealAlarm(Actor* apThis, TESObjectREFR* apRef, TESForm* apObjec
     }
 }
 
+/**
+ * The game's Actor::StealAlarm, kept from ending the session, and not run where it would fine this player for another game's actor.
+ * The game bills its own player for a theft by its player or by an actor marked as its follower, so a copy with that mark costs this player a fine.
+ * A copy's own game sees the same theft and bills its own player for it.
+ * A theft by any other copy is reported as usual: the guards and shopkeepers this game runs react to it.
+ *
+ * @param apThis The offender.
+ * @param apRef The object's reference.
+ * @param apObject The object's base form.
+ * @param aNum How many were taken.
+ * @param aTotal Their value.
+ * @param apOwner Who owns it.
+ * @param aAllowWarning Whether a witness may warn first.
+ */
 void TP_MAKE_THISCALL(HookStealAlarm, Actor, TESObjectREFR* apRef, TESForm* apObject, int32_t aNum, int32_t aTotal, TESForm* apOwner, bool aAllowWarning)
 {
+    const ActorExtension* pOffender = apThis ? apThis->GetExtension() : nullptr;
+    const bool cByCopy = pOffender && pOffender->IsRemote();
+    const bool cByMarkedFollower = apThis && apThis->IsPlayerTeammate();
+    const bool cWouldFineThisPlayer = cByCopy && cByMarkedFollower;
+    // TEMPORARY: who is named for a theft and by which code, to find why one player was fined for what the other did.
+    spdlog::info("TheftDiag: theft by {:X} ({}{}) of {} x {:X} (reference {:X}), value {}, owned by {:X}, reported from {}{}", apThis ? apThis->formID : 0,
+                 cByCopy ? "another game's" : "this game's", cByMarkedFollower ? ", marked as this player's follower" : "", aNum, apObject ? apObject->formID : 0,
+                 apRef ? apRef->formID : 0, aTotal, apOwner ? apOwner->formID : 0, ModuleImage::Where(_ReturnAddress()), cWouldFineThisPlayer ? "; not reported here" : "");
+    if (cWouldFineThisPlayer)
+        return;
+
     CrashGuard::Enter();
     const bool cSurvived = CallStealAlarm(apThis, apRef, apObject, aNum, aTotal, apOwner, aAllowWarning);
     CrashGuard::Leave();

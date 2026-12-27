@@ -3,6 +3,7 @@
 #include <Helpers/PerfScope.h>
 #include <World.h>
 #include <Components.h>
+#include <Utils.h>
 
 #include <Events/ConnectedEvent.h>
 #include <Events/DisconnectedEvent.h>
@@ -61,17 +62,6 @@ struct MapMarkerExtra : BSExtraData
 
 constexpr auto kExtraMapMarker = static_cast<ExtraDataType>(0x2C);
 constexpr uint8_t kMapMarkerVisible = 1;
-
-Actor* FindPlayerActor(World& aWorld, uint32_t aPlayerId) noexcept
-{
-    auto view = aWorld.view<FormIdComponent, PlayerComponent>();
-    for (const auto cEntity : view)
-    {
-        if (view.get<PlayerComponent>(cEntity).Id == aPlayerId)
-            return Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(cEntity).Id));
-    }
-    return nullptr;
-}
 
 NiPoint3 ToNiPoint(const glm::vec3& acPosition) noexcept
 {
@@ -238,7 +228,7 @@ void PlayerMarkerService::OnWhereabouts(const NotifyPlayerWhereabouts& acMessage
         }
 
         // In sight: no marker. Body loaded but further away: follow the body. Otherwise: follow the server's position.
-        if (Actor* pActor = FindPlayerActor(m_world, entry.PlayerId))
+        if (Actor* pActor = Utils::FindPlayerActor(m_world, entry.PlayerId))
         {
             const PlayerCharacter* pPlayer = PlayerCharacter::Get();
             const glm::vec3 cBody(pActor->position.x, pActor->position.y, pActor->position.z);

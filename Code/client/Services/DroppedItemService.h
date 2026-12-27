@@ -30,6 +30,14 @@ class DroppedItemService
 public:
     DroppedItemService(World&, entt::dispatcher&, TransportService&);
 
+    /**
+     * Tell whether a reference here stands for an item the server shares between the games: a player's drop, or a world item it knows.
+     *
+     * @param aFormId The reference's form id here.
+     * @return True when the server gave it an id.
+     */
+    [[nodiscard]] bool IsShared(uint32_t aFormId) const noexcept { return m_idByRef.contains(aFormId); }
+
 private:
     void OnConnected(const ConnectedEvent&) noexcept;
     void OnDisconnected(const DisconnectedEvent&) noexcept;

@@ -85,6 +85,14 @@ TEST_CASE("midnight asked as 24 is midnight asked as 0", "[hour_move]")
     REQUIRE(HourMove::HoursUntil(22.f, 0.f) == Approx(2.f));
 }
 
+TEST_CASE("a time of day stays within its hour", "[hour_move]")
+{
+    REQUIRE(HourMove::HourOf(12, 0) == 12.f);
+    REQUIRE(HourMove::HourOf(12, 30) == Approx(12.5f));
+    REQUIRE(HourMove::HourOf(12, 59) == Approx(12.98333f));
+    REQUIRE(HourMove::HourOf(23, 59) < 24.f);
+}
+
 TEST_CASE("a broken hour moves nothing", "[hour_move]")
 {
     REQUIRE_FALSE(HourMove::HoursUntil(10.f, std::numeric_limits<float>::quiet_NaN()).has_value());

@@ -67,7 +67,8 @@ private:
                          const Vector3_NetQuantize& acPosition) const noexcept;
 
     /**
-     * Read the kept items from dropped_items.bin, a file of any version up to kVersion; a file of an unknown layout is left unread.
+     * Read the kept items from dropped_items.bin, a file of any version up to kVersion.
+     * A file of an unknown layout is left unread and put aside as dropped_items.bin.old.
      */
     void Load() noexcept;
     void Save() const noexcept;

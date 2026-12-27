@@ -3,6 +3,7 @@
   class="notification-popup"
   [class.ok]="notification.kind === 'ok'"
   [class.bad]="notification.kind === 'bad'"
+  [class.invitation]="notification.invitation"
   (click)="clickNotification()"
   (mouseenter)="onEnter()"
   (mouseleave)="onLeave()"
@@ -13,9 +14,20 @@
   </div>
   <p>{{ t(notification.messageKey, notification.messageParams) }}</p>
   <button
-    *ngFor="let action of notification.actions"
+    *ngFor="let action of notification.actions; first as first"
+    [class.menu-button]="notification.invitation"
+    [class.compact]="notification.invitation"
+    [class.primary]="notification.invitation && first"
     (click)="action.callback()"
   >
     {{ t(action.nameKey) }}
   </button>
+  <!-- The time left to answer, draining along the foot from where it stands now. -->
+  <i
+    *ngIf="notification.invitation && notification.expiresAt"
+    class="time-left"
+    [style.animation-duration.ms]="notification.duration"
+    [style.animation-delay.ms]="timeLineDelay"
+    aria-hidden="true"
+  ></i>
 </div>

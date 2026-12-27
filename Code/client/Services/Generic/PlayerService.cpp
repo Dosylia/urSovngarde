@@ -1,5 +1,6 @@
 #include <Services/PlayerService.h>
 #include <Helpers/Throttle.h>
+#include <Helpers/GameScreens.h>
 #include <Structs/PluginList.h>
 #include <Helpers/PerfScope.h>
 
@@ -773,7 +774,7 @@ void PlayerService::RunSafePointUpdates() noexcept
         return;
     // A loading screen counts from when the game queues it (UI::LoadingScreensQueued): this update may not run while one shows.
     const uint32_t cLoadingScreens = UI::LoadingScreensQueued();
-    const bool cLoading = cLoadingScreens != m_loadingScreens || pUI->GetMenuOpen(BSFixedString("Loading Menu"));
+    const bool cLoading = cLoadingScreens != m_loadingScreens || GameScreens::IsLoading();
     m_loadingScreens = cLoadingScreens;
     const bool cResting = SleepWaitOk::FindOpenMenu() != nullptr;
     // The game autosaves as a loading screen or a sleep or wait ends; two seconds after the last sign of one, the player stands where it was placed.
@@ -789,11 +790,20 @@ void PlayerService::RunSafePointUpdates() noexcept
     RecordSafePoint();
 }
 
+/**
+ * Note a loaded save, and give the player back what the connection set and the save took away.
+ * A save keeps the player's essential flag as it was when it was made, so a load while connected makes the player essential again (live-essential-after-load).
+ * Without it the player dies at zero health instead of going down for a revive.
+ *
+ * @return kOk, so the other listeners get the event too.
+ */
 BSTEventResult PlayerService::OnEvent(const TESLoadGameEvent*, const EventDispatcher<TESLoadGameEvent>*)
 {
     m_saveLoaded = true;
     // The player is in the save now, up or down as it has it.
     DownedHold::Set(false);
+    if (m_transport.IsConnected() && m_isDeathSystemEnabled)
+        PlayerCharacter::Get()->SetPlayerRespawnMode(true);
     return BSTEventResult::kOk;
 }
 

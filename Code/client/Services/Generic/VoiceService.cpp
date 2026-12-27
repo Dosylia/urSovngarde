@@ -203,17 +203,6 @@ float DistanceGain(float aDistance) noexcept
     return cFade * cFade;
 }
 
-Actor* FindPlayerActor(World& aWorld, uint32_t aPlayerId) noexcept
-{
-    auto view = aWorld.view<FormIdComponent, PlayerComponent>();
-    for (const auto cEntity : view)
-    {
-        if (view.get<PlayerComponent>(cEntity).Id == aPlayerId)
-            return Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(cEntity).Id));
-    }
-    return nullptr;
-}
-
 // Where our ears are: the headset in VR, else the character's head facing its heading.
 bool ListenerPose(glm::vec3& aPosition, glm::vec3& aForward, glm::vec3& aRight) noexcept
 {
@@ -606,6 +595,7 @@ void VoiceService::OnDisconnected(const DisconnectedEvent&) noexcept
     m_connected = false;
     StopCapture();
     RemoveSpeakers();
+    m_saidNoVoice.clear();
 }
 
 void VoiceService::SendVoiceState() const noexcept
@@ -713,12 +703,14 @@ void VoiceService::OnVoiceData(const NotifyVoiceData& acMessage) noexcept
 
         if (FAILED(m_pXAudio->CreateSourceVoice(&speaker.pVoice, &format)) || FAILED(speaker.pVoice->Start(0)))
         {
-            spdlog::warn("Voice: could not open a voice for player {}", acMessage.PlayerId);
+            if (m_saidNoVoice.insert(acMessage.PlayerId).second)
+                spdlog::warn("Voice: could not open a voice for player {}", acMessage.PlayerId);
             if (speaker.pVoice)
                 speaker.pVoice->DestroyVoice();
             m_speakers.erase(acMessage.PlayerId);
             return;
         }
+        m_saidNoVoice.erase(acMessage.PlayerId);
         spdlog::info("Voice: hearing player {}", acMessage.PlayerId);
         PlaceSpeaker(acMessage.PlayerId, speaker);
     }
@@ -823,7 +815,7 @@ void VoiceService::PlaceSpeaker(uint32_t aPlayerId, Speaker& aSpeaker) noexcept
     float pan = 0.f; // -1 left, 1 right
 
     glm::vec3 listener{}, forward{}, right{};
-    Actor* pActor = FindPlayerActor(m_world, aPlayerId);
+    Actor* pActor = Utils::FindPlayerActor(m_world, aPlayerId);
     if (pActor && ListenerPose(listener, forward, right))
     {
         const glm::vec3 cMouth(pActor->position.x, pActor->position.y, pActor->position.z + kHeadHeight);

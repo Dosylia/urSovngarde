@@ -73,6 +73,31 @@ void RunGameRefresh(IMenu* apMenu) noexcept
     s_updateItemList.Get()(apMenu);
     s_updateItemCard.Get()(apMenu);
 }
+
+/**
+ * The container menu's name, interned once: it is looked up on every item change.
+ *
+ * @return "ContainerMenu" as the game's UI knows it.
+ */
+const BSFixedString& ContainerMenuName() noexcept
+{
+    static const BSFixedString s_name("ContainerMenu");
+    return s_name;
+}
+
+/**
+ * Find the open container menu when it shows this reference.
+ *
+ * @param apReference The reference.
+ * @return The menu; null when it is not open or shows another reference.
+ */
+IMenu* FindMenuShowing(const TESObjectREFR* apReference) noexcept
+{
+    if (!apReference)
+        return nullptr;
+    IMenu* pMenu = UI::FindOpenMenu(ContainerMenuName());
+    return pMenu && GetContainerMenuTarget() == apReference ? pMenu : nullptr;
+}
 } // namespace
 
 /**
@@ -84,14 +109,36 @@ void RunGameRefresh(IMenu* apMenu) noexcept
  */
 void ContainerMenuRefresh::RefreshIfShowing(const TESObjectREFR* apReference) noexcept
 {
-    if (!apReference)
-        return;
-
-    // Interned once: the name is looked up on every item change.
-    static const BSFixedString s_name("ContainerMenu");
-    IMenu* pMenu = UI::FindOpenMenu(s_name);
-    if (!pMenu || GetContainerMenuTarget() != apReference || !IsReadyForRefresh(pMenu))
+    IMenu* pMenu = FindMenuShowing(apReference);
+    if (!pMenu || !IsReadyForRefresh(pMenu))
         return;
 
     RunGameRefresh(pMenu);
+}
+
+/**
+ * Close the container menu at once when it shows this reference, as the player's own close does.
+ * A copy switched off with its menu still open leaves the player able to take items whose data the game frees with the copy.
+ * Only on the main thread at the start of a frame, while none of the frame's jobs run (UI::RunMessageNow); VR only.
+ *
+ * @param apReference The reference about to be switched off; null does nothing.
+ * @return True when the menu showed it and was closed.
+ */
+bool ContainerMenuRefresh::CloseIfShowing(const TESObjectREFR* apReference) noexcept
+{
+#ifdef SKYRIMVR
+    if (!FindMenuShowing(apReference))
+        return false;
+
+    void* pQueue = UI::MessageQueue();
+    UI* pUI = UI::Get();
+    if (!pQueue || !pUI)
+        return false;
+
+    pUI->RunMessageNow(pQueue, ContainerMenuName(), UIMessage::kHide, nullptr);
+    return true;
+#else
+    (void)apReference;
+    return false;
+#endif
 }

@@ -8,6 +8,9 @@ namespace DecodeGuard
 {
 inline thread_local bool t_failed = false;
 
+//! Far above any list a game really sends, such as an inventory or an actor's values.
+constexpr uint64_t kMostListEntries = 1 << 16;
+
 inline void Fail() noexcept
 {
     t_failed = true;

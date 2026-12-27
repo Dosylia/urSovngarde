@@ -76,6 +76,13 @@
 #include <Messages/NotifyNpcPluginsDiffer.h>
 #include <Messages/NotifyPlayerName.h>
 #include <Messages/NotifyTimeSkip.h>
+#include <Messages/NotifyTradeInvite.h>
+#include <Messages/NotifyTradeState.h>
+#include <Messages/NotifyTradeHandOver.h>
+#include <Messages/NotifyTradeEnd.h>
+#include <Messages/NotifySceneActionDone.h>
+#include <Messages/NotifyAuditAsk.h>
+#include <Messages/NotifyTurningPiece.h>
 #include <Messages/NotifyPartyValue.h>
 #include <Messages/NotifyWarState.h>
 
@@ -92,7 +99,7 @@ struct ServerMessageFactory
             NotifyActorValueChanges, NotifyPartyJoined, NotifyPartyLeft, NotifyActorMaxValueChanges, NotifyHealthChangeBroadcast, NotifyActivate, NotifyLockChange, AssignObjectsResponse, NotifyDeathStateChange, NotifyOwnershipTransfer, NotifyObjectInventoryChanges, NotifySpellCast,
             NotifyProjectileLaunch, NotifyInterruptCast, NotifyAddTarget, NotifyScriptAnimation, NotifyDrawWeapon, NotifyMount, NotifyNewPackage, NotifyRespawn, NotifySyncExperience, NotifyEquipmentChanges, NotifyChatMessageBroadcast, TeleportCommandResponse, NotifyPlayerRespawn, NotifyDialogue,
             NotifySubtitle, NotifyPlayerDialogue, NotifyActorTeleport, NotifyPlayerLeft, NotifyPlayerJoined, NotifyDialogue, NotifySubtitle, NotifyPlayerDialogue, NotifyPlayerLevel, NotifyPlayerCellChanged, NotifyTeleport, NotifyPlayerHealthUpdate, NotifySettingsChange,
-            NotifyWeatherChange, NotifySetWaypoint, NotifyRemoveWaypoint, NotifySetTimeResult, NotifyRemoveSpell, NotifyDroppedItem, NotifyDroppedItemRemoved, NotifyDroppedItemMove, NotifyWorldObjectMove, NotifyClash, NotifyVoiceData, NotifyPlayerWhereabouts, NotifyArrowNocked, NotifyDownedState, NotifyActionEvents, NotifyHourMove, NotifyReferenceEnable, NotifyWarState, NotifyPartyPlugin, NotifyPartyValue, NotifyNpcPluginsDiffer, NotifyPlayerName, NotifyTimeSkip, NotifyCurseGift, NotifyCursesToGive>;
+            NotifyWeatherChange, NotifySetWaypoint, NotifyRemoveWaypoint, NotifySetTimeResult, NotifyRemoveSpell, NotifyDroppedItem, NotifyDroppedItemRemoved, NotifyDroppedItemMove, NotifyWorldObjectMove, NotifyClash, NotifyVoiceData, NotifyPlayerWhereabouts, NotifyArrowNocked, NotifyDownedState, NotifyActionEvents, NotifyHourMove, NotifyReferenceEnable, NotifyWarState, NotifyPartyPlugin, NotifyPartyValue, NotifyNpcPluginsDiffer, NotifyPlayerName, NotifyTimeSkip, NotifyTradeInvite, NotifyTradeState, NotifyTradeHandOver, NotifyTradeEnd, NotifySceneActionDone, NotifyAuditAsk, NotifyTurningPiece, NotifyCurseGift, NotifyCursesToGive>;
 
         return s_visitor(std::forward<T>(func));
     }

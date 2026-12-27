@@ -131,7 +131,7 @@ std::optional<NotifyHourMove> HourMoveService::FindRefusal(Player& aAsker) const
 
     // A player alone on the server needs no party; with others online, the hour moves for the asker's party.
     const auto* pParty = m_world.GetPartyService().GetPlayerParty(&aAsker);
-    if (!pParty && m_world.GetPlayerManager().Count() != 1)
+    if (!pParty && m_world.GetPlayerManager().ListPlayingIds().size() != 1)
         return MakeAnswer(NotifyHourMove::Event::kRefusedNoParty);
 
     if (m_world.GetSleepVoteService().IsTimeSkipUnderWay())

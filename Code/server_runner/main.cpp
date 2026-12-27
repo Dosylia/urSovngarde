@@ -203,6 +203,23 @@ void ConfigureConsoleMode()
 #endif
 }
 
+/**
+ * Set the log level the settings ask for (sLogLevel) on the logger the console and the log file share.
+ * A name spdlog does not know would switch the log off, so it keeps info and says so.
+ */
+void ApplyLogLevel() noexcept
+{
+    const std::string cAsked = sLogLevel.value();
+    const auto cLevel = spdlog::level::from_str(cAsked);
+    if (cLevel == spdlog::level::off && cAsked != "off")
+    {
+        spdlog::warn("Log level: '{}' is not a level (trace, debug, info, warning, error, critical, off); keeping info", cAsked);
+        return;
+    }
+    spdlog::default_logger()->set_level(cLevel);
+    spdlog::info("Log level: {}", cAsked);
+}
+
 int main(int argc, char** argv)
 {
     ConfigureConsoleMode();
@@ -221,6 +238,8 @@ int main(int argc, char** argv)
 
     // Keep stack free.
     const auto cpRunner{std::make_unique<DediRunner>(argc, argv)};
+    // The settings file is read while the runner is made, after the logger was: its log level is applied now.
+    ApplyLogLevel();
     if (bConsole)
     {
         cpRunner->StartTerminalIO();

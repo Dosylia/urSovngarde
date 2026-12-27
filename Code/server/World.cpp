@@ -25,6 +25,9 @@
 #include <Services/SleepVoteService.h>
 #include <Services/CurseGiftService.h>
 #include <Services/HourMoveService.h>
+#include <Services/TradeService.h>
+#include <Services/AuditService.h>
+#include <Services/DriftService.h>
 
 #include <es_loader/ESLoader.h>
 
@@ -36,7 +39,6 @@ World::World()
     assert(ToInteger(cReservedZero) == 0);
 
     m_spAdminService = std::make_shared<AdminService>(*this, m_dispatcher);
-    spdlog::default_logger()->sinks().push_back(std::static_pointer_cast<spdlog::sinks::sink>(m_spAdminService));
 
     ctx().emplace<CharacterService>(*this, m_dispatcher);
     ctx().emplace<PresenceService>(*this, m_dispatcher);
@@ -63,6 +65,9 @@ World::World()
     ctx().emplace<ReviveService>(*this, m_dispatcher);
     ctx().emplace<SleepVoteService>(*this, m_dispatcher);
     ctx().emplace<HourMoveService>(*this, m_dispatcher);
+    ctx().emplace<TradeService>(*this, m_dispatcher);
+    ctx().emplace<AuditService>(*this, m_dispatcher);
+    ctx().emplace<DriftService>(*this, m_dispatcher);
     ctx().emplace<CurseGiftService>(*this, m_dispatcher);
 
     ESLoader::ESLoader loader;

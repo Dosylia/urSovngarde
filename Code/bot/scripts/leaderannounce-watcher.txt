@@ -1,0 +1,22 @@
+# The leading half of the leaderannounce pair (see leaderannounce-actor.txt).
+# It leads the party, announces the NPC the other side owns, and later asks for it.
+log leaderannounce watcher
+party lead
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+ownership accept
+waitfor known ref:A2C94 40
+wait 2
+log announcing the same NPC, as a game does that has loaded it
+npc A2C94
+wait 16
+expect owned == 0
+
+log asking for her, as the leader's game does for an NPC it can take over
+claim ref:A2C94
+waitfor owned == 1 10
+expect owned == 1
+wait 3
+log done
+stop

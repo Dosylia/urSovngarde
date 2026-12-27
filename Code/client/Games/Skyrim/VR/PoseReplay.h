@@ -32,7 +32,8 @@ struct Write
 using Writes = std::vector<Write>;
 
 /**
- * At the start of the frame end: every copy kept so far is forgotten at FinishFrameEnd unless Keep keeps it again.
+ * At the start of the frame end: every copy kept so far is forgotten at FinishFrameEnd unless Keep keeps it again,
+ * and nothing is written again until FinishFrameEnd, so the update jobs never write a bone the frame end is writing.
  */
 void StartFrameEnd() noexcept;
 
@@ -42,11 +43,42 @@ void StartFrameEnd() noexcept;
  * @param aFormId The copy's form id.
  * @param apRoot The copy's 3D root, which must still be its own when the transforms are written again.
  * @param aWrites The transforms, each with its check.
+ * @param aFollowRoot True to write them back where they are on the body, wherever the game has since placed its root;
+ *                    false to write them back where they were in the world, for a body whose place the frame end sets itself.
  */
-void Keep(uint32_t aFormId, void* apRoot, Writes aWrites) noexcept;
+void Keep(uint32_t aFormId, void* apRoot, Writes aWrites, bool aFollowRoot) noexcept;
 
 /**
- * At the end of the frame end, whichever way it returns: forget the copies not posed in it (gone, out of view, down).
+ * At the end of the frame end, whichever way it returns: forget the copies not posed in it (gone, out of view, down),
+ * and let the update jobs write the kept transforms again.
  */
 void FinishFrameEnd() noexcept;
+
+/**
+ * Forget every kept copy, for a frame end that poses none: under a loading screen, whose load may free the 3D they were taken from.
+ */
+void ForgetAll() noexcept;
+
+//! TEMPORARY (PoseKeepDiag): what the game's updates of one kept copy did since this was last taken.
+struct Updates
+{
+    //! Updates after which the pose was written again.
+    uint32_t Rewritten = 0;
+    //! Updates that ended while a frame end was writing, so nothing was written after them.
+    uint32_t DuringFrameEnd = 0;
+    //! Updates after which the root could not be followed, so nothing was written.
+    uint32_t RootUnusable = 0;
+    //! Updates of a 3D other than the one the pose was kept from.
+    uint32_t Other3D = 0;
+    //! Single transforms left as the game had them: their check failed or their value was no clean transform.
+    uint32_t WritesSkipped = 0;
+};
+
+/**
+ * TEMPORARY (PoseKeepDiag): what the game's updates of a copy did since the last call, counted from zero again afterwards.
+ *
+ * @param aFormId The copy's form id.
+ * @return The counts; all zero for a copy whose pose is not kept.
+ */
+[[nodiscard]] Updates TakeUpdates(uint32_t aFormId) noexcept;
 } // namespace PoseReplay

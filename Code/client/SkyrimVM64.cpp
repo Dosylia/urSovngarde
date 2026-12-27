@@ -1,6 +1,9 @@
+#include <Copies/FrameStartKills.h>
 #include <Games/Skyrim/VR/VRBodySync.h>
 #include <Games/Skyrim/Watches/BoneHold.h>
 #include <Games/Skyrim/Watches/EyeBoneWatch.h>
+#include <Games/Skyrim/Watches/SlowLoadWatch.h>
+#include <Services/AuditService.h>
 #include <Services/CharacterService.h>
 #include <World.h>
 #include <TiltedOnlinePCH.h>
@@ -27,12 +30,96 @@ static TVMUpdate* VMUpdate = nullptr;
 static TMainUpdate* RealMainUpdate = nullptr;
 static TVMDestructor* VMDestructor = nullptr;
 
+/**
+ * The turn at the client's world: the client's update runs on whichever thread the game gives it, and the readings between frames run on the main thread.
+ * During a load the two can come at once. The one that comes second goes without and is called again next frame.
+ * Neither waits for the other, as either may hold a lock of the game's that the other needs.
+ * An update never gives way to another update: one held up by a load would otherwise keep the connection from being served.
+ */
+class WorldTurn
+{
+public:
+    /** What the world is used for. */
+    enum class Use
+    {
+        kUpdate,
+        kReading
+    };
+
+    explicit WorldTurn(const Use aUse) noexcept
+        : m_use(aUse)
+        , m_isMine(aUse == Use::kUpdate ? BeginUpdate() : BeginReading())
+    {
+        static std::array<std::atomic<bool>, 2> s_said{};
+        if (!m_isMine && !s_said[static_cast<size_t>(aUse)].exchange(true))
+            spdlog::info("Main loop: {} was left out for a frame, as another thread used the client's world", aUse == Use::kUpdate ? "the client's update" : "the reading between frames");
+    }
+    ~WorldTurn() noexcept
+    {
+        if (m_isMine)
+            s_users.fetch_add(m_use == Use::kUpdate ? -1 : 1);
+    }
+
+    TP_NOCOPYMOVE(WorldTurn);
+
+    //! Whether the world may be used until this object goes.
+    explicit operator bool() const noexcept { return m_isMine; }
+
+private:
+    /**
+     * Count one more update, unless the world is being read.
+     *
+     * @return True when the update may run.
+     */
+    static bool BeginUpdate() noexcept
+    {
+        int users = s_users.load();
+        while (users >= 0)
+            if (s_users.compare_exchange_weak(users, users + 1))
+                return true;
+        return false;
+    }
+
+    /**
+     * Take the world for a reading, unless an update runs.
+     *
+     * @return True when it may be read.
+     */
+    static bool BeginReading() noexcept
+    {
+        int none = 0;
+        return s_users.compare_exchange_strong(none, -1);
+    }
+
+    //! How many updates run; -1 while the world is read between frames.
+    static inline std::atomic<int> s_users{0};
+    Use m_use;
+    bool m_isMine;
+};
+
 int TP_MAKE_THISCALL(HookVMUpdate, GameVM, float a2)
 {
     if (apThis->inactive == 0)
-        g_appInstance->Update();
+    {
+        if (const WorldTurn cTurn{WorldTurn::Use::kUpdate})
+            g_appInstance->Update();
+    }
 
     return TiltedPhoques::ThisCall(VMUpdate, apThis, a2);
+}
+
+/**
+ * Do our work that reads many characters at once, between frames: the sync audit's report, and the watch for models that stop loading.
+ */
+static void ReadWorldBetweenFrames() noexcept
+{
+    if (!entt::locator<World>::has_value())
+        return;
+    const WorldTurn cTurn{WorldTurn::Use::kReading};
+    if (!cTurn)
+        return;
+    World::Get().ctx().at<AuditService>().ReportBetweenFrames();
+    SlowLoadWatch::Update();
 }
 
 short TP_MAKE_THISCALL(HookMainUpdate, Main)
@@ -44,6 +131,7 @@ short TP_MAKE_THISCALL(HookMainUpdate, Main)
     ReleaseClosedSkillsTrees();
     RunHeldMapHide();
     VRBodySync::AddPendingWeaponBodies();
+    FrameStartKills::CarryOut();
     if (entt::locator<World>::has_value())
         World::Get().GetCharacterService().LayDownStandingBodies();
     // On the main thread between frames: the client's own update may run on another thread during a load.
@@ -54,6 +142,7 @@ short TP_MAKE_THISCALL(HookMainUpdate, Main)
     SleepWaitOk::PressAgreedOk();
     SleepWaitVoteLine::Update();
     CharacterService::DisableQueuedCopies();
+    ReadWorldBetweenFrames();
 
     return TiltedPhoques::ThisCall(RealMainUpdate, apThis);
 }
@@ -80,7 +169,7 @@ static bool SwapMainUpdateCall() noexcept
     if (!PatchCheck::IsCallToOrSwapped(pCall, MainLoop::FindMainUpdate(), cGame.Begin, cGame.End))
     {
         spdlog::error("Main loop: {} is not the call to Main::Update ({}), leaving it alone; the work between frames does not run "
-                      "(the Sleep/Wait OK works as in the game and time is not shared, queued copies are not switched off there)",
+                      "(the Sleep/Wait OK works as in the game and time is not shared, queued copies are not switched off there, and no NPC dies on another game's word)",
                       fmt::ptr(pCall), PatchCheck::Bytes(pCall, PatchCheck::kCallLength));
         return false;
     }

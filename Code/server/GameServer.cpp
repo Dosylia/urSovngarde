@@ -884,6 +884,13 @@ bool GameServer::ValidateAuthParams(ConnectionId_t aConnectionId, const UniquePt
 
 void GameServer::HandleAuthenticationRequest(const ConnectionId_t aConnectionId, const UniquePtr<AuthenticationRequest>& acRequest)
 {
+    // The game sends its login once; a connection has one player, and a second one cannot be made for it.
+    if (m_pWorld->GetPlayerManager().GetByConnectionId(aConnectionId))
+    {
+        spdlog::warn("Connection {:x} is logged in already; its second login is ignored", aConnectionId);
+        return;
+    }
+
     const auto info = GetConnectionInfo(aConnectionId);
 
     char remoteAddress[48]{};
@@ -1046,16 +1053,18 @@ void GameServer::HandleAuthenticationRequest(const ConnectionId_t aConnectionId,
         pPlayer->SetMods(playerMods);
         pPlayer->SetModIds(playerModsIds);
         pPlayer->SetLevel(acRequest->Level);
-        pPlayer->SetHiddenFromPublicPage(acRequest->HideFromPublicPage);
+        // A watcher (the session recorder) is nobody players would look for on the public page.
+        pPlayer->SetHiddenFromPublicPage(acRequest->HideFromPublicPage || acRequest->IsWatcher);
         pPlayer->SetFlat(acRequest->IsFlat);
+        pPlayer->SetWatcher(acRequest->IsWatcher);
 
         // this event is shit, needs to be fixed, i know
         auto [canceled, reason] = m_pWorld->GetScriptService().HandlePlayerJoin(aConnectionId);
         if (canceled)
         {
             spdlog::info("New player {:x} has a been rejected because \"{}\".", aConnectionId, reason.c_str());
+            // The kick ends the connection, which removes the player too.
             Kick(aConnectionId);
-            m_pWorld->GetPlayerManager().Remove(pPlayer);
             return;
         }
 

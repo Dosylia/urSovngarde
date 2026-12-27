@@ -40,6 +40,11 @@ export class NotificationPopupContainerComponent implements OnInit {
       .subscribe(() => {
         this.removeAll();
       });
+    this.popupNotificationService.messageRemoved$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(notification => {
+        this.remove(notification);
+      });
   }
 
   create(notification: PopupNotification) {
@@ -49,6 +54,9 @@ export class NotificationPopupContainerComponent implements OnInit {
 
   remove(notification: PopupNotification) {
     const index = this.notifications.indexOf(notification);
+    if (index < 0) {
+      return;
+    }
     this.notifications.splice(index, 1);
     this.notifications = [...this.notifications];
 

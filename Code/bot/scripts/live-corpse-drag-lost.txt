@@ -1,0 +1,56 @@
+# The connection drops while the other player drags a dead body: the body is given back to this game, not left drawn at that player's hand.
+#
+#   python Tools\VR\live-check.py live-corpse-drag-lost
+#   python Tools\VR\live-check.py --expect-fail live-corpse-drag-lost     on a build without the fix: must be RED
+#
+# A dragged body is drawn from the bones its owner sends. When the connection ends, no later report ends that pose, so the disconnect must.
+# The client says every five seconds that it poses a body, so the line must stop once the connection is gone.
+# The body is a bear's of this cell (860F8), a reference of the game's own: a copy made here would be removed at the reconnect, with its pose.
+# The bot takes the body as a game does whose player drags it.
+log live corpse drag lost
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+stay
+
+log -- a dead bear beside the player, taken over by the bot
+log DO papyrus ObjectReference MoveTo 860F8 14 f:300 f:0 f:0 b:true
+waitfor known ref:860F8 40
+wait 3
+log DO papyrus Actor Kill 860F8 14
+waitfor dead ref:860F8 20
+wait 5
+log REQUIRE ref 860F8 dead
+ownership accept
+claim ref:860F8
+waitfor owned == 1 20
+wait 1
+
+log -- its owner drags it, and the last report still has it in the hand
+npcmove here
+wait 0.2
+npcmove 0 20 10 posed
+wait 0.2
+npcmove 0 20 10 posed
+wait 0.2
+npcmove 0 20 0 posed
+wait 0.2
+npcmove 0 0 0 posed
+wait 0.2
+npcmove 0 0 0 posed
+wait 2
+log REQUIRE logged VRBodySync: posing body 860F8 from its owner's bones
+
+# From here the driver keeps the time: the bot loses the server too, and must not leave before, or this game would be given the body.
+log -- the server goes away and comes back; the pose must have ended with the connection
+log DO server restart
+log DO sleep 6
+log DO logmark
+log DO sleep 12
+log CHECK absent VRBodySync: posing body 860F8
+log CHECK game alive
+log CHECK game inworld
+wait 60
+log done
+stop

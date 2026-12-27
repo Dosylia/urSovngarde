@@ -36,3 +36,4 @@ log DO grip both 3500
 waitfor downstate other respawned 8
 wait 20
 log CHECK game alive
+log done

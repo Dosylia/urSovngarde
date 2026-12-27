@@ -50,12 +50,12 @@ struct CharacterService
 protected:
     enum class OwnershipTransferReason : uint8_t
     {
-        LeaderAssignment,
         LeaderClaim,
         Mount,
         Relinquish,
         OwnerUnavailable,
-        KillingBlow
+        KillingBlow,
+        HeldInHand
     };
 
     void OnUpdate(const UpdateEvent& acEvent) const noexcept;
@@ -69,8 +69,28 @@ protected:
     void OnCharacterRemoveEvent(const CharacterRemoveEvent& acEvent) const noexcept;
     void OnCharacterSpawned(const CharacterSpawnedEvent& acEvent) const noexcept;
     void OnReferencesMoveRequest(const PacketEvent<ClientReferencesMoveRequest>& acMessage) const noexcept;
+    /**
+     * Take the bones of a living NPC from the game whose player holds it, when another game runs it, and pass them to that game.
+     * An NPC that would lose by changing games stays with its owner while it is held, as one that sits would lose its seat.
+     * Only its bones are taken: where it stands and what it does stay its owner's.
+     * The other players get them with its owner's next report (OnReferencesMoveRequest).
+     *
+     * @param apHolder The player who sent them.
+     * @param aEntity The NPC; anything else, or one out of the holder's range, is ignored.
+     * @param aTick The moment they are of.
+     * @param acUpdate The holder's report of the NPC.
+     */
+    void RelayHeldBones(Player* apHolder, entt::entity aEntity, uint64_t aTick, const ReferenceUpdate& acUpdate) const noexcept;
     void OnActionEventsRequest(const PacketEvent<RequestActionEvents>& acMessage) const noexcept;
-    //! The actions a script does not cancel, made the actor's current one and kept for players who come into range later.
+    /**
+     * Keep a character's actions as its owner sent them, but for those a script cancels: the current one, and the history a player who comes into range later is sent.
+     * A draw or a sheathe also sets its weapon state at once: its owner's game tells it only twice a second, and a copy made in between would come with the old one.
+     *
+     * @param aEntity The character.
+     * @param aAnimationComponent Its animation component.
+     * @param acActions The actions.
+     * @return The actions kept.
+     */
     Vector<ActionEvent> KeepActions(entt::entity aEntity, AnimationComponent& aAnimationComponent, const Vector<ActionEvent>& acActions) const noexcept;
     void OnFactionsChanges(const PacketEvent<RequestFactionsChanges>& acMessage) const noexcept;
     void OnMountRequest(const PacketEvent<MountRequest>& acMessage) const noexcept;
@@ -102,26 +122,25 @@ protected:
     ActorData BuildActorData(const entt::entity acEntity) const noexcept;
 
     void ProcessFactionsChanges() const noexcept;
-    //! Hands the party leader the NPCs its game announced right after an arrival, once the grace period is over.
-    void ProcessPendingLeaderAssignments() const noexcept;
-    //! Queues a party leader's assignment or claim made within 10 s of its arrival; false when it can go at once.
-    bool HoldUntilSettled(Player* apLeader, entt::entity aEntity, uint32_t aOwnershipEpoch, OwnershipTransferReason aReason) const noexcept;
+    //! Hands the party leader the NPCs its game asked for right after an arrival, once the grace period is over.
+    void ProcessPendingLeaderClaims() const noexcept;
+    //! Queues a party leader's claim made within 10 s of its arrival; false when it can go at once.
+    bool HoldUntilSettled(Player* apLeader, entt::entity aEntity, uint32_t aOwnershipEpoch) const noexcept;
     //! Removes an NPC from the views of players its move took it out of range of, and sends it to those it came into range of.
     void UpdateViewsAfterMove(const Player* apOwner, entt::entity aEntity, const CellIdComponent& acBefore, const CellIdComponent& acNow, bool aIsDragon) const noexcept;
 
 private:
     World& m_world;
 
-    // A party leader's assignment held back after their arrival (a load): who, which actor, at which epoch, and when.
-    struct PendingLeaderAssignment
+    // A party leader's claim held back after their arrival (a load): who, which actor, at which epoch, and when.
+    struct PendingLeaderClaim
     {
         uint32_t PlayerId;
         entt::entity Entity;
         uint32_t OwnershipEpoch;
         std::chrono::steady_clock::time_point ReadyAt;
-        OwnershipTransferReason Reason;
     };
-    mutable Vector<PendingLeaderAssignment> m_pendingLeaderAssignments;
+    mutable Vector<PendingLeaderClaim> m_pendingLeaderClaims;
 
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_exteriorCellChangeEventConnection;

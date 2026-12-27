@@ -458,17 +458,45 @@ void UI::RunMessageNow(void* apQueue, const BSFixedString& acMenu, UIMessage::UI
 }
 #endif
 
+/**
+ * Find the game's UI message queue, where menus are asked to show, hide and update.
+ *
+ * @return The queue; null before the game made it.
+ */
+void* UI::MessageQueue() noexcept
+{
+    // UIMessageQueue's instance, the same id on flat and VR.
+    POINTER_SKYRIMSE(void*, s_queue, 400445, 400445);
+    return s_queue.Get() ? *s_queue.Get() : nullptr;
+}
+
+#ifdef SKYRIMVR
+/**
+ * Make a UI message's data from the queue's own factory, as the game does before queueing it.
+ *
+ * @param acpName The data's type name ("HUDData", "MessageBoxData").
+ * @return The data, from the game's heap; null when the queue or the factory is missing.
+ */
+void* UI::CreateMessageData(const char* acpName) noexcept
+{
+    TP_THIS_FUNCTION(TCreateUIMessageData, void*, void, const BSFixedString*);
+    POINTER_SKYRIMSE(TCreateUIMessageData, s_createData, 80061, 80061);
+    void* pQueue = MessageQueue();
+    if (!pQueue || !s_createData.Get())
+        return nullptr;
+    BSFixedString name(acpName);
+    return TiltedPhoques::ThisCall(s_createData, pQueue, &name);
+}
+#endif
+
 void UI::SetEnemyMeterTarget(uint32_t aHandle, uint16_t aLevel)
 {
 #ifdef SKYRIMVR
     // The message the game sends from its hit handling (SE 0x1408D5130+0x284, VR +0x902ed4), queued as an update for WSEnemyMeters.
     // A HUDData from the queue's factory: type 0xB at +0x10, level at +0x20, flag bytes 1,1 at +0x22, actor handle at +0x28 (0 clears).
     // EnemyHealth::Update then shows the meter itself.
-    POINTER_SKYRIMSE(void*, s_queue, 400445, 400445);
-    TP_THIS_FUNCTION(TCreateUIMessageData, void*, void, const BSFixedString*);
-    POINTER_SKYRIMSE(TCreateUIMessageData, s_createData, 80061, 80061);
-    void* pQueue = s_queue.Get() ? *s_queue.Get() : nullptr;
-    if (!pQueue || !s_createData.Get() || !UIMessageQueue__AddMessage_Real)
+    void* pQueue = MessageQueue();
+    if (!pQueue || !UIMessageQueue__AddMessage_Real)
         return;
 
     // The meter menu has to be open: the journal or the console rebuilds the HUD's sub-menus, and WSEnemyMeters is briefly gone.
@@ -499,8 +527,7 @@ void UI::SetEnemyMeterTarget(uint32_t aHandle, uint16_t aLevel)
         return;
     }
 
-    BSFixedString dataName("HUDData");
-    void* pData = TiltedPhoques::ThisCall(s_createData, pQueue, &dataName);
+    void* pData = CreateMessageData("HUDData");
     if (!pData)
         return;
     auto* pBytes = static_cast<uint8_t*>(pData);
@@ -523,6 +550,17 @@ std::chrono::steady_clock::time_point UI::LastGameEnemyMeterTargetAt()
 uint32_t UI::LoadingScreensQueued()
 {
     return s_loadingScreensQueued.load();
+}
+
+/**
+ * Tell whether a menu holds the world still now.
+ *
+ * @return True when one does; false too before the game made its UI.
+ */
+bool UI::IsGamePaused() noexcept
+{
+    const UI* pUI = Get();
+    return pUI && pUI->numPausesGame > 0;
 }
 
 static TiltedPhoques::Initializer s_s(

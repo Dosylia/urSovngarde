@@ -32,6 +32,14 @@ public:
     // The leader's switch of a placed actor another plugin handed over, for every game of the party.
     void SwitchActor(uint32_t aFormId, bool aEnabled) noexcept;
 
+    /**
+     * Tell whether this game's scripts moved a door while it does not lead the party, so the door stays where they put it here.
+     *
+     * @param aFormId The door's form id.
+     * @return True for such a door.
+     */
+    [[nodiscard]] bool IsDoorMovedHere(uint32_t aFormId) const noexcept { return m_doorsMovedHere.contains(aFormId); }
+
 private:
     void OnDisconnected(const DisconnectedEvent&) noexcept;
     void OnCellChange(const CellChangeEvent&) noexcept;
@@ -60,7 +68,14 @@ private:
     void OnLockChangeNotify(const NotifyLockChange& acMessage) noexcept;
     void OnScriptAnimationEvent(const ScriptAnimationEvent&) noexcept;
     void OnNotifyScriptAnimation(const NotifyScriptAnimation&) noexcept;
-    void OnReferenceEnableEvent(const ReferenceEnableEvent&) noexcept;
+    /**
+     * A reference was switched on or off in this game: send the leader's switch to the party, and let the leader's game announce an actor a member's script switched on.
+     * Only the leader's game runs the party's quests (a member cannot start a siege), so only its switches are shared.
+     * A member's own switches, including the ones it applies from the leader, stay its own.
+     *
+     * @param acEvent The reference, and whether it is on now.
+     */
+    void OnReferenceEnableEvent(const ReferenceEnableEvent& acEvent) noexcept;
     void OnNotifyReferenceEnable(const NotifyReferenceEnable&) noexcept;
     void OnScriptDoorEvent(const ScriptDoorEvent&) noexcept;
     void OnUpdate(const UpdateEvent&) noexcept;

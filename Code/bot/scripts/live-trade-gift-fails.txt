@@ -1,0 +1,66 @@
+# A gift the bot fails to hand over leaves the player's game free to trade: the next trade, dagger for gold, completes.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-gift-fails
+#
+# The player offers nothing and the bot a hundred gold, and the bot's take-out fails: the trade is voided.
+# The player's game began holding that exchange at its take-out, and only a step from the server lets it go.
+# Red on a server that sends no step to the side that offered nothing: the player's next accept is refused (or, without the client's accept guard, its next take-out).
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+log live trade gift fails
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log -- the bot asks and offers a hundred gold, the player nothing; the bot's take-out will fail
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+trade offer F:100
+waitfor traderevision >= 2 15
+trade step1 fail
+trade confirm
+wait 2
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradeend exchange_failed 20
+wait 3
+log CHECK logged Trade: added 0 entries for trade \d+
+log CHECK ref 14 count F 0
+
+log -- the next trade: the player offers the dagger, the bot a hundred gold, and both accept
+trade step1 ok
+trade invite other
+wait 2
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+trade confirm
+wait 2
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradereceived >= 1 20
+waitfor tradeend completed 5
+
+log -- the second trade went through
+wait 3
+log CHECK absent Trade: accepting trade \d+ refused
+log CHECK absent Trade: still holding the items of exchange
+log CHECK ref 14 count 1397E 0
+log CHECK ref 14 count F 100
+log CHECK game alive
+log done
+stop

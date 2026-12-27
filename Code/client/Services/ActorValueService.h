@@ -49,6 +49,13 @@ public:
     // Only on the thread applying it, inside the game's own handling of that health change, which names no attacker.
     static uint32_t BlowAttacker() noexcept;
 
+    /**
+     * Tell the server of each actor this game runs that died or came back to life since the last update.
+     * It is called every update right before the actors' places are sent: a dead body's is up to a metre above where it stood (AnimationSystem::SerializeMovement).
+     * A copy moved there before it hears of the death stands in the air for a moment.
+     */
+    void RunDeathStateUpdates() noexcept;
+
 private:
     enum ValueType : uint8_t
     {
@@ -114,10 +121,6 @@ private:
      */
     void RunSmallHealthUpdates() noexcept;
     /**
-     * @brief Checks and broadcasts death state changes.
-     */
-    void RunDeathStateUpdates() noexcept;
-    /**
      * Tell the server that an actor this game runs is dead or alive.
      *
      * @param acLocal The actor's local component, which holds its server id and ownership epoch.
@@ -145,6 +148,20 @@ private:
      */
     void CreateActorValuesComponent(entt::entity aEntity, Actor* apActor) noexcept;
 
+    /**
+     * Note a blow on another game's NPC in this game, so its owner's older health does not undo it (CopyHealthCorrection).
+     *
+     * @param aFormId The copy's form id.
+     */
+    void NoteHitHere(uint32_t aFormId) noexcept;
+    /**
+     * Count the seconds since a blow on a copy in this game.
+     *
+     * @param aFormId The copy's form id.
+     * @return The seconds; a large number when none was noted.
+     */
+    float SecondsSinceHitHere(uint32_t aFormId) const noexcept;
+
     World& m_world;
     entt::dispatcher& m_dispatcher;
     TransportService& m_transport;
@@ -161,4 +178,6 @@ private:
     Set<uint32_t> m_healthResends;
     //! Form ids of NPCs whose death a blow sent again, and when it may be sent again (ResendDeathAfterBlow).
     Map<uint32_t, std::chrono::steady_clock::time_point> m_deathResends;
+    //! Form ids of other games' NPCs a blow in this game reached, and when (NoteHitHere).
+    Map<uint32_t, std::chrono::steady_clock::time_point> m_hitsHere;
 };

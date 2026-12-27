@@ -65,6 +65,7 @@ enum class PerfCounter : uint8_t
     kInventoryApply, // full inventory rebuild of a spawned or respawned actor
     kActorSpawn,     // creating a remote actor
     kEquipmentSnapshot, // the once-a-second read of the local player's worn items (large modlist inventories)
+    kAudit,             // the sync audit's readings, between frames
     kCount
 };
 
@@ -74,6 +75,7 @@ struct PerfCounters
     {
         std::atomic<uint64_t> Nanoseconds{0};
         std::atomic<uint32_t> Calls{0};
+        std::atomic<uint64_t> LongestNanoseconds{0};
     };
 
     static std::array<Slot, static_cast<size_t>(PerfCounter::kCount)>& Get() noexcept
@@ -94,8 +96,11 @@ struct PerfCounterScope
     ~PerfCounterScope() noexcept
     {
         auto& slot = PerfCounters::Get()[static_cast<size_t>(m_counter)];
-        slot.Nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - m_start).count();
+        const auto cTook = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - m_start).count());
+        slot.Nanoseconds += cTook;
         ++slot.Calls;
+        for (uint64_t longest = slot.LongestNanoseconds.load(); cTook > longest && !slot.LongestNanoseconds.compare_exchange_weak(longest, cTook);)
+            ;
     }
 
     PerfCounterScope(const PerfCounterScope&) = delete;

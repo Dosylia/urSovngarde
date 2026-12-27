@@ -3,6 +3,7 @@
 #include <OverlayRenderHandler.hpp>
 #include <DInputHook.hpp>
 
+#include <Services/TradeService.h>
 #include <Services/OverlayClient.h>
 #include <Services/TransportService.h>
 #include <Services/VoiceService.h>
@@ -144,6 +145,8 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
             const std::string cPassword = eventArgs->GetString(1);
             World::Get().GetRunner().Queue([cFriendId, cPassword]() { World::Get().ctx().at<SteamFriendsService>().JoinFriend(cFriendId, cPassword); });
         }
+        else if (eventName.starts_with("trade"))
+            ProcessTradeMessage(eventName, eventArgs);
         else if (eventName == "launcherCancel")
             World::Get().GetRunner().Queue([]() { World::Get().ctx().at<LauncherLinkService>().CancelRequest(); });
         else if (eventName == "showHudMessage")
@@ -173,6 +176,36 @@ void OverlayClient::ProcessConnectMessage(CefRefPtr<CefListValue> aEventArgs)
 
     // Through the connect service, which then reconnects to this server after a drop or another character's save, not to connect.txt's.
     World::Get().GetRunner().Queue([cEndpoint, cPassword] { World::Get().ctx().at<VRConnectService>().ConnectToServer(cEndpoint, cPassword); });
+}
+
+/**
+ * Pass one of the trade window's calls to the trade service, on the game's thread.
+ * tradeAnswer (inviter id, accept), tradeOffer ("index:count,..." of the listed stacks), tradeConfirm (accept), tradeCancel.
+ *
+ * @param acEventName The call's name.
+ * @param aEventArgs Its arguments.
+ */
+void OverlayClient::ProcessTradeMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs)
+{
+    auto& runner = World::Get().GetRunner();
+    if (acEventName == "tradeAnswer")
+    {
+        const uint32_t cInviterId = static_cast<uint32_t>(aEventArgs->GetInt(0));
+        const bool cAccept = aEventArgs->GetBool(1);
+        runner.Queue([cInviterId, cAccept]() { World::Get().ctx().at<TradeService>().Answer(cInviterId, cAccept); });
+    }
+    else if (acEventName == "tradeOffer")
+    {
+        const std::string cOffer = aEventArgs->GetString(0);
+        runner.Queue([cOffer]() { World::Get().ctx().at<TradeService>().OfferFromPage(cOffer); });
+    }
+    else if (acEventName == "tradeConfirm")
+    {
+        const bool cConfirmed = aEventArgs->GetBool(0);
+        runner.Queue([cConfirmed]() { World::Get().ctx().at<TradeService>().Confirm(cConfirmed); });
+    }
+    else if (acEventName == "tradeCancel")
+        runner.Queue([]() { World::Get().ctx().at<TradeService>().Cancel(); });
 }
 
 void OverlayClient::ProcessDisconnectMessage()
@@ -211,7 +244,8 @@ void OverlayClient::ProcessSetTimeCommand(CefRefPtr<CefListValue> aEventArgs)
     const uint8_t hours = static_cast<uint8_t>(aEventArgs->GetInt(0));
     const uint8_t minutes = static_cast<uint8_t>(aEventArgs->GetInt(1));
     const uint32_t senderId = m_transport.GetLocalPlayerId();
-    World::Get().GetDispatcher().trigger(SetTimeCommandEvent(hours, minutes, senderId));
+    // The dispatcher belongs to the game thread and this runs on the browser's, so the event is raised on the game thread.
+    World::Get().GetRunner().Queue([hours, minutes, senderId]() { World::Get().GetDispatcher().trigger(SetTimeCommandEvent(hours, minutes, senderId)); });
 }
 
 void OverlayClient::ProcessTeleportMessage(CefRefPtr<CefListValue> aEventArgs)

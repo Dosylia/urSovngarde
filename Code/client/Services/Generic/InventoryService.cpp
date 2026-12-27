@@ -1,10 +1,12 @@
 #include <Services/InventoryService.h>
+#include <Services/WeaponDrawRules.h>
 #include <Helpers/Throttle.h>
 #include <Services/Generic/NpcEquipmentCheck.h>
 #include <Services/Generic/PlayerCopyWeapon.h>
 #include <Copies/EpochMiss.h>
 #include <Helpers/PerfScope.h>
 #include <Copies/RecentModelChanges.h>
+#include <ModCompat/BodyCoverItem.h>
 
 #include <Messages/RequestObjectInventoryChanges.h>
 #include <Messages/NotifyObjectInventoryChanges.h>
@@ -25,7 +27,6 @@
 #include <PlayerCharacter.h>
 #include <Forms/TESObjectCELL.h>
 #include <Actor.h>
-#include <Components/BGSEquipType.h>
 #include <Structs/ObjectData.h>
 #include <Forms/TESWorldSpace.h>
 #include <Games/TES.h>
@@ -240,6 +241,9 @@ void InventoryService::OnNotifyInventoryChanges(const NotifyInventoryChanges& ac
         }
         if (IsMyFollower(pActor, acMessage.ServerId, "an inventory change"))
             return;
+        // This game's own mod gives a copy its cover item and takes it away, so the owner's change of it would only undo that.
+        if (pActor->GetExtension()->IsRemote() && BodyCoverItem::Is(TESForm::GetById(World::Get().GetModSystem().GetGameId(acMessage.Item.BaseId))))
+            return;
 
         ScopedInventoryOverride _;
 
@@ -363,6 +367,8 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
         Inventory wornArmor{};
         if (pItem->formType == FormType::Armor)
         {
+            if (!NpcEquipmentCheck::GiveIfMissing(pActor, pItem))
+                spdlog::warn("Equipment sync: remote actor {:X} could not be given {:X}, which its owner put on", pActor->formID, pItem->formID);
             wornArmor = pActor->GetWornArmor();
             for (const auto& armor : wornArmor.Entries)
             {
@@ -393,6 +399,10 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
     }
 }
 
+/**
+ * Twice a second: tell the server of each character of this game whose weapon came out or was put away.
+ * Told too is a draw or a sheathe that came to nothing, as in a stagger: the server took the action at its word (WeaponDrawRules::HasDrawFailed).
+ */
 void InventoryService::RunWeaponStateUpdates() noexcept
 {
     if (!m_transport.IsConnected())
@@ -401,6 +411,12 @@ void InventoryService::RunWeaponStateUpdates() noexcept
     static Throttle s_sendThrottle(500ms);
     if (!s_sendThrottle.TakeTurn())
         return;
+
+    // A paused game holds a draw or a sheathe where it is: its time starts again once the game runs.
+    static std::chrono::steady_clock::time_point s_lastPaused{};
+    const auto cNow = std::chrono::steady_clock::now();
+    if (UI::IsGamePaused())
+        s_lastPaused = cNow;
 
     auto view = m_world.view<FormIdComponent, LocalComponent>();
 
@@ -414,9 +430,16 @@ void InventoryService::RunWeaponStateUpdates() noexcept
         auto& localComponent = view.get<LocalComponent>(entity);
 
         bool isWeaponDrawn = pActor->actorState.IsWeaponDrawn();
-        if (isWeaponDrawn != localComponent.IsWeaponDrawn)
+        const auto cSinceAction = std::chrono::duration_cast<std::chrono::milliseconds>(cNow - std::max(localComponent.LastDrawActionAt, s_lastPaused)).count();
+        const bool cFailed = WeaponDrawRules::HasDrawFailed(static_cast<uint32_t>(pActor->actorState.GetWeaponState()), localComponent.DrawnByLastAction,
+                                                            static_cast<uint64_t>(cSinceAction));
+        if (cFailed)
+            spdlog::info("Weapon of {:X}: its last {} came to nothing; the server is told its weapon is {}", formIdComponent.Id, isWeaponDrawn ? "sheathe" : "draw",
+                         isWeaponDrawn ? "out" : "away");
+        if (isWeaponDrawn != localComponent.IsWeaponDrawn || cFailed)
         {
             localComponent.IsWeaponDrawn = isWeaponDrawn;
+            localComponent.DrawnByLastAction.reset();
 
             DrawWeaponRequest request;
             request.Id = localComponent.Id;
@@ -643,24 +666,9 @@ void InventoryService::ApplyHandEquipment(Actor* apActor, const Inventory& acEqu
             NoteHandItem(apActor, item.pForm, item.Left, true);
             continue;
         }
-        auto* pObject = Cast<TESBoundObject>(item.pForm);
-        if (!pObject)
+        if (!NpcEquipmentCheck::GiveIfMissing(apActor, item.pForm))
             continue;
-        // The remote copy may not have the item yet (picked up after it was spawned).
-        if (apActor->GetItemCountInInventory(item.pForm) <= 0)
-        {
-            ScopedInventoryOverride _;
-            apActor->AddObjectToContainer(pObject, nullptr, 1, nullptr);
-        }
-        // A bow or a two-handed weapon takes its own both-hands slot; anything else the hand it is held in.
-        // Leaving the slot to the game would put a second one-handed weapon in whichever hand is free.
-        TESForm* pSlot = item.Left ? defaultObjects.leftEquipSlot : defaultObjects.rightEquipSlot;
-        if (const auto* pEquipType = item.Left ? nullptr : Cast<BGSEquipType>(item.pForm))
-        {
-            auto* pOwnSlot = reinterpret_cast<TESForm*>(pEquipType->unk4); // BGSEquipType::equipSlot
-            if (pOwnSlot && pOwnSlot != defaultObjects.eitherEquipSlot && pOwnSlot != defaultObjects.leftEquipSlot && pOwnSlot != defaultObjects.rightEquipSlot)
-                pSlot = pOwnSlot;
-        }
+        TESForm* pSlot = EquipManager::HandSlot(item.pForm, item.Left);
         spdlog::info("Equipment sync: remote actor {:X} equips {:X} ({} hand{})", apActor->formID, item.pForm->formID, item.Left ? "left" : "right",
                      pSlot != defaultObjects.leftEquipSlot && pSlot != defaultObjects.rightEquipSlot ? ", both hands" : "");
         pEquipManager->Equip(apActor, item.pForm, nullptr, 1, pSlot, false, true, false, false);

@@ -1,0 +1,20 @@
+# The third player of the heldbones test (see heldbones-actor.txt): neither runs the NPC nor holds it, and sees what the hand does to it.
+# The bones come with the owner's reports, one a second, so they are up to a second old here.
+log heldbones third
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+waitfor known ref:3550C 60
+expect bonesago ref:3550C never
+log another player holds him: his bones come with his owner's reports
+waitfor bonesago ref:3550C <= 300 40
+wait 2
+expect bonesago ref:3550C <= 1300
+log the hand lets go: his owner's reports go on without them
+waitfor bonesago ref:3550C >= 1500 20
+markpos ref:3550C
+waitfor movedfrommark ref:3550C >= 10 10
+expect bonesago ref:3550C >= 1500
+expect owned == 0
+log done
+stop

@@ -108,6 +108,15 @@ template <class T> T* GetByServerId(const uint32_t acServerId) noexcept
     return nullptr;
 }
 
+/**
+ * Find another player's character in this game.
+ *
+ * @param aWorld The mod's world, which knows the players' characters.
+ * @param aPlayerId The player's id on the server.
+ * @return The character, or null when that player has none here.
+ */
+Actor* FindPlayerActor(World& aWorld, uint32_t aPlayerId) noexcept;
+
 void ShowHudMessage(const TiltedPhoques::String& acMessage);
 
 /**

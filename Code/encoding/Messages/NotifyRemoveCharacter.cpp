@@ -4,6 +4,7 @@ void NotifyRemoveCharacter::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter)
 {
     Serialization::WriteVarInt(aWriter, ServerId);
     Serialization::WriteBool(aWriter, Gone);
+    Serialization::WriteBool(aWriter, DeletedByOwner);
 }
 
 void NotifyRemoveCharacter::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -12,4 +13,5 @@ void NotifyRemoveCharacter::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReade
 
     ServerId = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
     Gone = Serialization::ReadBool(aReader);
+    DeletedByOwner = Serialization::ReadBool(aReader);
 }

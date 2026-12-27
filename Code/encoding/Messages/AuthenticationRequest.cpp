@@ -16,6 +16,7 @@ void AuthenticationRequest::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter)
     PlayerTime.Serialize(aWriter);
     Serialization::WriteBool(aWriter, HideFromPublicPage);
     Serialization::WriteBool(aWriter, IsFlat);
+    Serialization::WriteBool(aWriter, IsWatcher);
 }
 
 void AuthenticationRequest::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -36,4 +37,5 @@ void AuthenticationRequest::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReade
     PlayerTime.Deserialize(aReader);
     HideFromPublicPage = Serialization::ReadBool(aReader);
     IsFlat = Serialization::ReadBool(aReader);
+    IsWatcher = Serialization::ReadBool(aReader);
 }

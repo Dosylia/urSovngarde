@@ -18,11 +18,16 @@
 
 #include <Components.h>
 #include <World.h>
+#include <Copies/NpcHitDiag.h>
+#include <Copies/DragonActionDiag.h>
+#include <Copies/ReplayedLifeRule.h>
 #include <Copies/Takeover.h>
 
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWorldSpace.h>
 #include <NetImmerse/NiTransform.h>
+#include <Audit/FightAudit.h>
+#include <WeaponDrawEvents.h>
 
 #ifdef SKYRIMVR
 #include <PlayerCharacter.h>
@@ -35,6 +40,14 @@
 
 extern thread_local const char* g_animErrorCode;
 
+/**
+ * Play a copy's next action from its owner, once the copy's clock has reached the owner's moment of it.
+ *
+ * @param aWorld The client's world.
+ * @param apActor The copy.
+ * @param aAnimationComponent Its owner's actions, waiting to be played.
+ * @param aTick The copy's clock now: its owner's moments come due by it.
+ */
 void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationComponent& aAnimationComponent, const uint64_t aTick) noexcept
 {
     auto& actions = aAnimationComponent.TimePoints;
@@ -42,6 +55,8 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
     if (aAnimationComponent.ForeignGraph)
     {
         // The owner's actions belong to another creature's graph (see MarkForeignGraph); nothing here fits.
+        for (const ActionEvent& acAction : actions)
+            FightAudit::NoteReplay(apActor->formID, acAction, FightAudit::kNotShownHere);
         actions.clear();
         return;
     }
@@ -59,6 +74,8 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         // The owner's actions are replayed 300 ms late, so ones recorded while it was alive still arrive after it died here.
         if (apActor->actorState.IsDead())
         {
+            if (it->Tick > aAnimationComponent.HistoryTick)
+                FightAudit::NoteReplay(apActor->formID, *it, FightAudit::kNotPlayedDead);
             aAnimationComponent.LastRanAction = *it;
             if (aAnimationComponent.ReplayCount > 0)
                 aAnimationComponent.ReplayCount--;
@@ -66,9 +83,20 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
             return;
         }
 
-        if (aAnimationComponent.ReplayCount > 0 && aAnimationComponent.ResetAnimationGraphForReplay)
+        const ActorExtension* pExtension = apActor->GetExtension();
+        const bool cPlayerCopy = pExtension->IsRemotePlayer();
+        const uint32_t cOwnLife = apActor->actorState.LifeState();
+        const uint32_t cOwnerLife = ActorState::LifeStateOf(it->State1);
+        // What an NPC does as it dies waits until its copy dies too, and that comes with the death message (ActorValueService::OnDeathStateChange).
+        if (!cPlayerCopy && ReplayedLifeRule::WaitsForDeath(cOwnLife, cOwnerLife, aTick - it->Tick))
+            return;
+
+        if (aAnimationComponent.ResetBeforeFirstAction || (aAnimationComponent.ReplayCount > 0 && aAnimationComponent.ResetAnimationGraphForReplay))
         {
+            if (aAnimationComponent.ResetBeforeFirstAction)
+                spdlog::info("Animation: copy {:X} had acted by itself here; its graph starts anew with its owner's '{}'", apActor->formID, it->EventName.c_str());
             apActor->animationGraphHolder.RevertAnimationGraphManager();
+            aAnimationComponent.ResetBeforeFirstAction = false;
             aAnimationComponent.ResetAnimationGraphForReplay = false;
         }
 
@@ -80,9 +108,7 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         const auto pAction = Cast<BGSAction>(TESForm::GetById(actionId));
         const auto pTarget = Cast<TESObjectREFR>(TESForm::GetById(targetId));
 
-        // The owner's state word also carries the life state (bits 21-24).
-        // Late actions recorded while the body was alive would stand a corpse back up, so once dying or dead that part is kept.
-        // Death messages own it.
+        // The owner's state word also carries the life state (bits 21-24), but only death messages let a copy die (ReplayedLifeRule).
         constexpr uint32_t cLifeStateMask = 0x1E00000;
         // Every copy keeps its own knock state (bits 25-27): its fall and its get-up run on this game's physics.
         // With the owner's written over it, a copy thrown to the floor here would count as standing and never get up (live-copy-knockdown).
@@ -90,10 +116,14 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         // Another player's copy never goes down (ActorValueService keeps it at 25 health).
         // It keeps its own life state too, and the owner's "Ragdoll" is not replayed on it.
         // A replayed fall would leave the copy on the floor, since the later "GetUpBegin" does not stand it up.
-        const bool cPlayerCopy = apActor->GetExtension()->IsRemotePlayer();
         const uint32_t cOwnStateBefore = apActor->actorState.flags1;
         uint32_t keptMask = cKnockStateMask;
-        if (cPlayerCopy || apActor->actorState.IsDeadOrDying())
+#ifdef SKYRIMVR
+        constexpr bool cDeathRefused = false; // Actor::Kill sees to that (HookCanBeKilledBy)
+#else
+        const bool cDeathRefused = pExtension->DeadAtOwner && !pExtension->AwaitingFirst3D && !ReplayedLifeRule::IsDeath(cOwnLife);
+#endif
+        if (cPlayerCopy || ReplayedLifeRule::KeepsOwnLife(cOwnLife, cOwnerLife, cDeathRefused))
             keptMask |= cLifeStateMask;
         apActor->actorState.flags1 = (first.State1 & ~keptMask) | (apActor->actorState.flags1 & keptMask);
         apActor->actorState.flags2 = first.State2;
@@ -124,6 +154,11 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
 
         const auto result = ActorMediator::Get()->ForceAction(&actionData);
+        // The history a copy comes with is played before its weapon is drawn, and is no moment of this fight.
+        if (first.Tick > aAnimationComponent.HistoryTick)
+            FightAudit::NoteReplay(apActor->formID, first, result ? FightAudit::kPlayed : FightAudit::kRefused);
+        if (result && WeaponDrawEvents::DrawsWeapon(first.EventName.c_str()))
+            aAnimationComponent.LastDrawPlayedTick = first.Tick;
 
         // The game can refuse "bleedOutStop" as an action, which leaves the copy down while its owner is up again.
         // Sending the graph event itself takes the copy out of the pose, as on the owner's side.
@@ -146,9 +181,16 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
                          apActor->GetActorValue(ActorValueInfo::kHealth), ActorState::LifeStateOf(first.State1));
         }
 
+        if (!cPlayerCopy)
+            Takeover::NoteReplayedIdle(apActor->formID, first.EventName.c_str());
+        // TEMPORARY: whether a dragon's copy does what the dragon did in its owner's game.
+        DragonActionDiag::Note(apActor, first.EventName.c_str(), pTarget, first.TargetEventName.c_str(), true, result != 0);
         // TEMPORARY: kept to show what state an NPC copy's graph was left in.
         if (!cPlayerCopy)
             Takeover::NoteReplay(apActor->formID, first.EventName.c_str(), result != 0);
+        // TEMPORARY (NpcHitDiag): whether an NPC copy near this player attacks here.
+        if (const PlayerCharacter* pPlayer = PlayerCharacter::Get(); !cPlayerCopy && pPlayer)
+            NpcHitDiag::NoteReplay(apActor->formID, first.EventName.c_str(), glm::distance(glm::vec3(apActor->position), glm::vec3(pPlayer->position)), result != 0);
 
         // TEMPORARY diagnostic for remote NPCs sliding while the game refuses most of their moveStart and turnStop replays.
         // For one refused replay per 10 s, it logs everything the refusal could depend on. Remove once understood.
@@ -237,6 +279,8 @@ void AnimationSystem::AddActionsForReplay(RemoteAnimationComponent& aAnimationCo
     aAnimationComponent.TimePoints.insert(aAnimationComponent.TimePoints.end(), acReplay.Actions.begin(),
                                           acReplay.Actions.end());
     aAnimationComponent.ReplayCount = acReplay.Actions.size();
+    for (const ActionEvent& cAction : acReplay.Actions)
+        aAnimationComponent.HistoryTick = std::max(aAnimationComponent.HistoryTick, cAction.Tick);
     aAnimationComponent.ResetAnimationGraphForReplay = acReplay.ResetAnimationGraph;
 
     TrimBacklog(aAnimationComponent, 0);
@@ -450,6 +494,14 @@ void AnimationSystem::SerializeMovement(World& aWorld, Actor* apActor, Reference
             }
         }
     }
+    else if (VRBodySync::WasHeldByThisPlayerWithin(apActor->formID, VRBodySync::cHeldPoseAfter))
+    {
+        // A living NPC in one of this player's HIGGS hands: its bones show the others what the hand does to it, an arm pulled or a head turned.
+        // They go on a moment after the hand lets go, while the body goes back to its animation.
+        VRPose pose{};
+        if (VRBodySync::CaptureHeldPose(apActor, pose))
+            aUpdate.UpdatedVRPose = pose;
+    }
 #endif
 }
 
@@ -462,6 +514,16 @@ void AnimationSystem::SerializeActions(RequestActionEvents& aMessage, LocalCompo
 
     if (latestAction)
         localComponent.CurrentAction = latestAction.MoveResult();
+
+    // The server takes a draw or a sheathe at its word, so what it was told is kept to be checked against the weapon later.
+    for (const ActionEvent& acAction : animationComponent.Actions)
+    {
+        if (const std::optional<bool> cDraws = WeaponDrawEvents::DrawsWeapon(acAction.EventName.c_str()))
+        {
+            localComponent.DrawnByLastAction = cDraws;
+            localComponent.LastDrawActionAt = std::chrono::steady_clock::now();
+        }
+    }
 
     aMessage.Actions[localComponent.Id] = std::move(animationComponent.Actions);
     animationComponent.Actions.clear();

@@ -6,6 +6,7 @@
 
 #include <Structs/Tints.h>
 #include <Structs/Factions.h>
+#include <Structs/QuestAliasKey.h>
 
 struct CharacterComponent
 {
@@ -92,6 +93,10 @@ struct CharacterComponent
     String SaveBuffer{};
     FormIdComponent BaseId{};
     FormIdComponent LeveledNpcPickId{};
+    //! The quest alias that made this temporary actor in the game that announced it, if one did.
+    QuestAliasKey QuestAlias{};
+    //! The player whose game announced it with that alias.
+    uint32_t QuestAliasMadeBy{};
     Tints FaceTints{};
     Factions FactionsContent{};
     uint16_t Flags{};

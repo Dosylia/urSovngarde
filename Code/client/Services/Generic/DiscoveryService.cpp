@@ -2,6 +2,7 @@
 #include <Helpers/PerfScope.h>
 
 #include <Services/DiscoveryService.h>
+#include <Services/TurningPieceService.h>
 #include <Games/TES.h>
 
 #include <Games/References.h>
@@ -20,6 +21,7 @@
 #include <Events/ConnectedEvent.h>
 #include <Events/ConnectionErrorEvent.h>
 
+#include <SaveLoad.h>
 #include <World.h>
 
 namespace
@@ -409,7 +411,9 @@ BSTEventResult DiscoveryService::OnEvent(const TESLoadGameEvent*, const EventDis
 {
     spdlog::info("Finished loading, triggering visit cell");
 
+    SaveLoad::NoteLoadFinished();
     m_world.GetCharacterService().OnGameLoaded();
+    m_world.ctx().at<TurningPieceService>().OnGameLoaded();
 
 #ifndef SKYRIMVR
     // A VR install always has more plugins (SKSE VR, the address library, ESL support).

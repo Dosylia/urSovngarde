@@ -1,7 +1,34 @@
 #include <Forms/TESObjectCELL.h>
 #include <TESObjectREFR.h>
 
+/**
+ * List the references of the cell whose base form is of one of some types.
+ *
+ * @param aFormTypes The types.
+ * @return The references.
+ */
 Vector<TESObjectREFR*> TESObjectCELL::GetRefsByFormTypes(const Vector<FormType>& aFormTypes) const noexcept
+{
+    Vector<TESObjectREFR*> references{};
+
+    for (TESObjectREFR* pRef : GetRefs())
+    {
+        for (FormType formType : aFormTypes)
+        {
+            if (pRef->baseForm->formType == formType)
+                references.push_back(pRef);
+        }
+    }
+
+    return references;
+}
+
+/**
+ * List every reference of the cell that has its base form.
+ *
+ * @return The references.
+ */
+Vector<TESObjectREFR*> TESObjectCELL::GetRefs() const noexcept
 {
     Vector<TESObjectREFR*> references{};
 
@@ -11,14 +38,9 @@ Vector<TESObjectREFR*> TESObjectCELL::GetRefsByFormTypes(const Vector<FormType>&
     for (uint32_t i = 0; i < refData.capacity; i++)
     {
         TESObjectREFR* pRef = refData.refArray[i].Get();
-        if (!pRef)
-            continue;
-
-        for (FormType formType : aFormTypes)
-        {
-            if (pRef->baseForm->formType == formType)
-                references.push_back(pRef);
-        }
+        // A reference being made or deleted can have no base yet.
+        if (pRef && pRef->baseForm)
+            references.push_back(pRef);
     }
 
     return references;

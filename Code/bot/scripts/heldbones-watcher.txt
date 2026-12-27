@@ -1,0 +1,44 @@
+# The half of the heldbones test whose game runs the NPC (see heldbones-actor.txt).
+log heldbones watcher
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+log waiting for the holder and the third player
+waitfor actors >= 3 60
+log bringing a living NPC of mine
+npc 3550C
+waitfor owned == 1 30
+wait 2
+npcmove 10 0 0
+log the other side holds him: his bones come here
+waitfor bonesago mynpc <= 300 40
+expect owned == 1
+log my own reports of him carry no bones: the server adds those of the hand for the third player
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+expect bonesago mynpc <= 300
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+log the hand lets go: the bones stop, he is still mine, and my reports go on
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+npcmove 10 0 0
+wait 1
+waitfor bonesago mynpc >= 1500 20
+expect owned == 1
+log done
+stop

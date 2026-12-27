@@ -31,17 +31,6 @@ glm::vec3 HeadSpace::Direction(const glm::vec3& acWorld) const noexcept
 }
 
 /**
- * Turn a position seen from the headset back into the game's world.
- *
- * @param acHead A position relative to the headset, in metres.
- * @return The same position in the game's world, in game units.
- */
-glm::vec3 HeadSpace::WorldPoint(const glm::vec3& acHead) const noexcept
-{
-    return Position + glm::transpose(ToHead) * glm::vec3(acHead.x, -acHead.z, acHead.y) * UnitsPerMetre;
-}
-
-/**
  * Turn a direction seen from the headset back into the game's world.
  *
  * @param acHead A direction relative to the headset.

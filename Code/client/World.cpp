@@ -13,8 +13,10 @@
 #include <Services/PapyrusService.h>
 #include <Services/DiscordService.h>
 #include <Services/ObjectService.h>
+#include <Services/TurningPieceService.h>
 #include <Services/DroppedItemService.h>
 #include <Services/QuestService.h>
+#include <Services/SceneService.h>
 #include <Services/ActorValueService.h>
 #include <Services/InventoryService.h>
 #include <Services/MagicService.h>
@@ -25,6 +27,7 @@
 #include <Services/CombatService.h>
 #include <Services/CharacterService.h>
 #include <Services/PresenceService.h>
+#include <Services/AuditService.h>
 #include <Games/Skyrim/Interface/IMenu.h>
 #include <Games/Skyrim/Interface/UI.h>
 #include <Services/WeatherService.h>
@@ -32,6 +35,8 @@
 #include <Services/VRConnectService.h>
 #include <Services/LauncherLinkService.h>
 #include <Services/SteamFriendsService.h>
+#include <Services/TradeAskService.h>
+#include <Services/TradeService.h>
 #include <Services/VoiceService.h>
 #include <Services/PlayerMarkerService.h>
 #include <Services/ReviveService.h>
@@ -59,9 +64,11 @@ World::World()
     ctx().emplace<PapyrusService>(m_dispatcher);
     ctx().emplace<DiscordService>(m_dispatcher);
     ctx().emplace<ObjectService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<TurningPieceService>(*this, m_dispatcher, m_transport);
     ctx().emplace<DroppedItemService>(*this, m_dispatcher, m_transport);
     ctx().emplace<CalendarService>(*this, m_dispatcher, m_transport);
     ctx().emplace<QuestService>(*this, m_dispatcher);
+    ctx().emplace<SceneService>(*this, m_dispatcher, m_transport);
     ctx().emplace<PartyService>(*this, m_dispatcher, m_transport);
     ctx().emplace<ActorValueService>(*this, m_dispatcher, m_transport);
     ctx().emplace<InventoryService>(*this, m_dispatcher, m_transport);
@@ -71,6 +78,7 @@ World::World()
     ctx().emplace<StringCacheService>(m_dispatcher);
     ctx().emplace<CombatService>(*this, m_transport, m_dispatcher);
     ctx().emplace<PresenceService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<AuditService>(*this, m_dispatcher, m_transport);
     ctx().emplace<WeatherService>(*this, m_transport, m_dispatcher);
     ctx().emplace<MapService>(*this, m_dispatcher, m_transport);
     ctx().emplace<VoiceService>(*this, m_dispatcher);
@@ -81,6 +89,8 @@ World::World()
     ctx().emplace<VRConnectService>(*this, m_dispatcher, m_transport);
     ctx().emplace<LauncherLinkService>(*this, m_dispatcher);
     ctx().emplace<SteamFriendsService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<TradeService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<TradeAskService>(*this, m_dispatcher);
 
     BehaviorVar::Get()->Init();
 }
@@ -161,14 +171,15 @@ void World::ReportPerformance(double aFrameMs, double aUpdateMs) noexcept
     const double averageMs = totalMs / frames;
 
     std::string hooks;
-    constexpr std::array<const char*, static_cast<size_t>(PerfCounter::kCount)> kNames{"VR pose", "inventory apply", "actor spawn", "equipment snapshot"};
+    constexpr std::array<const char*, static_cast<size_t>(PerfCounter::kCount)> kNames{"VR pose", "inventory apply", "actor spawn", "equipment snapshot", "audit"};
     auto& slots = PerfCounters::Get();
     for (size_t i = 0; i < slots.size(); ++i)
     {
         const uint64_t nanoseconds = slots[i].Nanoseconds.exchange(0);
         const uint32_t calls = slots[i].Calls.exchange(0);
+        const uint64_t longest = slots[i].LongestNanoseconds.exchange(0);
         if (calls)
-            hooks += fmt::format(", {} {:.2f} ms/frame ({} calls)", kNames[i], nanoseconds / 1e6 / frames, calls);
+            hooks += fmt::format(", {} {:.2f} ms/frame ({} calls, longest {:.1f} ms)", kNames[i], nanoseconds / 1e6 / frames, calls, longest / 1e6);
     }
 
     // The pause counter and open menus show whether a menu holds the world; a star marks a menu with the pause flag.

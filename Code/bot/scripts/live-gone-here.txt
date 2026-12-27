@@ -18,6 +18,8 @@ log DO god on
 log REQUIRE player in Tamriel
 
 log -- Lydia beside the player, no longer its teammate
+# In a save from before the main quest gives the player Lydia, she is switched off.
+log DO papyrus ObjectReference Enable A2C94 b:false
 log DO papyrus ObjectReference MoveTo A2C94 14 f:100 f:0 f:0 b:false
 log DO papyrus Actor SetPlayerTeammate A2C94 b:false b:false
 waitfor known ref:A2C94 40

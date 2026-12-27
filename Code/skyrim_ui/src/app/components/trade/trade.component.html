@@ -1,0 +1,215 @@
+<div class="trade" *ngIf="state$ | async as state">
+  <!-- The partner's name, with a stand-in for the middle of a sentence and one for its start. -->
+  <ng-container
+    *ngIf="{
+      name: (partnerName$ | async) || ('COMPONENT.TRADE.THE_OTHER_PLAYER' | transloco),
+      start: (partnerName$ | async) || ('COMPONENT.TRADE.THE_OTHER_PLAYER_START' | transloco)
+    } as who"
+  >
+    <div class="trade-head">
+      <h2 class="trade-title">{{ 'COMPONENT.TRADE.TITLE' | transloco: { name: who.name } }}</h2>
+      <button class="menu-button compact" (click)="cancel()">{{ 'COMPONENT.TRADE.CANCEL_TRADE' | transloco }}</button>
+    </div>
+
+    <div class="trade-body">
+      <nav class="trade-rail">
+        <button
+          *ngFor="let c of categories"
+          class="trade-cat"
+          [attr.aria-pressed]="category === c"
+          (click)="category = c"
+        >
+          {{ 'COMPONENT.TRADE.CATEGORY.' + c.toUpperCase() | transloco }}
+        </button>
+        <!-- The key to the marks: the panel draws no tooltips. -->
+        <ul class="trade-key">
+          <li *ngFor="let mark of markNames">
+            <fa-icon [icon]="markIcons[mark]"></fa-icon>{{ 'COMPONENT.TRADE.MARK.' + mark.toUpperCase() | transloco }}
+          </li>
+        </ul>
+      </nav>
+
+      <section class="trade-mine">
+        <label class="trade-search">
+          <fa-icon [icon]="icons.search"></fa-icon>
+          <input type="text" [(ngModel)]="search" [placeholder]="'COMPONENT.TRADE.SEARCH' | transloco" />
+        </label>
+        <div class="trade-cols" aria-hidden="true">
+          <span></span>
+          <span>{{ 'COMPONENT.TRADE.ITEM' | transloco }}</span>
+          <span class="trade-num">{{ 'COMPONENT.TRADE.VALUE' | transloco }}</span>
+          <span class="trade-num">{{ 'COMPONENT.TRADE.COUNT' | transloco }}</span>
+        </div>
+        <ul class="trade-list" *ngIf="visibleItems(state) as items">
+          <li *ngFor="let item of items; trackBy: trackItem">
+            <button
+              class="trade-row"
+              [class.picked]="picks.get(item.index)"
+              [attr.aria-pressed]="!!picks.get(item.index)"
+              (click)="pick(item)"
+            >
+              <span class="trade-tick"><fa-icon [icon]="icons.accept"></fa-icon></span>
+              <span class="trade-name">
+                <fa-icon *ngIf="item.gold" class="trade-coin" [icon]="icons.gold"></fa-icon>{{ item.name }}
+                <ng-container *ngTemplateOutlet="marks; context: { $implicit: item }"></ng-container>
+              </span>
+              <span class="trade-num">{{ item.value >= 0 ? (item.value | number) : '—' }}</span>
+              <span class="trade-num">
+                <ng-container *ngIf="item.count > 1 && picks.get(item.index) as picked">
+                  <b class="trade-picked">{{ picked | number }}</b>/</ng-container
+                >{{ item.count | number }}
+              </span>
+            </button>
+          </li>
+          <li *ngIf="!items.length" class="trade-empty">{{ 'COMPONENT.TRADE.NO_MATCH' | transloco }}</li>
+        </ul>
+      </section>
+
+      <div class="trade-deal">
+        <div class="trade-sides">
+          <section class="trade-side" [class.ready]="state.ownConfirmed">
+            <p class="trade-side-title">{{ 'COMPONENT.TRADE.YOUR_OFFER' | transloco }}</p>
+            <!-- A row matched to a listed stack is pressed like that stack's row; an entry the list no longer shows is read only. -->
+            <ul class="trade-list" *ngIf="given.length; else nothing">
+              <li *ngFor="let row of given; trackBy: trackGiven">
+                <button *ngIf="row.stack as stack; else readOnly" class="trade-item" (click)="pick(stack)">
+                  <ng-container *ngTemplateOutlet="givenRow; context: { $implicit: row.item }"></ng-container>
+                </button>
+                <ng-template #readOnly>
+                  <div class="trade-item">
+                    <ng-container *ngTemplateOutlet="givenRow; context: { $implicit: row.item }"></ng-container>
+                  </div>
+                </ng-template>
+              </li>
+            </ul>
+            <ng-container *ngTemplateOutlet="sideFoot; context: { items: state.own, accepted: state.ownConfirmed }"></ng-container>
+          </section>
+
+          <section class="trade-side" [class.ready]="state.partnerConfirmed">
+            <p class="trade-side-title">{{ 'COMPONENT.TRADE.THEIR_OFFER' | transloco: { name: who.start } }}</p>
+            <ul class="trade-list" *ngIf="state.partner.length; else nothing">
+              <li *ngFor="let item of state.partner">
+                <div class="trade-item" [class.new]="isNew(item)">
+                  <span class="trade-name">
+                    {{ item.name }}
+                    <ng-container *ngTemplateOutlet="marks; context: { $implicit: item }"></ng-container>
+                    <span class="trade-new" *ngIf="isNew(item)">{{ 'COMPONENT.TRADE.NEW' | transloco }}</span>
+                  </span>
+                  <span class="trade-num">{{ item.count | number }}</span>
+                </div>
+              </li>
+            </ul>
+            <ng-container
+              *ngTemplateOutlet="sideFoot; context: { items: state.partner, accepted: state.partnerConfirmed }"
+            ></ng-container>
+          </section>
+        </div>
+
+        <ng-container [ngSwitch]="acceptLook(state)">
+          <button
+            class="menu-button"
+            [class.trade-off]="acceptLook(state) === 'off'"
+            [class.trade-locked]="acceptLook(state) === 'locked'"
+            [class.primary]="acceptLook(state) === 'ready' || acceptLook(state) === 'partnerReady'"
+            [class.done]="acceptLook(state) === 'accepted'"
+            [disabled]="acceptLook(state) === 'off' || acceptLook(state) === 'locked'"
+            (click)="toggleAccept(state)"
+          >
+            <fa-icon class="menu-button-icon" [icon]="icons.accept"></fa-icon>
+            <span class="menu-button-text">
+              {{ (state.ownConfirmed ? 'COMPONENT.TRADE.UNACCEPT' : 'COMPONENT.TRADE.ACCEPT') | transloco }}
+              <span class="menu-button-sub" *ngSwitchCase="'off'">{{ 'COMPONENT.TRADE.ACCEPT_SUB.OFF' | transloco: { name: who.name } }}</span>
+              <span class="menu-button-sub" *ngSwitchCase="'locked'">{{ 'COMPONENT.TRADE.ACCEPT_SUB.LOCKED' | transloco }}</span>
+              <span class="menu-button-sub" *ngSwitchCase="'ready'">{{ 'COMPONENT.TRADE.ACCEPT_SUB.READY' | transloco: { name: who.name } }}</span>
+              <span class="menu-button-sub" *ngSwitchCase="'partnerReady'">{{ 'COMPONENT.TRADE.ACCEPT_SUB.PARTNER_READY' | transloco: { name: who.start } }}</span>
+              <span class="menu-button-sub" *ngSwitchCase="'accepted'">{{ 'COMPONENT.TRADE.ACCEPT_SUB.ACCEPTED' | transloco: { name: who.name } }}</span>
+            </span>
+            <!-- A new element at each lock, so the line drains from full again. -->
+            <ng-container *ngSwitchCase="'locked'">
+              <i class="trade-wait" *ngFor="let run of [lockRun]" aria-hidden="true"></i>
+            </ng-container>
+          </button>
+        </ng-container>
+      </div>
+    </div>
+
+    <div class="trade-cover" *ngIf="choosing">
+      <div class="trade-ask">
+        <h3 class="trade-ask-title">{{ 'COMPONENT.TRADE.HOW_MANY' | transloco }}</h3>
+        <p class="trade-what">
+          {{ choosing.name }}
+          <ng-container *ngFor="let mark of choosing.marks"> · {{ 'COMPONENT.TRADE.MARK.' + mark.toUpperCase() | transloco }}</ng-container>
+          <ng-container *ngIf="choosing.value >= 0"> · {{ 'COMPONENT.TRADE.VALUE' | transloco }} {{ choosing.value | number }}</ng-container>
+          · {{ 'COMPONENT.TRADE.WEIGHT' | transloco }} {{ choosing.weight | number: '1.0-1' }}
+          {{ 'COMPONENT.TRADE.EACH' | transloco }}
+        </p>
+        <p class="trade-count">
+          <b>{{ choosingCount | number }}</b> {{ 'COMPONENT.TRADE.OF' | transloco }} {{ choosing.count | number }}
+        </p>
+        <input
+          class="trade-slider"
+          type="range"
+          min="0"
+          [max]="choosing.count"
+          [ngModel]="choosingCount"
+          (ngModelChange)="setChoosingCount(+$event)"
+          [style.--fill]="choosingFill() + '%'"
+          [attr.aria-label]="'COMPONENT.TRADE.HOW_MANY' | transloco"
+        />
+        <div class="trade-steps">
+          <button class="menu-button compact centered" (click)="step(-10)">−10</button>
+          <button class="menu-button compact centered" (click)="step(-1)">−1</button>
+          <button class="menu-button compact centered" (click)="step(1)">+1</button>
+          <button class="menu-button compact centered" (click)="step(10)">+10</button>
+          <button class="menu-button compact centered" (click)="setChoosingCount(choosing.count)">
+            {{ 'COMPONENT.TRADE.ALL' | transloco }}
+          </button>
+        </div>
+        <div class="trade-actions">
+          <button class="menu-button compact" (click)="closeChoosing(false)">{{ 'COMPONENT.TRADE.CANCEL' | transloco }}</button>
+          <button class="menu-button compact primary" (click)="closeChoosing(true)">
+            {{ chooseLabelKey() | transloco: { count: (choosingCount | number) } }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="trade-cover" *ngIf="exchanging$ | async">
+      <p class="trade-busy" role="status"><span class="spinner"></span>{{ 'COMPONENT.TRADE.EXCHANGING' | transloco }}</p>
+    </div>
+  </ng-container>
+
+  <!-- A stack's marks as icons, each named for screen readers. -->
+  <ng-template #marks let-item>
+    <span class="trade-marks" *ngIf="item.marks.length">
+      <fa-icon
+        *ngFor="let mark of item.marks"
+        [icon]="markIcons[mark]"
+        [attr.aria-label]="'COMPONENT.TRADE.MARK.' + mark.toUpperCase() | transloco"
+      ></fa-icon>
+    </span>
+  </ng-template>
+
+  <!-- One row of "You give": the name, its marks and the offered count. -->
+  <ng-template #givenRow let-item>
+    <span class="trade-name">
+      {{ item.name }}
+      <ng-container *ngTemplateOutlet="marks; context: { $implicit: item }"></ng-container>
+    </span>
+    <span class="trade-num">{{ item.count | number }}</span>
+  </ng-template>
+
+  <!-- Under a side's list: its value and weight when it holds anything, then whether that side accepted. -->
+  <!-- A "+" after the value says some stacks' values are unknown; the diamond carries the meaning, not only the colour. -->
+  <ng-template #sideFoot let-items="items" let-accepted="accepted">
+    <p class="trade-total" *ngIf="items.length && totals(items) as sum">
+      <span>{{ 'COMPONENT.TRADE.VALUE' | transloco }} {{ sum.value | number }}{{ sum.partial ? '+' : '' }}</span>
+      <span>{{ 'COMPONENT.TRADE.WEIGHT' | transloco }} {{ sum.weight | number: '1.0-1' }}</span>
+    </p>
+    <p class="trade-status">{{ (accepted ? 'COMPONENT.TRADE.ACCEPTED' : 'COMPONENT.TRADE.NOT_YET') | transloco }}</p>
+  </ng-template>
+
+  <ng-template #nothing>
+    <p class="trade-empty">{{ 'COMPONENT.TRADE.NOTHING' | transloco }}</p>
+  </ng-template>
+</div>

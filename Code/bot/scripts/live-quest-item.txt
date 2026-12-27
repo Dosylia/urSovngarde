@@ -27,6 +27,10 @@ expect invchanges 44E12 >= 1
 wait 2
 
 # Back to the rig's start by Papyrus: the next script's bot finds no host indoors.
+# The object is taken for good: the save is loaded again, so the next script finds it loose and clones a player without it.
+log DO load last
+log DO waitfor inworld 90
+wait 10
 log -- back to the rig's start
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
 wait 30

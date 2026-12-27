@@ -49,7 +49,10 @@ void SleepVoteService::OnTimeSkipRequest(const PacketEvent<RequestTimeSkip>& acM
 {
     Player& player = *acMessage.pPlayer;
     const RequestTimeSkip& cRequest = acMessage.Packet;
-    const auto cConnectedIds = m_world.GetPlayerManager().ListIds();
+    // A watcher has no game whose clock could move: it never votes.
+    if (player.IsWatcher())
+        return;
+    const auto cConnectedIds = m_world.GetPlayerManager().ListPlayingIds();
 
     switch (cRequest.SkipStep)
     {
@@ -75,7 +78,7 @@ void SleepVoteService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
     if (!m_vote.IsOpen())
         return;
 
-    SettleVote(nullptr, NotifyTimeSkip::Change::kNone, m_world.GetPlayerManager().ListIds());
+    SettleVote(nullptr, NotifyTimeSkip::Change::kNone, m_world.GetPlayerManager().ListPlayingIds());
 }
 
 /**
@@ -93,7 +96,7 @@ void SleepVoteService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) noexcept
         return;
     }
 
-    const auto cConnectedIds = m_world.GetPlayerManager().ListIds(&cLeaving);
+    const auto cConnectedIds = m_world.GetPlayerManager().ListPlayingIds(&cLeaving);
     m_vote.Forget(cLeaving.GetId());
 
     spdlog::info("SleepVote: player {:X} '{}' left, {}/{} ready", cLeaving.GetId(), cLeaving.GetUsername().c_str(), m_vote.CountReady(cConnectedIds), cConnectedIds.size());
@@ -111,7 +114,7 @@ void SleepVoteService::OnUpdate(const UpdateEvent& acEvent) noexcept
         return;
 
     const uint64_t cNowMs = GameServer::Get()->GetTick();
-    const auto cConnectedIds = m_world.GetPlayerManager().ListIds();
+    const auto cConnectedIds = m_world.GetPlayerManager().ListPlayingIds();
     if (m_vote.GetStanding(cConnectedIds, cNowMs) == SleepVote::Standing::kTimedOut)
     {
         RunOutVote(cConnectedIds);

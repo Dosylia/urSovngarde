@@ -1,0 +1,30 @@
+# A dragon flying in a silent owner's game stays with it; landed, it goes to the other player. The owner's half.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Pair dragonquiet
+#
+# This side owns a dragon that says it is flying, then sends nothing for 24 s, as a paused game does.
+# The server calls an owner silent after 15 s and hands its actors to a player in range, but not a flying dragon.
+# Then the dragon lands and this side goes quiet again: now the other side gets it, which shows the hand-over still works.
+log dragonquiet actor
+waitfor connected 45
+collect spawn ownership party
+waitfor known other 40
+ownership accept
+log bringing a dragon, in the air
+npc A2C94 dragon
+waitfor owned == 1 30
+npcfly on
+wait 2
+log silent while it flies
+quiet 24
+log still ours after the silence
+expect owned == 1
+npcfly off
+wait 2
+log landed: silent again, the other player gets it
+quiet 24
+waitfor owned == 0 20
+expect owned == 0
+wait 3
+log done
+stop

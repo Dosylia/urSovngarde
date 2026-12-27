@@ -140,7 +140,8 @@ void PartyService::CreateParty(Player* const player) noexcept
         {
             for (Player* otherPlayer : m_world.GetPlayerManager())
             {
-                if (otherPlayer->GetId() != player->GetId())
+                // A watcher (the session recorder) is never put in a party: it would show in its list and count in its votes.
+                if (otherPlayer->GetId() != player->GetId() && !otherPlayer->IsWatcher())
                 {
                     party.Members.push_back(otherPlayer);
                     otherPlayer->GetParty().JoinedPartyId = partyId;
@@ -241,6 +242,11 @@ void PartyService::OnPartyValue(const PacketEvent<RequestPartyValue>& acPacket) 
             pMember->Send(notify);
 }
 
+/**
+ * Kick a member out of the sender's party, when the sender leads it.
+ *
+ * @param acPacket Who to kick.
+ */
 void PartyService::OnPartyKick(const PacketEvent<PartyKickRequest>& acPacket) noexcept
 {
     auto& message = acPacket.Packet;
@@ -259,7 +265,8 @@ void PartyService::OnPartyKick(const PacketEvent<PartyKickRequest>& acPacket) no
     if (inviterPartyComponent.JoinedPartyId) // Ensure not in party
     {
         Party& party = m_parties[*inviterPartyComponent.JoinedPartyId];
-        if (party.LeaderPlayerId == player->GetId())
+        // Only a member of the leader's own party can be kicked from it.
+        if (party.LeaderPlayerId == player->GetId() && pKick->GetParty().JoinedPartyId == inviterPartyComponent.JoinedPartyId)
         {
             spdlog::debug("[PartyService]: Kicking player {} from party", pKick->GetId());
             RemovePlayerFromParty(pKick);
@@ -286,7 +293,7 @@ void PartyService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
 
     GameServer::Get()->SendToPlayers(notify, acEvent.pPlayer);
 
-    if (m_parties.size() == 1 && GameServer::Get()->AllowsAutoPartyJoin())
+    if (m_parties.size() == 1 && GameServer::Get()->AllowsAutoPartyJoin() && !acEvent.pPlayer->IsWatcher())
     {
         for (Player* player : m_world.GetPlayerManager())
         {
@@ -308,7 +315,7 @@ void PartyService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
         
     }
 
-    if (m_parties.empty() && bAutoPartyCreate && !GameServer::Get()->IsPublicServer() && !IsPlayerInParty(acEvent.pPlayer))
+    if (m_parties.empty() && bAutoPartyCreate && !GameServer::Get()->IsPublicServer() && !IsPlayerInParty(acEvent.pPlayer) && !acEvent.pPlayer->IsWatcher())
     {
         spdlog::info("[PartyService]: No party on the server, creating one for {}", acEvent.pPlayer->GetId());
         CreateParty(acEvent.pPlayer);

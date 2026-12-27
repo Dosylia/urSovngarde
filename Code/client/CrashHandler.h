@@ -16,6 +16,11 @@ namespace FreezeWatchdog
 {
 void Beat() noexcept;
 void NoteLoadingScreen() noexcept;
+/**
+ * Have the watchdog's thread log where every thread is, how busy each was for a second, and how much the game read from disk meanwhile.
+ * Returns at once; the game runs on, each thread held only while the top of its stack is copied.
+ */
+void AskForThreads() noexcept;
 void Start() noexcept;
 } // namespace FreezeWatchdog
 

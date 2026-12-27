@@ -48,6 +48,7 @@
 #include <Messages/RequestActionEvents.h>
 #include <Messages/NotifyActionEvents.h>
 #include <MovementPacker.h>
+#include <WeaponDrawEvents.h>
 
 #include <Setting.h>
 namespace
@@ -95,6 +96,29 @@ bool IsLivingFollower(World& aWorld, const entt::entity aEntity) noexcept
     const auto* pOwner = aWorld.try_get<OwnerComponent>(aEntity);
     const auto* pCharacter = aWorld.try_get<CharacterComponent>(aEntity);
     return pOwner && pCharacter && !pCharacter->IsDead() && ConnectedFollowerPlayer(aWorld, *pOwner);
+}
+
+/**
+ * Forget the actions kept for an actor that went through a load door or was teleported.
+ * Its game draws it afresh there, standing: replayed on a copy, the old actions would put it back on the chair it left, with no chair there.
+ * The game that then takes the copy over has an NPC whose AI cannot move it, and the scenes it plays in never end.
+ *
+ * @param aWorld The server's world.
+ * @param aEntity The actor.
+ * @param acBefore The place it left.
+ * @param acNow The place it is in.
+ */
+void ForgetActionsOfPlaceLeft(World& aWorld, const entt::entity aEntity, const CellIdComponent& acBefore, const CellIdComponent& acNow) noexcept
+{
+    if (!acBefore.IsApartFrom(acNow))
+        return;
+
+    auto* pAnimation = aWorld.try_get<AnimationComponent>(aEntity);
+    if (!pAnimation || pAnimation->ActionsReplayCache.GetActions().empty())
+        return;
+
+    spdlog::info("Actor {:X} went to another place: the {} actions kept for its copies are forgotten", World::ToInteger(aEntity), pAnimation->ActionsReplayCache.GetActions().size());
+    pAnimation->ActionsReplayCache.Clear();
 }
 } // namespace
 
@@ -150,6 +174,9 @@ void CharacterService::Serialize(World& aRegistry, entt::entity aEntity, Charact
         apSpawnRequest->LeveledNpcPickId = characterComponent.LeveledNpcPickId.Id;
     }
 
+    apSpawnRequest->QuestAlias = characterComponent.QuestAlias;
+    apSpawnRequest->MadeByPlayerId = characterComponent.QuestAliasMadeBy;
+
     const auto* pMovementComponent = aRegistry.try_get<MovementComponent>(aEntity);
     if (pMovementComponent)
     {
@@ -172,11 +199,12 @@ void CharacterService::Serialize(World& aRegistry, entt::entity aEntity, Charact
 // The next owner is first a game that reports the actor loaded, then one whose range takes it in (PresenceService::NextOwners).
 // Silent means no movement snapshot for a while, as in a paused game; a silent player is never a candidate.
 // Two sweeps in a row are needed, so a player crossing a cell edge does not bounce actors back and forth.
-// Players' characters, summons and dead actors stay where they are.
+// Players' characters, summons and dead actors stay where they are, and so does a dragon flying in a silent owner's game.
 void CharacterService::HandOffAbandonedActors() const noexcept
 {
     static std::chrono::steady_clock::time_point s_nextSweep;
     static TiltedPhoques::Map<uint32_t, uint32_t> s_outOfRangeSweeps; // entity -> consecutive sweeps out of range
+    static TiltedPhoques::Set<uint32_t> s_heldFlyingDragons;           // dragons kept with a silent owner, logged once per hold
 
     const auto now = std::chrono::steady_clock::now();
     if (now < s_nextSweep)
@@ -203,6 +231,7 @@ void CharacterService::HandOffAbandonedActors() const noexcept
         if (!pOwner || playerCharacters.count(cId) || characterComponent.IsPlayerSummon() || characterComponent.IsDead())
         {
             s_outOfRangeSweeps.erase(cId);
+            s_heldFlyingDragons.erase(cId);
             continue;
         }
 
@@ -221,8 +250,21 @@ void CharacterService::HandOffAbandonedActors() const noexcept
         if (!ownerSilent && (cOwnerHasIt || pOwner->GetCellComponent().IsInRange(cellIdComponent, characterComponent.IsDragon())))
         {
             s_outOfRangeSweeps.erase(cId);
+            s_heldFlyingDragons.erase(cId);
             continue;
         }
+
+        // A dragon flying in a silent owner's game stays with it and hangs in the air for the others until that game runs again.
+        // Handed over, it would fall: flight is not carried to the new owner's game.
+        const auto* pMovement = m_world.try_get<MovementComponent>(entity);
+        if (ownerSilent && characterComponent.IsDragon() && pMovement && pMovement->Flying)
+        {
+            s_outOfRangeSweeps.erase(cId);
+            if (s_heldFlyingDragons.insert(cId).second)
+                spdlog::info("Handoff: dragon {:X} flying in silent player {:X}'s game stays theirs until they are back", cId, pOwner->GetConnectionId());
+            continue;
+        }
+        s_heldFlyingDragons.erase(cId);
 
         const auto cCandidates = presence.NextOwners(entity, ownerComponent, cellIdComponent, characterComponent.IsDragon(), now);
         Player* pCandidate = cCandidates.empty() || isSilent(cCandidates.front()) ? nullptr : cCandidates.front();
@@ -256,10 +298,10 @@ void CharacterService::OnUpdate(const UpdateEvent&) const noexcept
 {
     ProcessFactionsChanges();
     HandOffAbandonedActors();
-    ProcessPendingLeaderAssignments();
+    ProcessPendingLeaderClaims();
 }
 
-bool CharacterService::HoldUntilSettled(Player* apLeader, const entt::entity aEntity, const uint32_t aOwnershipEpoch, const OwnershipTransferReason aReason) const noexcept
+bool CharacterService::HoldUntilSettled(Player* apLeader, const entt::entity aEntity, const uint32_t aOwnershipEpoch) const noexcept
 {
     // Right after the leader's arrival (a load), its game is still bringing actors in.
     // Handed over at once, they go back and forth between the games, so the hand-over waits until the arrival is 10 s old.
@@ -268,19 +310,19 @@ bool CharacterService::HoldUntilSettled(Player* apLeader, const entt::entity aEn
     if (std::chrono::steady_clock::now() >= cReadyAt)
         return false;
 
-    m_pendingLeaderAssignments.push_back(PendingLeaderAssignment{apLeader->GetId(), aEntity, aOwnershipEpoch, cReadyAt, aReason});
-    spdlog::info("Ownership: {} of actor {:X} by player {:X} held back until 10 s after their arrival", GetOwnershipTransferReasonName(aReason), World::ToInteger(aEntity),
-                 apLeader->GetId());
+    m_pendingLeaderClaims.push_back(PendingLeaderClaim{apLeader->GetId(), aEntity, aOwnershipEpoch, cReadyAt});
+    spdlog::info("Ownership: {} of actor {:X} by player {:X} held back until 10 s after their arrival", GetOwnershipTransferReasonName(OwnershipTransferReason::LeaderClaim),
+                 World::ToInteger(aEntity), apLeader->GetId());
     return true;
 }
 
-void CharacterService::ProcessPendingLeaderAssignments() const noexcept
+void CharacterService::ProcessPendingLeaderClaims() const noexcept
 {
-    if (m_pendingLeaderAssignments.empty())
+    if (m_pendingLeaderClaims.empty())
         return;
 
     const auto cNow = std::chrono::steady_clock::now();
-    for (auto it = m_pendingLeaderAssignments.begin(); it != m_pendingLeaderAssignments.end();)
+    for (auto it = m_pendingLeaderClaims.begin(); it != m_pendingLeaderClaims.end();)
     {
         if (cNow < it->ReadyAt)
         {
@@ -288,8 +330,8 @@ void CharacterService::ProcessPendingLeaderAssignments() const noexcept
             continue;
         }
 
-        const PendingLeaderAssignment cPending = *it;
-        it = m_pendingLeaderAssignments.erase(it);
+        const PendingLeaderClaim cPending = *it;
+        it = m_pendingLeaderClaims.erase(it);
 
         Player* const pPlayer = m_world.GetPlayerManager().GetById(cPending.PlayerId);
         if (!pPlayer || !m_world.valid(cPending.Entity))
@@ -298,8 +340,8 @@ void CharacterService::ProcessPendingLeaderAssignments() const noexcept
         // What is held back here is never a grab, so an NPC that died in the wait stays with its owner.
         if (const auto* pCharacter = m_world.try_get<CharacterComponent>(cPending.Entity); pCharacter && pCharacter->IsDead())
             continue;
-        if (CanClaimOwnership(pPlayer, cPending.Entity, cPending.OwnershipEpoch, cPending.Reason))
-            TransferOwnership(pPlayer, cPending.Entity, cPending.Reason);
+        if (CanClaimOwnership(pPlayer, cPending.Entity, cPending.OwnershipEpoch, OwnershipTransferReason::LeaderClaim))
+            TransferOwnership(pPlayer, cPending.Entity, OwnershipTransferReason::LeaderClaim);
     }
 }
 
@@ -426,7 +468,6 @@ void CharacterService::OnAssignCharacterRequest(const PacketEvent<AssignCharacte
             const bool cOwnFollower = ConnectedFollowerPlayer(m_world, ownerComponent) == acMessage.pPlayer->GetId();
 
             const bool isOwner = ownerComponent.GetOwner() == acMessage.pPlayer;
-            const bool transferToLeader = !isOwner && !cOwnFollower && CanClaimOwnership(acMessage.pPlayer, *itor, ownerComponent.OwnershipEpoch, OwnershipTransferReason::LeaderAssignment);
 
             if (!characterComponent.LeveledNpcPickId && message.LeveledNpcPickId != GameId{})
             {
@@ -447,10 +488,9 @@ void CharacterService::OnAssignCharacterRequest(const PacketEvent<AssignCharacte
             response.BaseId = characterComponent.BaseId.Id;
             acMessage.pPlayer->Send(response);
 
+            // A party leader gets another player's NPC as a copy too, and its game asks for the ones it can take over (its RunLeaderClaims).
+            // Handed over here for being announced, riders lost their seats and their cart stopped: the server cannot see that an NPC rides.
             // The assignment response establishes a remote component before the grant arrives.
-            if (transferToLeader && !HoldUntilSettled(acMessage.pPlayer, *itor, ownerComponent.OwnershipEpoch, OwnershipTransferReason::LeaderAssignment))
-                TransferOwnership(acMessage.pPlayer, *itor, OwnershipTransferReason::LeaderAssignment);
-
             const bool cMoved = cOwnFollower && GiveFollowerToPlayer(acMessage.pPlayer, *itor, cFollowerBefore);
             if (cMoved || ownerComponent.FollowerOfPlayerId != cFollowerBefore)
                 ResendToViewers(*itor);
@@ -509,7 +549,7 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
     if (message.Reason == OwnershipReleaseReason::Deleted && !m_world.all_of<FormIdComponent>(cEntity))
     {
         spdlog::info("Removing actor {:X}: player {:X}'s game, which ran it, deleted it", message.ServerId, acMessage.pPlayer->GetId());
-        m_world.GetDispatcher().trigger(CharacterRemoveEvent(message.ServerId));
+        m_world.GetDispatcher().trigger(CharacterRemoveEvent(message.ServerId, true));
         return;
     }
 
@@ -530,9 +570,11 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
         }
 
         auto& cellIdComponent = view.get<CellIdComponent>(*it);
+        const CellIdComponent cPlaceLeft = cellIdComponent;
         cellIdComponent.WorldSpaceId = message.WorldSpaceId;
         cellIdComponent.Cell = message.CellId;
         cellIdComponent.CenterCoords = GridCellCoords::CalculateGridCellCoords(message.Position);
+        ForgetActionsOfPlaceLeft(m_world, cEntity, cPlaceLeft, cellIdComponent);
 
         auto& movementComponent = view.get<MovementComponent>(*it);
         movementComponent.Position = message.Position;
@@ -569,6 +611,7 @@ void CharacterService::OnCharacterRemoveEvent(const CharacterRemoveEvent& acEven
     NotifyRemoveCharacter response;
     response.ServerId = acEvent.ServerId;
     response.Gone = true;
+    response.DeletedByOwner = acEvent.DeletedByOwner;
 
     for (auto pPlayer : m_world.GetPlayerManager())
         pPlayer->Send(response);
@@ -599,14 +642,22 @@ void CharacterService::OnOwnershipClaimRequest(const PacketEvent<RequestOwnershi
         return;
     }
 
+    // A living NPC in a player's hand goes at once to that player's game, leader or not, so that its bones come from the hand that moves it.
+    if (message.Held)
+    {
+        if (CanClaimOwnership(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch, OwnershipTransferReason::HeldInHand))
+            TransferOwnership(acMessage.pPlayer, cEntity, OwnershipTransferReason::HeldInHand);
+        return;
+    }
+
     if (!CanClaimOwnership(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch, OwnershipTransferReason::LeaderClaim))
         return;
 
-    // The leader's game claims each NPC it loads, so after its arrival the claim waits like an assignment.
+    // The leader's game claims each NPC it loads, so after its arrival the claim waits.
     // A dead body to drag goes at once.
     const auto* pCharacter = m_world.try_get<CharacterComponent>(cEntity);
     const bool cLivingNpc = pCharacter && !pCharacter->IsDead();
-    if (cLivingNpc && HoldUntilSettled(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch, OwnershipTransferReason::LeaderClaim))
+    if (cLivingNpc && HoldUntilSettled(acMessage.pPlayer, cEntity, message.ExpectedOwnershipEpoch))
         return;
     TransferOwnership(acMessage.pPlayer, cEntity, OwnershipTransferReason::LeaderClaim);
 }
@@ -744,6 +795,45 @@ void CharacterService::OnCharacterSpawned(const CharacterSpawnedEvent& acEvent) 
     GameServer::Get()->GetWorld().GetScriptService().HandleCharacterSpawn(acEvent.Entity);
 }
 
+/**
+ * Take the bones of a living NPC from the game whose player holds it, when another game runs it, and pass them to that game.
+ * An NPC that would lose by changing games stays with its owner while it is held, as one that sits would lose its seat.
+ * Only its bones are taken: where it stands and what it does stay its owner's.
+ * The other players get them with its owner's next report (OnReferencesMoveRequest).
+ *
+ * @param apHolder The player who sent them.
+ * @param aEntity The NPC; anything else, or one out of the holder's range, is ignored.
+ * @param aTick The moment they are of.
+ * @param acUpdate The holder's report of the NPC.
+ */
+void CharacterService::RelayHeldBones(Player* apHolder, const entt::entity aEntity, const uint64_t aTick, const ReferenceUpdate& acUpdate) const noexcept
+{
+    const VRPose& pose = acUpdate.UpdatedVRPose;
+    if (!pose.HasData || pose.NoBones || pose.HasRootPosition)
+        return;
+
+    const auto view = m_world.view<OwnerComponent, CharacterComponent, CellIdComponent>();
+    const auto it = view.find(aEntity);
+    if (it == view.end())
+        return;
+    const auto& character = view.get<CharacterComponent>(*it);
+    Player* const pOwner = view.get<OwnerComponent>(*it).GetOwner();
+    if (!pOwner || pOwner == apHolder || character.IsPlayer() || character.IsDead() || !view.get<CellIdComponent>(*it).IsInRange(apHolder->GetCellComponent(), false))
+        return;
+
+    // With two players' hands on it, the first one's bones are kept until that hand lets go.
+    const auto cNow = std::chrono::steady_clock::now();
+    if (const auto* pHeld = m_world.try_get<HeldBonesComponent>(aEntity); pHeld && pHeld->IsFresh(cNow) && (pHeld->HolderId != apHolder->GetId() || pHeld->Tick >= aTick))
+        return;
+    m_world.emplace_or_replace<HeldBonesComponent>(aEntity, HeldBonesComponent{apHolder->GetId(), aTick, cNow, pose});
+
+    // Whole, with where the holder's game shows it: the owner's game may not know yet that it was given the NPC, and then takes this for a report of its copy.
+    ServerReferencesMoveRequest message;
+    message.Tick = aTick;
+    message.Updates[World::ToInteger(aEntity)] = acUpdate;
+    pOwner->Send(message, TiltedPhoques::kUnreliableNoNagle);
+}
+
 void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReferencesMoveRequest>& acMessage) const noexcept
 {
     OwnerView<AnimationComponent, MovementComponent, CellIdComponent> view(m_world, acMessage.GetSender());
@@ -766,7 +856,8 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         auto itor = view.find(entity);
         if (itor == std::end(view))
         {
-            spdlog::debug("{:x} requested move of {:x} but does not exist", acMessage.pPlayer->GetConnectionId(), World::ToInteger(entity));
+            // Not the sender's: only the bones of an NPC in its player's hand are taken.
+            RelayHeldBones(acMessage.pPlayer, entity, message.Tick, entry.second);
             continue;
         }
 
@@ -807,12 +898,28 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         // A move that brings it back sends it to them again.
         // Players' characters are handled by their own cell changes.
         if (cCellChanged && !cIsPlayer && cCharacter != characterView.end())
+        {
+            // Before it is sent to the players of its new place, with the actions kept for it.
+            ForgetActionsOfPlaceLeft(m_world, entity, cCellBefore, cellIdComponent);
             UpdateViewsAfterMove(acMessage.pPlayer, entity, cCellBefore, cellIdComponent, cIsDragon);
+        }
 
         ReferenceUpdate relayed;
         relayed.UpdatedMovement = movement;
         relayed.UpdatedVRPose = update.UpdatedVRPose;
         const size_t cEntryBits = Packer::EntryBits(s_scratch, entry.first, relayed);
+
+        // An NPC in the hand of a player whose game does not run it: the others get that hand's bones with its owner's report.
+        // The holder does not, as the hand itself moves the NPC there.
+        const auto* pHeld = update.UpdatedVRPose.HasData ? nullptr : m_world.try_get<HeldBonesComponent>(entity);
+        std::optional<ReferenceUpdate> bent;
+        size_t bentBits = 0;
+        if (pHeld && pHeld->IsFresh(std::chrono::steady_clock::now()))
+        {
+            bent = relayed;
+            bent->UpdatedVRPose = pHeld->Pose;
+            bentBits = Packer::EntryBits(s_scratch, entry.first, *bent);
+        }
 
         for (Player* pPlayer : m_world.GetPlayerManager())
         {
@@ -824,7 +931,8 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
             if (!pPacker)
                 pPacker = std::make_unique<Packer>(message.Tick, s_scratch);
             ServerReferencesMoveRequest full;
-            if (pPacker->Add(entry.first, relayed, cEntryBits, full))
+            const bool cBent = bent && pPlayer->GetId() != pHeld->HolderId;
+            if (pPacker->Add(entry.first, cBent ? *bent : relayed, cBent ? bentBits : cEntryBits, full))
                 pPlayer->Send(full, TiltedPhoques::kUnreliable);
         }
     }
@@ -834,8 +942,18 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         it->first->Send(it.value()->Current(), TiltedPhoques::kUnreliableNoNagle);
 }
 
+/**
+ * Keep a character's actions as its owner sent them, but for those a script cancels: the current one, and the history a player who comes into range later is sent.
+ * A draw or a sheathe also sets its weapon state at once: its owner's game tells it only twice a second, and a copy made in between would come with the old one.
+ *
+ * @param aEntity The character.
+ * @param aAnimationComponent Its animation component.
+ * @param acActions The actions.
+ * @return The actions kept.
+ */
 Vector<ActionEvent> CharacterService::KeepActions(const entt::entity aEntity, AnimationComponent& aAnimationComponent, const Vector<ActionEvent>& acActions) const noexcept
 {
+    auto* pCharacter = m_world.try_get<CharacterComponent>(aEntity);
     Vector<ActionEvent> kept;
     for (const auto& action : acActions)
     {
@@ -845,6 +963,8 @@ Vector<ActionEvent> CharacterService::KeepActions(const entt::entity aEntity, An
 
         aAnimationComponent.CurrentAction = action;
         kept.push_back(action);
+        if (const std::optional<bool> cDraws = WeaponDrawEvents::DrawsWeapon(action.EventName); cDraws && pCharacter)
+            pCharacter->SetWeaponDrawn(*cDraws);
     }
 
     // A player who comes into range later is sent these, so the actor starts in the right state.
@@ -1172,6 +1292,12 @@ void CharacterService::CreateCharacter(const PacketEvent<AssignCharacterRequest>
     characterComponent.SetDragon(message.IsDragon);
     characterComponent.SetMount(message.IsMount);
     characterComponent.SetPlayerSummon(message.IsPlayerSummon);
+    // Only a temporary actor: a placed reference is one and the same in every game already.
+    if (isTemporary && message.QuestAlias.IsSet())
+    {
+        characterComponent.QuestAlias = message.QuestAlias;
+        characterComponent.QuestAliasMadeBy = acMessage.pPlayer->GetId();
+    }
 
     // Known before anyone else is sent the character, so no other game ever shows her on its own reference.
     if (!isCustom && message.IsFollower && !message.CurrentActorData.IsDead)
@@ -1273,8 +1399,6 @@ const char* CharacterService::GetOwnershipTransferReasonName(const OwnershipTran
 {
     switch (aReason)
     {
-    case OwnershipTransferReason::LeaderAssignment:
-        return "party leader assignment";
     case OwnershipTransferReason::LeaderClaim:
         return "party leader claim";
     case OwnershipTransferReason::Mount:
@@ -1285,6 +1409,8 @@ const char* CharacterService::GetOwnershipTransferReasonName(const OwnershipTran
         return "owner became unavailable";
     case OwnershipTransferReason::KillingBlow:
         return "killing blow on a protected NPC";
+    case OwnershipTransferReason::HeldInHand:
+        return "claim of an NPC in a player's hand";
     }
 
     return "unknown reason";
@@ -1354,14 +1480,17 @@ bool CharacterService::CanClaimOwnership(Player* apPlayer, const entt::entity aE
 
     // A dead body goes to whoever grabs it, party or not, since only the owner sends its bones.
     // The epoch check above settles two players grabbing at once.
-    // A game that only registers it gets a copy: taking it would make that game's corpse the truth for everyone.
-    const bool cDeadBody = characterComponent.IsDead();
-    if (cDeadBody)
-        return aReason == OwnershipTransferReason::LeaderAssignment ? reject("a dead body changes hands only when it is grabbed") : true;
+    if (characterComponent.IsDead())
+        return true;
+
+    // A living NPC in a player's hand goes to that player's game, party or not, as a body does.
+    // The epoch check above settles two hands taking it at once.
+    if (aReason == OwnershipTransferReason::HeldInHand)
+        return true;
 
     auto& partyService = m_world.GetPartyService();
-    if (!partyService.IsPlayerInParty(apPlayer) || (!cDeadBody && !aFollower && !partyService.IsPlayerLeader(apPlayer)))
-        return reject(cDeadBody || aFollower ? "the player is not in a party" : "the player is not the party leader");
+    if (!partyService.IsPlayerInParty(apPlayer) || (!aFollower && !partyService.IsPlayerLeader(apPlayer)))
+        return reject(aFollower ? "the player is not in a party" : "the player is not the party leader");
 
     PartyService::Party* const pParty = partyService.GetPlayerParty(apPlayer);
     if (!pParty || std::find(pParty->Members.begin(), pParty->Members.end(), pCurrentOwner) == pParty->Members.end())
@@ -1451,7 +1580,7 @@ void CharacterService::TransferToNextOwner(const entt::entity aEntity, const Own
     {
         bool seen = false;
         for (Player* pPlayer : m_world.GetPlayerManager())
-            seen = seen || (pPlayer != pOwner && pPlayer->GetCellComponent().IsInRange(cellIdComponent, characterComponent.IsDragon()));
+            seen = seen || (pPlayer != pOwner && !pPlayer->IsWatcher() && pPlayer->GetCellComponent().IsInRange(cellIdComponent, characterComponent.IsDragon()));
         if (aReason == OwnershipTransferReason::Relinquish && seen)
         {
             spdlog::info("Follower: actor {:X} left behind by player {:X}; stays theirs and stands where she is", World::ToInteger(aEntity), pOwner->GetId());

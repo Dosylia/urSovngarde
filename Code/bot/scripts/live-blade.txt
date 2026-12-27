@@ -1,6 +1,9 @@
 # The blade stop (VR_TODO, "How your equipped sword meets his: (1)"): the player's EQUIPPED sword, moved by a scripted
 # controller swing (DevBench vrTrackedSet, "DO swing"), sweeps across the copy's drawn sword.
 #
+# The hand targets here are places a real arm cannot reach, so the copy's hands are not where the owner has them.
+# referee allows: hands
+#
 #   python Tools\VR\live-check.py live-blade
 #
 # Step 1 (2026-10-10): the swing reaches the copy's blade and the game sees it ("Clash: our right ... met the ... weapon").

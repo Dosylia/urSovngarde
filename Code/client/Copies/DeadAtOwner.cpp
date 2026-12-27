@@ -4,6 +4,7 @@
 
 #include <Components.h>
 #include <Actor.h>
+#include <Copies/FrameStartKills.h>
 #include <Games/ActorExtension.h>
 
 namespace DeadAtOwner
@@ -24,6 +25,7 @@ void Set(RemoteComponent& aRemote, Actor* apActor, const bool aDead) noexcept
 
 /**
  * Record the owner's word on a copy's actor alone: one found after its RemoteComponent was set, or made again by the game.
+ * Word that it lives calls off a kill still to be carried out here (FrameStartKills).
  *
  * @param apActor The copy, or null.
  * @param aDead Whether the owner's game has said the actor is dead.
@@ -32,7 +34,11 @@ void SetOnActor(Actor* apActor, const bool aDead) noexcept
 {
     if (!apActor)
         return;
-    if (ActorExtension* pExtension = apActor->GetExtension())
-        pExtension->DeadAtOwner = aDead;
+    ActorExtension* pExtension = apActor->GetExtension();
+    if (!pExtension)
+        return;
+    pExtension->DeadAtOwner = aDead;
+    if (!aDead)
+        FrameStartKills::CallOff(apActor);
 }
 } // namespace DeadAtOwner

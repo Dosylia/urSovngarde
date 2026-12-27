@@ -126,7 +126,8 @@ void MagicService::OnSpellCastEvent(const SpellCastEvent& acEvent) const noexcep
     if (!m_transport.IsConnected())
         return;
 
-    if (!acEvent.pCaster->pCasterActor || !acEvent.pCaster->pCasterActor->GetNiNode())
+    Actor* pCaster = Cast<Actor>(TESForm::GetById(acEvent.CasterFormID));
+    if (!pCaster || !pCaster->GetNiNode())
     {
         spdlog::warn("Spell cast event has no actor or actor is not loaded");
         return;
@@ -178,10 +179,8 @@ void MagicService::OnSpellCastEvent(const SpellCastEvent& acEvent) const noexcep
         }
     }
 
-    uint32_t formId = acEvent.pCaster->pCasterActor->formID;
-
     auto view = m_world.view<FormIdComponent, LocalComponent>();
-    const auto cCasterEntity = Utils::FindById<FormIdComponent>(view, formId);
+    const auto cCasterEntity = Utils::FindById<FormIdComponent>(view, acEvent.CasterFormID);
 
     if (!cCasterEntity)
         return;
@@ -191,8 +190,8 @@ void MagicService::OnSpellCastEvent(const SpellCastEvent& acEvent) const noexcep
     SpellCastRequest request{};
 
     request.CasterId = localComponent.Id;
-    request.CastingSource = acEvent.pCaster->GetCastingSource();
-    request.IsDualCasting = acEvent.pCaster->GetIsDualCasting();
+    request.CastingSource = acEvent.CastingSource;
+    request.IsDualCasting = acEvent.IsDualCasting;
 
     if (!m_world.GetModSystem().GetServerModId(acEvent.SpellId, request.SpellFormId))
     {
@@ -795,7 +794,7 @@ void MagicService::UpdateRevealOtherPlayersEffect(bool aForceTrigger) noexcept
 
     // While a menu pauses the game (on VR the headset's menu, where the button was pressed), the glow would run out unseen.
     // The 10 s start once the game runs again.
-    if (const UI* pUI = UI::Get(); pUI && pUI->numPausesGame > 0)
+    if (UI::IsGamePaused())
     {
         revealStartTimePoint = now;
         lastSendTimePoint = {};

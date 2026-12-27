@@ -20,6 +20,258 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
+- [ ] **The sync audit, step 1: each game reports what it shows, the server says where two players' games differ. Built, rig-tested, in play once (2026-12-25). A protocol change: every client and server update together.**
+  Each game sends a general report every 2 s (`RequestAuditReport`): its NPCs' cells, its hour, its weather, and events with their moments; what each kind means is in `common/AuditKinds.h`, outside the protocol, so later kinds need no protocol change.
+  The server compares each kind on its own watch (`AuditLedger`), matches events across games (`AuditEvents`), and checks by itself which NPCs each game should show and doubles of one NPC (`AuditService`).
+  Life, place and health from the presence report moved onto the same book, each on its own watch; the old `Drift:` lines are now `Audit:` lines.
+  It logs `Audit: differs` / `agrees again` / `still differed` / `missed`, a line per kind each minute, each game's report delay, and the session's totals when the last player leaves.
+  The server's log level from STServer.ini now takes effect (it was set before the file was read); a mistyped level keeps info.
+  Unit tests `[audit]` (ledger, events, rules, wire). Rig: `live-audit-time` (the bot plants 3 a.m., named in its game only), `live-audit-probe` (a test event the player's game never saw, named missed), `live-audit-quiet` (90 s, 30 hours compared, nothing opened); two games: `two-games-bugs.py audit` (the second game hides its copy: named missing there within 15 s).
+  Reports reach the server 4 to 36 ms after their moment on the rig (one PC); between two PCs, the minute lines will say.
+  Play check: play a session as usual, then read the report; check that what it calls different is what you saw.
+- [ ] **The sync audit, step 2: what each NPC shows, read in each game from its body. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Each game reads, for every NPC it runs fully (near its player), from the nodes its graph drew (`Audit/ShownBody`): how far the feet swing against the pelvis in the pelvis's own frame over 2 s (walking 25 and up, standing 8 and less), how high the pelvis is over the feet (standing, sitting, lying), the horse right under the pelvis at a rider's height (one standing on the saddle reads as on no horse), what hangs in the hand and shield nodes and the sheaths, its knock state, and the armour it is said to wear (a fingerprint of which pieces, the dead too).
+  The server compares each with the owner's game at the same mark, each kind on its own watch. Hostility was tried and dropped: one game asked about a player's copy, the other about the real player.
+  Unit tests `[audit]` (`audit_npcs.cpp`). Two games, `two-games-bugs.py audit-npcs` (a placed bandit): legs, posture, horse, knock and armour agreed through the quiet minute; the copy pushed down is named; its walk started on the spot often does not take, and the test then says it was not run; a copy's armour and weapon cannot be planted, as the mod puts its gear back.
+  Play check: as for step 1; the report names what NPCs showed differently.
+- [ ] **The sync audit, step 3: a fight's attacks, hits, projectiles and deaths, seen in each game and matched across them. Built, rig-tested in part, in play once (2026-12-25). Same protocol as step 1.**
+  An attack, block, bash, recoil or stagger is noted by its owner's game with its moment, and by each copy as it plays, refuses or cannot play it (`Audit/FightAudit`); the server pairs them by the owner's moment and says which game refused or missed it, and how late the copies played it.
+  A hit is noted by every game that saw the contact; the server expects it in the game that decides it (the player's when an NPC hits a player, the hitter's when a player hits an NPC, the victim's owner's otherwise; between players none, as a blade and an arrow are decided in different games) and names a hit that game never saw (`AuditHits`).
+  A projectile is noted at its launch and at each replay (launched, refused, or not shown there); each game notes an NPC's death when it falls there.
+  Copies replaying their owner's last actions as they arrive, games out of the range actions are sent to, and events a game had to drop are kept out of the misses.
+  An action a VR player's copy refuses is not counted: the copy is posed by its owner's headset and hands, not by its animations.
+  Two games, a bandit fighting both players (`two-games-bugs.py audit-fights`), second run: 48 attacks matched, copies playing them 61 ms after their owner on average (72 at most); every one of 11 hits reached the game that decides it; the bandit's death seen in both games.
+  The first run's "hits the deciding game missed" came from the test itself: its players were in god mode, so their own game never ran the blow (the test now gives health instead).
+  Play check: a fight together; the report names attacks the other player's game would not show and hits that never reached the game that decides them.
+- [ ] **The sync audit, where spells and arrows land: the first impact of each projectile in its shooter's game and in each replay. Built, rig-tested in part, in play once (2026-12-25). VR only. Same protocol as step 1.**
+  The base `Projectile::AddImpact` is hooked on VR (checked against its first bytes at start-up, left alone otherwise); every projectile kind's impact ends in it.
+  Each game remembers the projectiles it launched or replayed and notes the first impact: the point, the actor hit, the collision layer (`Audit/ImpactAudit`).
+  One shot is known in every game by its shooter and the exact point it left from, as the replay launches from the point the shooter's game sent.
+  The server compares each game's impact with the shooter's game's: within half a metre on the same actor agrees; it logs how far apart they were, and a shot a copy launched by itself (its owner never fired it).
+  Flat games have no hook: they are not expected to report impacts, and a flat shooter's shots are not compared.
+  Unit tests `[audit]` (`audit_impacts.cpp`). Two games (`two-games-bugs.py audit-impacts`, the bandit to one side, no player in a line of fire): three runs, 9 impacts each (6 Firebolts, 3 from each player, and 3 arrows), all matched, 2 to 8 cm apart on average, 19 cm at most.
+  No difference can be planted on the rig: a copy moved or switched off in one game is put back where its owner has it before the bolt arrives (both hit it 1 to 3 cm apart). The differing side is covered by the unit tests only.
+  In play 2026-12-25 evening: of 385 shots, 191 impacts were called missed. Nearly all were spells a mod makes at run time, about 160 of them, which the other game cannot launch ("Spells made at run time stay unseen" below), and a few were shots fired on a pause.
+  Now a game that cannot launch a shot says so, with why: such a shot is no longer called missed, and a spell the other game lacks is named once a session (`no such form`). The spells themselves are still not seen there.
+  Play check: a fight with spells and bows; the report gives how far apart they landed and names the ones that hit something else.
+- [ ] **The sync audit, step 5: doors, locks, containers, objects used, and the civil war, in each game. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Each game reports the doors (open or shut; not load doors, not moving, not one its own script moved while it does not lead), the locks (level only when locked) and the container contents (quest items left out, only once its game made them) of the cell its player is in, as the mod syncs only that cell's objects; and who holds each hold and the war objectives, while its war quest runs.
+  The server compares a party member's game with the leader's for what both show, a little slower than other kinds (3 reports to open); a member ahead in the war is on purpose, and so are its holds then.
+  A use of an object is noted by the user's game and by each game replaying it (done, refused, not shown); the games reporting the object are expected to see it.
+  Unit tests `[audit]` (`audit_world.cpp`). Two games (`two-games-bugs.py audit-world`, both players through Mistwatch's door into the fort): 90 door and 210 lock comparisons alike, a jail door opened in the first game seen in the second 7 ms later, 270 hold and 660 objective comparisons alike, the hold the second game alone gave another owner named.
+  Play check: a session together; the report names doors, locks and chests that differ, uses one game missed, and the war where it differs.
+  Also which references the leader's scripts switch for the party are switched off in the player's cell, and the items lying there (placed ones and drops the server shares; no light sources, no quest items; stacks added up).
+  Two games, the same test (2026-12-25): 30 comparisons a minute of each; the chest the second game alone switched off was named, and agreed again once switched back on.
+- [ ] **A chest holds different gold in the two games (found by the audit, 2026-12-24, rig). Fixed, not in play.**
+  Mistwatch02's container 4496A: 84 gold in the first game, 70 in the second, the other two items alike, after both players entered (the rig's two games load different saves).
+  The mod gives a player entering a cell the server's contents (`OnAssignObjectsResponse`); why the gold stayed different is not known yet.
+  Seen again on 2026-12-25, both runs alike: as the first game enters, its log says `Announcing this cell again`, then `RemoveAllItems: 4496A still held items after its removals ran out; what is left stays`.
+  A cell announced twice gets its own list back from the server, so every container there is emptied and filled again; this one is not emptied fully, and what stays is added on top (70 + 14 gold). One player alone can meet it.
+  Ruled out by reading the code: loot tables rolled again (`AddOrRemoveItem` and `RemoveAllItems` both leave the base container's leveled lists alone).
+  Cause (rig, 2026-12-25): when all the items of an extra list are taken out, the game can leave that list on the item, counting below zero (50 coins taken, a list counting -50). The next emptying took it for one coin, so the pile went coin by coin (56 removals) until the allowed number ran out, with 14 left.
+  Fixed: a list used up by a removal is taken out of the item, and one counting zero or less counts as nothing, also in what is sent to the server. Rig, final build: 70 and 70 gold.
+- [ ] **An arrow on a fort's floor is an Iron Arrow in one game and a Nordic Arrow in the other (found by the audit, 2026-12-25, rig). Small, not planned.**
+  Mistwatch02's reference 92D4F is placed as a random arrow, and each game rolls it for itself; the player who picks it up gets their own game's arrow.
+- [ ] **A door locked in one game and open in the other while neither player is in its cell (found by the rig, 2026-12-24). Small, not planned.**
+  Mistwatch's wooden door 3F562 was locked in the second game only. The mod syncs a cell's doors and chests to a player who enters that cell, and a door is used from beside it, so in play this can only show for a door on the very edge of an outdoor cell; the rig used it from the next cell.
+- [ ] **The sync audit, step 6: where each VR player's neck, hands, hips and feet are, in their own game and where the other game draws them. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Both games read the joints for one same moment, every 2 s of the server's clock: the player's own body in the update that sends it, the copy as the last frame really drew it (`Audit/BodyAudit`), each blended from the two readings around that moment.
+  The server compares each joint on its own: 10 cm for neck, hands and hips, 20 cm for feet. Without a body-tracking plugin a copy walks by its own animation, so its feet are on purpose, and its hips and neck are compared sideways and by the neck's height over the hips.
+  The head is not compared: a player's own game pulls it into the neck, 1.8 units over it against 7.4 on the copy. Bodies are left out while a menu or the map is open. Flat players' bodies are not compared.
+  Unit tests `[audit]` (`audit_bodies.cpp`). Two games (`two-games-bugs.py audit-bodies`, standing, turning the hands and walking): neck, hands, hips and feet 1 to 2 cm off on average; at most 9 cm, but for one hand once at 17 (2026-12-25, final build).
+  Edge case seen: a player whose headset lies on the floor (head 43 units up, hands 7) has its copy's hands 24 to 30 cm off, as the copy's arms do not reach that far.
+  Play check: a session together; the report gives how far off each part was drawn at most.
+- [ ] **The sync audit also compares dead bodies and puzzles. Built, rig-tested, not in play. Same protocol as step 1.**
+  Where a dead humanoid's body lies is compared by its pelvis, and named when it is more than 128 units from its owner's (`npc-body`). A body that settles by itself ends 10 to 60 units off.
+  Where each pillar, ring, claw lock and puzzle gate stands is compared too (`puzzle-piece`); a gate its puzzle never moved is named as one the mod leaves to each game.
+  An NPC that wears something else now has the differing pieces named, up to six of them.
+  Two games (`two-games-bugs.py dead-bodies` and `puzzles`): every body thrown on an unfixed build was named, with how far; a gate shut in one game only was named.
+- [ ] **The sync audit, step 4: lines heard, quest stages, stages set, scenes and quest items, in each game. Built, rig-tested, in play once (2026-12-25). Same protocol as step 1.**
+  Every line a game plays is noted (its own from the speak hook, a replayed one where it starts, and one dropped as too far, without 3D, dead, or never started), once even when the game starts it twice; the server matches them by speaker and voice file across the games showing the speaker.
+  Each game notes every stage of a party quest it sets (stage 0, the start, left out) with its moment; the server expects it in every game of the party within 35 s.
+  Only what changed this session is compared with the party leader: the stage of quests a stage was set of, the quest items each player got since connecting (a game lacking one is asked how many it holds in any stack, as an item handed over carries no quest mark), and the scenes of party quests playing while the two are in range.
+  Two games (`two-games-bugs.py audit-quests`, the Jagged Crown at stage 100 and its escort scene started in the first game): the stage set seen in both, the quest's stage alike in all 21 comparisons, the scene started in one game only named, lines matched 13 to 54 ms apart in this run and the fight's; one Mistwatch NPC's line the second game would not start, and one bandit taunt heard in its owner's game only.
+  Play check: a quest together; the report names stages one game did not reach, scenes playing in one game only, lines one player did not hear.
+- [ ] **An NPC's copy refused its owner's attacks, its weapon in its sheath while its owner had it in the hand (found by the audit, 2026-12-22 to 12-25). Fixed, rig-tested, not in play.**
+  Cause: a copy is given the drawn or sheathed state it came with twice, half a second and two seconds after it arrives. An NPC that drew in between played its owner's draw, then the second pass put the weapon away again; the game refuses attacks from there for the whole fight.
+  So every NPC who drew as a player came into range could stand there not swinging.
+  Fixed: once the copy has played its owner's own draw or sheathe since it arrived, nothing is forced; when its game refused that, the owner's newer state is given instead (`Services/WeaponDrawRules.h`). The server also takes the drawn state from the draw itself, not only from the twice-a-second report.
+  Unit tests `[weapon-draw]`. Two games (`two-games-bugs.py npc-draw`): a bandit drawing as its copy arrives had 28 attacks refused before and 1 after, its weapon in the hand in both games; one already fighting when the second game connected had its live attacks taken too, but for one of 13.
+  In the last run (2026-12-25, final build) that second bandit drew and sheathed but never attacked, so that run says nothing about its attacks; the test must ask for some.
+  A forced draw the game does not start is made again on VR (the put-away weapon entry below).
+  Play check: come into range of NPCs as a fight starts; they swing at both players, weapon in hand.
+- [ ] **The game crashes now and then with QuickLoot VR installed, as in the FUS list (rig, 2026-12-25 09:24, `SkyrimVR.exe+0x13548f8`). Fixed, not in play.**
+  The mod keeps a deleted node's memory aside for up to two minutes, as some plugins write to bones the game has deleted. QuickLoot VR keeps its `LootMenu` node after the game deleted it and goes on placing it, and the memory was given back while it still did.
+  In the crash a light's list pointer read 0xBD96000040A00000: the numbers -0.073 and 5.0, the z and y the plugin writes for that node (`freed node 'LootMenu' was written ... position (-10.000, 5.000, -0.094)`), at the very place in the memory.
+  FUS logs of 2026-12-20 show three more given back while still written; the MGO list has no such plugin. The character creation crashes at `+0x1354C40` below are of the same kind: a position written over a pointer.
+  The same position also turned up in other bodies' freed bones (12-20 and 12-25), so it can write there again long after, and the same value put back each frame could not be seen.
+  Fixed: memory found written even once, and the `LootMenu` node always, is never given back (`BoneHoldRules`), a few hundred bytes each; a freed node's position is changed by the smallest step, so the same value put back is seen. The log's minute line counts those `kept for good`.
+  Rig (2026-12-25, final build): two `LootMenu` nodes kept two minutes after they were freed, one written in 48 looks, the other in one only; no crash in the run.
+  Play check: long FUS sessions with looting; no crash in the lighting code, and `kept for good` in the log stays small.
+- [ ] **An NPC's put-away weapon does not show on its copy (found by the audit, one rig run, 2026-12-25). A likely cause fixed, not seen failing since.**
+  A bandit whose copy came with its weapon out put it away a few seconds later: both games then have it sheathed and their animations agree, but the copy shows the weapon neither in its hand nor in its sheath, while the owner's shows it in its sheath (`npc-held ... in hand 0, in a sheath 0 there, in hand 0, in a sheath 1`), for 36 s, until it left.
+  Seen once more on the rig: a copy made while a two-handed weapon was out had it neither drawn nor in a sheath, and said drawn once its owner had put it away. Twelve more tries were right.
+  Likely cause, from the log: of a copy's two forced draws the first can stop at "asked to draw" (2 of 5 arrivals); when an action of its owner writes "drawn" over that, the second is skipped, and the weapon never comes out.
+  Now the second is made again while the weapon, a bow too, still hangs in its sheath (`WeaponDrawRules::IsDrawDone`, VR only: a flat game cannot read the sheath yet), with unit tests. Reproduce: `two-games-bugs.py npc-sheathe`.
+  Rig (2026-12-25, final build): 12 of 12 alike, drawn and put away, five of the copies made while the weapon was out. A bow was not tried.
+  The test's earlier greens said little: out of a fight the bandit put its weapon back by itself before it was read. It is kept alerted now, and says NOT RUN when its own game does not have the weapon out.
+- [ ] **NPCs dead in one game's save and alive in the other's (found by the audit, 2026-12-22). They die at once now; a body one game no longer has is left.**
+  Read again on 2026-12-25: the game that has them dead sends their owner a killing blow, and all eight fell dead in the owner's game within 0.3 s (four outdoors as the second game connected, four in the fort), the server told each time.
+  What the audit still names (`npc-missing`) is the body: the first game's save has cleaned it away, so only the second player sees a corpse there. The first reading, that they still stood for minutes, was taken from that line and is not shown by any log.
+  To look at: one of them, killed while the second game was still loading the fort, stood dead and was laid down three times in 4 s (`BodyStand: dead C013E ... try 3`); whether it lay after that is not in the log.
+  Related: "Rejoin near bodies" below, and "Dead on one side". Reproduce: `two-games-bugs.py audit` on the rig's two saves.
+
+- [ ] **A sword equipped with the fists out stayed in the copy's sheath for about 7 s (play 2026-12-20 16:51). Fixed, rig-tested, not seen in play.**
+  The step that moves a drawn copy's weapon from its sheath to its hand after a second (`PlayerCopyWeapon`) watched only players whose draw or sheathe had been relayed since their copy was made; a copy that arrived with its hands out was never watched, and the step never ran in that session's logs.
+  Now a player's copy is watched from its arrival with the state the spawn carries (VR only); the entry waits for the copy's actor, and a re-sent spawn with the same state keeps the tries already made.
+  Rig: `live-sword-copy-arrived-drawn` (the bot draws, leaves and comes back so its copy is made with its hands out, then equips a sword): red before (the sword in the copy's sheath for over 20 s), green now (in its hand 1.3 to 1.4 s after the equip, three runs, no re-sent spawn before the equip).
+  Play check: fists out, wait until the other player sees you, then equip a sword; it shows in your copy's hand within about 2 s. Log on the other side: `PlayerCopyWeapon: copy X showed Y in its sheath for a second`.
+- [ ] **The sword also showed late in the player's own hand (same moment). Not explained; a log line added.**
+  On the rig a sword equipped with the fists out reaches the player's own hand 33 to 98 ms after the equip (`live-own-sword-wait`, eight equips), so neither the mod nor the game holds it back there.
+  In play the player was punching (three swings while it waited) at about 21 frames a second; the rig's scripted controller swing does not count as a punch, so that case could not be tried.
+  `OwnWeaponWait` lines now say how long each equip with the hands out took to reach the seen hand, and every draw slower than 1.5 s, with the swings and put-aways meanwhile (`[own-weapon-wait]` unit tests).
+  Play check: equip a sword with the fists out, once standing and once while punching; read `OwnWeaponWait:` in your own log.
+
+- [ ] **Measure how far the two games drift apart** (sync plan step 0). Each game's 2 s presence report now carries every character's place and health, on the server's clock; the server's DriftService compares each copy with its owner's game and logs `Drift:` lines (a difference that opens, how long it lasted, a summary each minute). Only measures: nothing is sent back or put right.
+      A protocol change: every client and the server need this build together. Built, 12 unit tests (`[drift]`), reviewed; not in any deployed folder.
+      Rig, two real games on one PC: a quiet minute gave 254 comparisons of 20 characters, none differing; a copy's health lowered in the second game alone (10 against 50) opened a `Drift:` line within 4 s. A copy moved 600 units snapped back to its owner's place, so nothing to report there.
+      Found on the way: a copy's health changed in its own game stays changed, as the owner sends health only when its own changes.
+      Since the sync audit these are `Audit:` lines, of the kinds for an NPC's life, place and health.
+      First play, 2026-12-20 16:25-16:55 (MGO, build 4abe5821): 500 to 1100 comparisons a minute of 30 to 58 characters; place and life agreed but for a few 3-7 s gaps around hand-overs.
+      What players saw go wrong was what NPCs did (walking on the spot, standing on a horse, gear gone), which the report does not carry yet: their action, mount and worn items are the next things to add.
+- [ ] **A copy's health that changes in its own game is never put right** (drift, 2026-12-20). Copies sat at 10 health against 35 at their owner for 96 s; the owner sends health only when its own changes. Seen on the rig too (a copy lowered to 10 stayed at 10 against 50).
+      Fixed, uncommitted, not seen in play: the owner sends each living NPC's health and its most every 3 s, and the copy takes a gap over 10 points and a tenth (at most 50) of the owner's health (`CopyHealthCorrection`, 5 unit tests), not raised within 1.5 s of a blow in its own game.
+      Build 4abe5821-dirty.9e271b3, FUS only. Rig, two real games, `two-games-bugs.py copy-health`: red on the build before (copy 20, owner 50, 8 s after the copy lost 30), green on the fix (50 and 50).
+      live-npc, live-copy-health-first and live-copy-bleedout ok, twice. One rig crash on the first run, not reproduced in two reruns: SkyrimVR.exe+0x2B57C3 from +0x70881E on a job thread, reading 0x500000009, a bear this game had taken over on its stack; the one health correction before it was one the old rule made too.
+- [ ] **NPCs walk on the spot after the other player reconnects** (2026-12-20 16:29, the AP Helgen inn). On the disconnect every copy became the game's own for 4 s and its AI started a walk (`ActionFlood ... NPC_TurnToWalkRight90`); back as copies, the one `moveStop` sent was refused (`ReplayDiag: refused 'moveStop' on AAF99`), and since T-343 a copy's AI no longer ends a walk.
+      The owner stood (`SceneSync: scene 8A2000FA has stood in phase 7`), so the copy walked against the wall until removed 2 minutes later.
+      Likely fix, not built without a reproduction: the path that makes a reconnecting game's NPC a copy again (CharacterService, "its assignment went to another game") does not call `InterpolationSystem::WatchLostStride`, which the hand-over path does.
+      On the rig (2026-12-25, `two-games-bugs.py rejoin-walk`, final build): a bandit both saves have ran offline in the second game (feet swinging 44 to 63 units), and its copy stood after the reconnect in all three tries, told a speed of 0.
+      Its owner's is restrained, so it really stands: walking back to its post, or with its AI off mid-step, it still reports a walking speed, and earlier reds came from that.
+      With Mirabelle Ervine as the NPC (two MGO games, build fc28d29, 2026-12-23) the test passed too: offline the second game walked her (feet swinging 146 units), and 15 s after the reconnect her copy stood (0), as her owner did. So that path does not reproduce it; what differed in play is not known.
+      Left as it is until it is seen failing: the likely fix is one line.
+- [ ] **A dead NPC's copy goes naked when its owner changes its gear after the death** (Lokir, 2026-12-20 16:34). The owner took the bound-hands item off the body and put three pieces on; each armor equip on the copy takes all worn armor off and puts it back (`InventoryService::OnNotifyEquipmentChanges`), three times in 24 ms on a fresh ragdoll.
+      Nothing repairs it: the naked NPC check skips the dead. `two-games-bugs.py dead-gear` puts three pieces on a dead NPC and has not shown it so far; `live-dead-copy-hands` checks weapons and arrows only.
+- [ ] **A beheading's second body falls without end after it changes owner** (2026-12-20 16:35, the first prisoner). Each game's beheading mod made its own body (known, line about the two bodies under "Helgen"), the server then swapped their owners, and the body player 2's game now owned fell to z -1195355: FallStop only catches copies.
+- [ ] **After a reconnect, the other player's copy has a changed skeleton and more of its pose left to the game** (2026-12-20, after the shared sleep). Player 2 reconnected 24 s after waking; every copy of player 1 made after it went from 168 nodes and 220 flattened bones to about 211 and 177 within 10 s, and "transforms not written again" tripled (6.8k-13.6k to 25k-39k per 10 s).
+      The sleep itself left one 166-degree head step in player 1's own pose, sent once. Fits "player 2 saw player 1 weird" (T-9); not known yet whether player 2 reconnected because the body already looked wrong.
+
+- [ ] **Bodies fall through the floor in the other game (play 2026-12-25 evening, both players, build 490b1d8). Cause found, fixed in the client, rig-tested, not in play.**
+  Everything an NPC does is sent with its owner's life state. Its copy took that state over, so a last movement of a dying NPC marked the copy dead before the death message came; the message then found it "already dead here" and did nothing.
+  Such a copy never goes through the game's own death, and its body has no ground under it. In that session 39 deaths came by the message first and none fell; 13 came by the movement first and all 13 fell.
+  A body made here for an NPC already dead in its owner's game was marked the same way just before it was to be killed: 20 of 25 fell. This is what killed the stand-ins of 2026-11-21 (see "Player 2's game slowed to 6 fps").
+  Now only the death message lets a copy die (`ReplayedLifeRule`, unit tests `[replayed-life]`), and a dying NPC's last movements wait for it, half a second at most.
+  Rig, two games, NPCs killed while they fight: before, 4 of 17 bodies fell, the 4 that were marked first; after, none of 20. Eight bodies already dead when the second player arrived: none fell.
+  A body that still falls is put back up once only, until its owner has it somewhere else (not seen on the rig, as none fell).
+  Play check: no `already dead here when its owner's word arrived`, and few or no `CorpseFall:` lines.
+- [ ] **Bodies are flung away as they die in the other game (play 2026-12-25 evening, and every rig run before this). Cause found, fixed on VR, rig-tested, not in play.**
+  The client's update runs on one of the game's job threads, in the middle of a frame, and killed a copy there. The physics then drove the body to a standing pose in a single step, and what it stood off that pose became speed.
+  Measured on two games: hips 61 units under where that pose has them gave about 3600 units a second. The same NPC in its owner's game, killed by the game itself on its main thread, never got a push (24 deaths, 4 units up at most).
+  Now a kill is carried out on the main thread at the start of the next frame (`FrameStartKills`), for a copy and for an NPC killed by another player's blow alike.
+  How the body falls when another player's blow kills the NPC is not measured: in the one attempt no blow killed.
+  `Actor::IsDead` says dead from the moment the kill is asked for, so what runs after it in the same update finds it dead, as before.
+  A death is also told in the update that sees it, not up to 250 ms later: the copy stood at its owner's hip height meanwhile. That alone took the flings from thousands of units to hundreds.
+  Rig, two games, six NPCs killed one by one: with both old ways the copies rose up to 6106 units and lay up to 4402 from their owner's; with the fix, in 36 deaths the copies rose 24 units at most, and 35 lay within 94 units of their owner's.
+  Each game still lets the body fall by its own physics, so it can roll elsewhere on a slope or be knocked about by whoever stands in it. It is moved to its owner's place once the player looks away, as before.
+  One of those 36 did: pushed 321 units sideways in its first second, in a fight at arm's length with player 1. What pushed it is not known.
+  The test's second player never turns its head, so there a body in view is never put right; two out of view were, from about 80 units to about 30.
+  Making the copy fall along its owner's bones from the first moment would end that too: an idea, not started.
+  Rig tests: `two-games-bugs.py dead-bodies`, and `cleared-room`: the second player comes into a room the first has cleared, and finds the bodies lying the same.
+  The flat game still kills in its update; whether its copies are flung was not measured.
+  Play check: bodies fall where they die in both games; the audit's `npc-body` lines name one that does not.
+- [ ] **A copy can die when its owner's highest health drops (rig only, 2026-12-26). Not fixed.**
+  The lower maximum and the lower health are both sent, and the copy loses that health twice. One set from 490 to 8 left its copy at -473: dead, while its owner's NPC lived on, and nothing puts a dead copy back up.
+  Seen only when a test set an NPC's health by script. In the play of 2026-12-25 evening the sync audit found no NPC dead in one game only.
+  The health an NPC copy has must be kept when its maximum is lowered (`ActorValueService::OnActorMaxValueChanges`).
+- [ ] **A cut-off head's body falls and comes back over and over (play 2026-12-25 19:25 and 19:28).** Not changed itself, but it should stop with the entry above.
+  The beheading mod's second body was made 25 times in player 2's game: it fell, was switched off, and was asked for again. The mod is not on the rig, so this is only seen in play.
+- [ ] **A pillar puzzle, its gate and a claw door stand differently in the two games (play 2026-12-25 evening, build 490b1d8). Fixed in client and server, rig-tested, not in play. Protocol change: every player and the server need the same build.**
+  Each game turned its own pillars from where its own save had them, and nothing compared them; a use made while a pillar turned was lost in one game. A claw door opened only for the player with the claw.
+  Now the server keeps where each pillar, ring, claw lock and puzzle gate stands. What was used in this session counts for everyone, else the game of the player who joined first; the other games turn theirs to match (`TurningPieceService`, `TurningPieceRules`, `TurningPieceRecord`, unit tests `[turning-pieces]`).
+  A gate is shared only once the puzzle's lever or a pillar moved it, as the same script is on trap and quest gates of those dungeons.
+  Rig, two games, Bleak Falls: pillars that start differently are the same within 10 s of coming in; lever, wrong lever, a pillar turned off again, both players on one pillar, and coming back after it was solved all end the same, gate included; the claw door opens for both. Before the fix the pillars, the gate and the lock differed.
+  A review then found cases that went wrong, all reproduced on the rig before they were changed: in Saarthal one use turns several pillars, and the games turned them back over and over; at Reachwater Rock the claw opened the inner locks for its owner only.
+  Pieces that hang on the used one now count as used with it, a claw lock is told whenever it opens, and followers turn a piece only after the pieces it hangs on.
+  A pillar's script loses count when two pillars turn at the same instant, and the puzzle's lever then moves nothing for good. A game that followed another turned them all at once; it now turns one a second.
+  Two uses that reached the client in the same frame were never told, as the pillar already stood still again by then, and 3 seconds later it was turned back: 3 of 20 quick solves on the rig, and none of 30 with the fix.
+  The player who joined first now has an unused puzzle right also when the other game looked at it first.
+  Rig on that build (`two-games-bugs.py puzzles`): Saarthal's four pillars turned once each in both games and the claw opened all four locks at Reachwater Rock.
+  In Bleak Falls either player's lever moved the gate in both games, also after the second game had turned its pillars back to match.
+  A gate moved by something else than its puzzle is left to each game again, unless this game was the last to say where it stands.
+  Open: once on the rig, a pillar of the second game was used by one of that game's own characters at the moment the test turned it, and nobody is known to have used it. Both games then agreed on the wrong position.
+  It did not come back in 20 repeats of that moment. The log now names who used a piece (`TurningPiece: ... used by ...`).
+  Known: a gate opened in an earlier session is brought in line only at the next use of the lever or a pillar. After many quick uses of a pillar the other game may show it wrong for about 3 seconds.
+  Known: a player who pulls the lever in the first 10 seconds or so after coming in, while the pillars still turn to match, can open the gate in the other game only. The next pull puts it right.
+  Known: who came in first and turned only some pillars can see the others turn when the player who joined first comes in with another save. Both games still show the same.
+  Known: a player who joins with all four Saarthal pillars standing elsewhere sees them turn for up to about 24 seconds. What that player uses meanwhile further down the chain can be undone, in both games.
+  Known from a review, not seen: when both players use the same pillar within a moment of each other, the later use can be undone in both games.
+  Known from a review, not seen: a pillar used in the first 3 seconds after coming in, before its cell was looked at, can stay different until its next use.
+  Known from a review, not seen: a pillar turned to match at the same instant as another is used can still lose the script's count, and that game's lever then moves nothing.
+  Not covered: the second chain of pillars in Kolbjorn Barrow, the trapdoor in Folgunthur and one outdoor gate (they are doors, not activators), and an outdoor puzzle over two cells, which is noticed only when used.
+  Not tried: the other puzzle dungeons, three players, and the flat game.
+  Play check: the puzzle and the door look the same to both players; `TurningPiece:` lines in the client log say what was used here and what was moved to match.
+- [ ] **Play 2026-12-25 on MGO (5ef3764, both players, 43 minutes): the sync audit's first real session.** Every fault the players noted was in the logs; the entries below say what is fixed since.
+  No fault in: who is alive, deaths, quest stages, doors, the war, the time of day, the weather. Locks and chests differed once each.
+  Of 246 attacks, blocks and staggers the other game should have shown, 6 were refused; 4 more were missed, all after player 1's crash. The QuickLoot VR crash was not tested: MGO does not have that mod.
+  The audit's false alarms: animals counted as naked or badly dressed (nearly all of `npc-dressed`), and hands and hips a few centimetres over the limit while moving. Both changed since: only pieces taken from what an NPC wears are compared, so an animal's skin no longer counts, and a joint is judged against the path it moved on.
+  To look at: until both entered Whiterun, player 2's copy in player 1's game hit every NPC around it twice a second (23697 `hit` events player 2's game never had), as an aura would.
+- [ ] **Player 1's game was ended at 12:02:59 by this client's own crash handler (play 2026-12-25).** Fixed in 313cc6c, rig-tested, not in play.
+  TheNewGentleman, on its own thread, read an actor that had just been removed. Its code has a guard around that read (`__except`), so the game would have gone on.
+  Windows shows every fault to this client's handler first. It took the fault for a crash: it wrote a small dump, with every thread held for 24 s, and called the crash logger, which ends the game.
+  Now such a fault is let through when the code that ran into it is sure to catch it (`HandledFault`): the log says `HandledFault:` and nothing else happens.
+  Rig: a small DLL with the same kind of fault and guard ended the game in 4 s on 5ef3764, with the same calls in `process-end.log` as in the session; on 313cc6c the game ran on. Unit tests `[handled-fault]`.
+  Still treated as a crash, as before: a fault in the game's own code or past it, which has no unwind data, and a guard that asks a filter first.
+  Of the 20 crash reports kept on this PC since 2026-12-05, only this one had a guard around its fault.
+  Play check: a `HandledFault:` line in the log of a game that went on.
+- [ ] **Nothing new loads for 20 s, and a weapon taken out meanwhile cannot be seen (play 2026-12-25 11:38 and 12:02, player 1).** Cause not known, not fixed.
+  From 12:02:36 no 3D loaded for about 20 s after walking to Bleak Falls Barrow; the same had happened at 11:38 near Whiterun. Player 2's game loaded the same places in time.
+  The greatsword equipped at 12:02:40 showed in player 1's hand only at 12:02:59. Every other weapon that session took under 2 s.
+  Not the disk (137 MB/s read, no read over 36 ms, no error), not memory running out, not the frame rate (about 30 fps meanwhile).
+  A lead only: a thread of Extended Projected Materials Framework (XPMF.dll, part of MGO) was fully busy around both stalls, but also between them.
+  313cc6c logs where every thread is when a character close by or this player's weapon has waited 5 s for its model: `SlowLoad:` and `Threads:` lines, three times a session at most (temporary).
+  Rig: no `SlowLoad` line in two games that loaded normally; the `Threads:` report, triggered by hand, took half a second and the game ran on. A real stall was not reproduced.
+  Play check: when a weapon or an NPC cannot be seen for some seconds, note the time and keep the log.
+- [ ] **A loading screen over 25 s is made longer by this client's own freeze report.** Known from the logs, not changed.
+  The watchdog writes a small dump in every load that long, with every thread held: 8 s in the session of 2026-12-25, 1 to 15 s in others.
+- [ ] **An NPC that sits or lies down was not seen moving when a player whose game does not run it moved it (play 2026-12-25 11:30, Embry and Sigrid). Fixed, rig-tested, not seen in play.**
+  Such an NPC is not taken over (`WhyHeldNpcStaysWithOwner`), as it could lose its seat, and only the game that ran an NPC sent its bones.
+  Now the holder's game sends the bones of such an NPC too, the server passes them on, and the game that runs the NPC draws them. The same goes for another player's follower, a temporary NPC and a rider.
+  Not for a creature without a human's skeleton, as a pose holds a human's bones: how a hand bends it is seen only by the player holding it.
+  One that stays with its owner (a horse, or a summoned wolf) is not sent at all; the holder's log ends `left to its owner, and only this player sees the hold`.
+  One that stands (a wild wolf, a spider) is taken over as before, and the others see where it goes; the holder's log ends `asking for it, so that this side sends where it is, not how it is bent, as it has no humanoid skeleton`.
+  An NPC that gets up from its seat in the hand is taken over once it has been on its feet for 2 s, so that a copy that reads as standing for a moment does not cost it its seat (`HeldClaimRule.h`).
+  The protocol is unchanged, so old and new builds can play together, but it shows only when both games and the server have the new build.
+  Tests: bot pair `heldbones` red on the server before and green; rig on FUS (2026-12-25, build v1.9.83-106-g4d887261-dirty.bc1fb4f): `live-npc-held-elsewhere` ok (Lydia standing, the bones sent by the bot) and `live-npc-held` ok; both ok again on v1.9.83-107-gfeed5cb9-dirty.9bb123b, with the 2 s wait. A real hand on an NPC that sits can only be checked in play.
+  Play check: the player who joined the other one takes a sitting NPC by the arm or the head for some seconds and moves the hand; the other player sees it move, and it stays in its seat. Then the other way round.
+  In the holder's log: `HeldActor: NPC <form> (server id <id>) is held here, but it sits or lies in furniture, which a takeover could make it leave; left to its owner, which is sent its bones`.
+  In the other player's log: `HeldActor: NPC <form> (server id <id>), which this game runs, is in another player's hand; showing what the hand does to it`, and after the hold `is no longer shown in another player's hand, after <ms> ms`.
+- [ ] **A dead body held still in a hand could drop for the other player (rig, 2026-12-25). An older bug, fixed, rig-tested, not seen in play.**
+  Its game stopped sending it for good when the search for its bones, every 5 s, fell on the update that found it lying still: about half the holds of a minute.
+  Rig on FUS (2026-12-25, build v1.9.83-107-gfeed5cb9-dirty.7f58647): `live-body-hold`, which holds the body for a minute, ok three times.
+  Its neighbours on dirty.fc27337, where only a log line is newer: `live-copy-carried`, `live-corpse-dragged` and `live-npc-held` ok.
+  Play check: hold a dead body still for a minute; it stays in the hand on the other player's screen.
+- [ ] **A raised corpse that crumbled in its owner's game stayed a whole body in the other one (play 2026-12-25 11:57).** Not fixed.
+  The necromancer died, and 8 s later the body lost its 3D in player 1's game. Its character went to player 2's game, which still showed a body; the audit named it missing for 231 s. That the game turned it to ash is taken from how raised bodies end, not from a log line.
+- [ ] **A head cut off in one game floats in the other, over a body that keeps its own (play 2026-12-25 11:59).** Cause known, not fixed.
+  The beheading mod makes a second actor for the head. It is sent as an ordinary NPC, without what hides the rest of it, and the beheading itself is not sent. Related: "A beheading's second body falls without end".
+- [ ] **NPC copies walk on the spot, or glide with still legs (play 2026-12-25 11:49, Nelkir; `npc-legs`).** Cause not known.
+  157 times in the session, 55 of them over 10 s, the longest 118 s; 139 in player 2's game, as player 1's runs most NPCs. 88 glided while their owner's walked, 69 walked on the spot while their owner's stood.
+  Nelkir's copy refused a `moveStop` just before one of them, so a refused start or stop that is never made again is the first thing to check.
+  Seen on the rig (313cc6c): `two-games-bugs.py npc-sheathe audit`, where the second player reconnects several times; ten NPCs then walked on the spot in that player's game while their owner's stood.
+- [ ] **Found by a review of the whole audit set (2026-12-25), by reading the code. None was seen in play or on the rig.**
+  Fixed in 313cc6c, not in play:
+  - The audit read NPCs' bodies from the mod's own update, beside other game threads; a weapon or body swapped at that instant could crash the game. It now reads between frames on the main thread: 0.6 ms at most on the rig, 1.4 ms once right after a load (`audit` in the `Perf` line, with its longest).
+  - An NPC who draws while its copy still waits for its 3D: the draw played before the inventory was given, and the queued one was dropped. The copy is now given what its owner did meanwhile (`AtArrival`).
+  - An NPC whose draw or sheathe is broken off: the server took the new state from the action. Its owner now says so after 3 s (`Weapon of ...: its last draw came to nothing`), once the weapon is all the way out or away; one left halfway is not corrected.
+  - `ShownBody` forgets the nodes it kept at a loading screen.
+  Rig: `npc-draw` and `npc-sheathe` pass; unit tests `[weapon-draw]`. The broken-off draw was caught once on the rig, an NPC whose fight ended as it drew, and the server was told; the early draw was not seen happening.
+  Still open:
+  An NPC given its inventory by the mod loses the game's note that its leveled items were already rolled (`DropSpentList`); a script that then changes its outfit could give it a second set.
+  A chest or NPC with a quest item: a tempered or enchanted item put back there may come back plain (`RemoveNonQuestItems`). Older than this set.
+  The QuickLoot VR fix starts only once an NPC with a face is loaded: a save loaded in an empty house is not covered until then.
+  After a loading screen the skipped frame ends should be counted, or one false `body` line follows.
+  Rig tests that can pass without proving much: npc-draw and npc-sheathe do not check that the reconnect worked, audit-fights passes when every attack was refused, dead-gear does not check that the pieces went on. audit-quests can fail by reading the log too early.
+
 ### Next play session
 
 All of this needs build dd9f756 or later, on both players and the server (a protocol change: an older client cannot join). Do what you can, in any order. Each line says what
@@ -27,6 +279,321 @@ to do, what you should see, and what to read in the log if you don't. "It looked
 
 Before you start: don't play the vanilla Helgen intro together. Player 2 stays tied, because Ralof is a copy in that game and
 his scene never finishes. Use an alternate start, or connect after the intro.
+
+- [ ] **Under a loading screen the frame end no longer touches the world (third code audit, 2026-12-23). New, rig-tested, not seen in play.**
+  The frame end poses the other players' copies, gives them their places and drives their weapon bodies.
+  Under every loading screen it ran on the loading screen's own thread, while the main thread loaded and freed the 3D, cells and Havok worlds it touched: `a frame ended on thread X, not the game's main thread Y` right after `Menu queued: Mist Menu`, in 58 sessions on player 2's PC.
+  It now does nothing on any thread but the main one; in play it runs on the main thread, as a measurement of the held-NPC look showed (since removed).
+  Same build, from the same audit: a player who leaves as their character appears here no longer crashes the overlay (`OverlayService::OnWaitingFor3DRemoved`), the chat's set-time command is raised on the game thread, and `Voice: could not open a voice for player <n>` is logged once per player instead of up to 60 times a second.
+  Build v1.9.83-89-g62ff0107-dirty.fc28d29 in both play folders; no protocol change. Rig (FUS, 2026-12-23): `live-load-copy-removed` ok, 12 save loads while connected with the bot's copy near, about 500 to 1,500 frame ends skipped under each loading screen, the game alive; `live-copy-walk-posed` and `live-copy-through-door` ok (that script takes the NPC through the door, not the player, so it crosses no loading screen). Every TEMPORARY line of that session came right after a loading screen, none in play.
+  Rig (MGO, 2026-12-23): the new `live-copy-posed-after-trip` ok, the copy posed at every frame end again after the player's own trip into Riverwood's inn and back (two loading screens); two MGO games played 30 minutes of tests with the same lines only after loading screens.
+  Play check: go through doors and fast travel with the other player near; their copy is posed (arms, weapon) within a second after each load. Once a session your log says `VRBodySync: a frame ended on thread <n>, not the game's main thread <m> (a loading screen); such frames leave the world and the copies alone`.
+  Then read every `VRBodySync: TEMPORARY <n> frame ends skipped on thread <t> in the <s> s up to this one on the main thread`: each must come right after `Menu queued: Loading Menu` or `Mist Menu`.
+  One with no loading screen before it means frames end off the main thread in play too, and the other player's copy flickers to the game's stance at those frames: report it.
+
+- [ ] **A living NPC held with HIGGS is now seen by the other player (T-164). New, rig-tested, not seen in play. A protocol change: every player and the server need the new build.**
+  Player 2 grabs a living NPC that stands near player 1 by an arm or the head, holds it for a few seconds and moves the hand; on player 1's screen the arm or the head follows that hand. Then player 1 grabs one.
+  In the holder's log: `HeldActor: <form> (<name>) is in this player's right hand`, `HeldActor: NPC <form> (server id <id>) is held here; asking for it`, `Gained ownership of actor <id> (form <form>)`, `VRBodySync: NPC <form> is held here, sending its bones to the other players`.
+  In the other player's log: `VRBodySync: posing NPC <form> from its owner's bones (a hand holds it over there)`.
+  Not handed over: the holder's log says why (`left to its owner`), or the server's log says `Rejected claim of an NPC in a player's hand`.
+  How long HIGGS holds a standing NPC is not known yet: `HeldActor: <form> is out of this player's hands after <ms> ms` says.
+  Then player 2 grabs an enemy in a fight: it is handed over the same way, and fights on in both games after the hand lets go.
+  Then player 2 grabs an NPC sitting on a bench or chair: it stays seated in both games, and the holder's log says `it sits or lies in furniture, which a takeover could make it leave; left to its owner, which is sent its bones` (the item above on NPCs that sit says what the other player sees).
+  The rig held only knocked-down NPCs, and its HIGGS let go of them after about a second.
+  A TEMPORARY line in the holder's and the other player's log: `HeldActor: TEMPORARY this game gave back the last reference to <n> bodies (the last of <form>), <m> of them still in a world` must never show an m above 0.
+- [ ] **A save loaded while connected crashed when the other player's copy was removed at that moment (T-351, `SkyrimVR.exe+0x714EB2`). Fixed, rig-tested, not seen in play.**
+  Cause: a removed copy is switched off at the next frame start, and once the game has built its load request it carries that out only inside the load, after the load has deleted the copy; the switch-off then ran on the deleted copy and crashed in the movement code (stack: `BGSSaveLoadGame::LoadGame`, `BSTaskPool_HandleTask`, `TESObjectREFR::Disable`, `MovementControllerNPC::dtor`).
+  Now a switch-off waits from the moment the game builds its load request (SkyrimVR+0x594D80) until the load has finished, as the load deletes the copy itself.
+  Every load builds that request: from the journal or the main menu, the game's reload after a death, which does not pass `Load_Impl` (six such loads while connected in this PC's logs), and a yes at the missing-content question.
+  The hook on `Load_Impl` now takes the game's own arguments: before, every load it saw got device 1 instead of -1 and an undefined check for missing content, so that question may now come more or less often than before.
+  Rig, `live-load-copy-removed` (the journal open, the bot leaves as the load is asked for): red on the build before (removal 7 ms before the request, the crash 440 ms later), green on v1.9.83-85-gb04ce659-dirty.e66d12f (two of twelve loads hit that window, the switch-off left to the load 2 and 7 ms after the request, the game alive).
+  Not covered: a switch-off at the start of the frame in which the request is then built (on the rig also DevBench building it on its own thread during that frame start, so a rare red of `live-load-copy-removed` on MGO is not the fix failing), and loading screens of doors and travel (not known whether they do the same).
+  Dropped items and projectiles another game removes are switched off with the same disable, which does not wait for a load (`DroppedItemService.cpp`, `Projectile.cpp`): a load crash with one of those in its stack is likely this.
+  A yes to the missing-content question builds the request too: seen in the MGO play of 2026-12-25, in the same millisecond.
+  Play check: nothing to do on purpose. When a save is loaded from the journal while connected, the log may say `CopyOff: <form> left as it is: a save load was asked for, and the load deletes it`, and the game loads; in the hub, no more `+0x714EB2` crashes right after `SaveLoad: load requested`.
+- [ ] **A left-handed player's sword jumped to their copy's right hand once they stood still. Fixed, rig-tested, not seen in play.**
+  Whether a weapon's grip could be reached was measured from the skeleton's attach node, which a left-handed sword shares with the shield, and the game's animation can move it far from the hand (52 units on the rig).
+  It is measured from the hand now.
+  Rig: `live-weapon-grip-left` red on the build before, green with the fix.
+  Play check: a left-handed player draws and stands still for half a minute; the sword stays in the left hand on the other screen.
+  Untested on MGO's XPMSE skeleton.
+- [ ] **A new party leader kept the old leader's weather for good. Fixed, rig-tested, not seen in play.**
+  A member's game forces the leader's weather over its own, and nothing let it go when that member became leader, so it never changed again for the whole party.
+  Rig: `live-weather-lead` red on the build before, green with the fix.
+  Play check: the leader hands over the lead; the weather goes on changing for both.
+- [ ] **A copy that comes with its sword drawn stays half-drawn (rig, 2026-12-18; broke with 347e056a). Fixed, rig-tested, not seen in play.**
+  Since `CopySheatheGuard`, the second pass of a draw found the copy already drawn and forced it again, which left it in "wantToDraw" for good: the sword was in the hand, but blade stop and clashes did nothing against it (`live-blade` failed three times in three).
+  Now a copy drawn by the second pass is left as it is.
+  Play check: draw your sword, then walk up to the other player from out of view; their sword stops on yours. Log: `Weapon of player copy X already drawn, left as it is (second pass)`.
+- [ ] **Four small faults found by reading the code (2026-12-18). Fixed; only the first has a unit test, none seen in play.**
+  `/settime` with a minute of 59 moved the clock to the next hour.
+  `/kick` removed a player who was in another party than the leader's.
+  A chat message from a player with no character yet was handled as if they had one (server).
+  A leader who handed leadership over kept starting road encounters.
+- [ ] **27 small faults found by the code review of 2026-12-26 (client and server, same protocol). Built, unit and bot tests ok, rig-tested on FUS; none seen in play.**
+  Server: a second login on one connection crashed it; anyone could set the time in an admin's name; an admin's game read the server's log lines as answers about NPCs; a list of dropped items this server cannot read is now put aside as `dropped_items.bin.old`.
+  Client, after a lost connection: an NPC or a body in the other player's hand kept that pose, an item in it hung in the air, and a friend's server was tried again only at its last address.
+  Client, crashes on missing things: a spell whose caster is gone, a projectile the game did not make, a spell, shout or enchantment this game does not have.
+  Experience earned alone is no longer given to a party joined later.
+  Build v1.9.83-109-g3567ac4e-dirty.466a940, 2026-12-26: `TPTests` 516 of 516, `run-bot-tests.ps1 -Script second-login.txt` (new) ok, all 17 pairs of `run-all-pairs.ps1` ok; a server started with an unreadable list put it aside, and with a real one loaded its 38 items.
+  Rig, FUS, same build, 2026-12-26: `live-corpse-drag-lost` (new: the connection dies while the other player drags a body) red on v1.9.83-107, where the body stayed at that player's hand even after the reconnect, ok now.
+  `regress.py sweep --impact`: 22 of 27 scripts ok, no crash; `live-arrow-hand`, `live-corpse-place`, `live-load-offline`, `live-defender` and `live-takeover-lost` gave no pass, as on the builds of 2026-12-24 on the same PC.
+  Play check: the other player holds an item in the air, or an NPC, and you disconnect with the menu's button in that moment; the item falls and the NPC moves normally again.
+  (The other player leaving, or a server that dies, is no test for the item: it is let go after two seconds without news anyway.)
+  A dead body the other player drags in that moment lies again where the drag began, as its ragdoll here never moved; after a reconnect it goes to its place.
+  Both cast spells with one and with both hands; the other sees them.
+- [ ] **On MGO's skeleton (XPMSE), the other player slid and walked oddly. Fixed, rig-tested on MGO, not seen in play since.**
+  The walk animation's rebuild switched itself off: XPMSE and other skeleton mods put helper bones between the bones, and the rebuild took them for something outside the skeleton.
+  The legs were then left as the last pose was drawn while the body travelled. In play, 2026-12-19, both games logged `the walk animation's rebuild is off` at the start.
+  Rig: `live-copy-walk-posed` on MGO red before (a drawn foot moved 1 to 3 units while the copy travelled 250), and it now checks the drawn legs, not the game's animation.
+  Since 859d1fd the rebuild covers the whole body (item "After a sleep, the other player's fingers..."); `live-copy-walk-posed` on MGO, 2026-12-21: ok in the second run (the chest at most 10 units off the hips); in the first, on the freshly started rig, the copy was never posed.
+  Play check: walk and run beside each other; the other player's legs step. Log: no `rebuild is off` line.
+- [ ] **The other player's drawn sword sat wrong in their hand. Fixed, rig-tested, not seen in play since.**
+  The pose moved the node that holds the weapon and left the weapon's model where the walk animation had it: on the rig's MGO, 22 units and about 30 degrees off the owner's grip.
+  Everything below the holder is now placed from it, and the referee has a rule for it (`weapon-loose`).
+  Rig: `live-weapon-grip` now compares the client's `GripDiag` lines; after the fix the copy's sword reads the same place and angle as the owner's own.
+  It was also drawn at the body's size (15% small on the rig's character); it is drawn at full size now, as its owner sees it, and its blade contact reaches as far.
+  The copy's blade length now comes from the weapon's own data; it was read from a box that did not match where the copy's sword was drawn.
+  The weapon's physics body, what a hand or an object bumps into, keeps the body's size.
+  Play check: each draws a sword and compares. Log: `GripDiag` lines, temporary, own and copy in the same words.
+- [!] **Another player's body flickers again outdoors around Helgen (T-9; play 2026-12-19 21:29-21:34, after sleeping). Not fixed, cause not found; TEMPORARY logging.**
+  In Seen's game the copy's pose was lost at more than a quarter of the frame ends for its whole life (`moved by something else`), its bones reached 7 times their length, and some rotations were no rotations (`a bone the renderer cannot use`). The other game saw less of it.
+  It follows a sleep, as the players saw it: since 2026-12-12, a 10 s window with more than a tenth of its frame ends lost came only after one (12-13, 12-16, 12-19), apart from one single window and the warped-bodies build of 12-17. Not every sleep brings it.
+  On 12-19 the copy was clean before the sleep; the one made about a minute after it was bad from its first window. A guess, not shown: the game updates that copy while the frame end is writing its pose.
+  Rig, 2026-12-20 (MGO): `live-pose-kept-after-sleep` read clean before the wait, after it, for a copy made after it, and after a loading screen (0 to 2 frame ends lost in 10 s). It does not reproduce the flicker.
+  Not reproduced on the rig: at the Helgen spot the test copy was never drawn. `live-pose-kept` now allows 2 such frame ends in 10 s, not 99; not run since the change.
+  Play check: play around Helgen together, then send both logs, whether it flickered or not. Read `PoseKeepDiag: copy X, why it moved:`.
+- [ ] **After a sleep, the other player's fingers, and the sword or shield in their hands, hung loose by their hips (play 2026-12-19 and 2026-12-20, in every session after a sleep). Fixed, rig-tested on MGO, not seen in play.**
+  The pose is written onto a copy and written again after the game's own update of it. A bone that rounding had moved, or that the game updated at the same moment, was skipped and kept the walk animation's place, and the pose only turned it along with the hand, so it never came back.
+  Not caused by the sleep itself: a copy that stands still with its arms down shows it too, more often in a quiet room.
+  Now the whole body, not only the legs, is built again from the walk animation at every frame end before the pose goes on, and a node that only moves along with its parent is kept square.
+  Rig on MGO, `two-games-helgen.py` (two real games sleep in the inn): on the played build 87d5aa6 the fingers were 43 to 48 units from where the owner had them from 3 s after waking on; on 859d1fd 1 to 3 units. The script now checks it.
+  Play check: sleep together, then hold your hands up in front of each other; the fingers and a drawn weapon stay in the hands.
+  This rebuild now also runs for a player with leg trackers, whose legs the pose writes over it; the rig has no leg trackers, so only play can check that their copy's legs still follow the trackers.
+- [ ] **NPCs said only the first sentence of a line in the other player's game, or the rest came late (play 2026-12-20). Fixed (client, same protocol), seen working on the rig, not seen in play.**
+  Since T-343 a copy runs no AI: its scene starts a line, but only the AI goes on to the line's next sentence.
+  Now a later sentence (a voice file ending in `_2.wav` and on) from the speaker's game is played on the copy as it comes.
+  Rig on MGO, 2026-12-20, `two-games-helgen.py`: in the inn `Dialogue: AAF98 (server id ...) says ..._3.wav in scene 8A2000FA (sender's phase 3); a copy says only a line's first sentence by itself, so the sender's plays`.
+  Play check: a long line in a scene is heard whole in both games.
+- [ ] **Alduin slid through the air at the execution instead of flying (play 2026-12-20). Fixed (client, same protocol), rig-tested, not seen in play.**
+  A member's game leaves him to the leader's game to announce for 5 s (item below), and its own script had him perch meanwhile. As a copy he then refused the flight his owner started, as a perched dragon's graph does, and slid in his perch.
+  Now a dragon that did something by itself just before it became a copy starts its graph anew with its owner's first action, and an actor that appears passes on what it did just before.
+  Rig on MGO: `live-dragon-acted-first` red on the played build 87d5aa6 (2026-12-20), ok on 859d1fd (2026-12-21).
+  Two real games, 9fa38a4, 2026-12-21 (`two-games-helgen.py`): he landed on the tower in both games and flew in both, 3271 and 3496 units.
+  Play check: he lands on the tower and flies off in both games. Log of the game that does not run him: `Animation: copy 32DB7 had acted by itself here; its graph starts anew with its owner's '...'`.
+- [ ] **An NPC taken over while seated, or just out of a cart, froze for good, and the Helgen execution with it (play 2026-12-20; rig, two real games). Fixed (client, same protocol), rig-tested, not seen in play.**
+  Since T-343 a copy's AI does not run, so the game that takes an NPC over gets it with whatever idle its graph still plays.
+  Gained seated, this game's AI takes the seat away within about 3 s (sit state 3 to 0) while the graph stays in the furniture's idle (`bAnimationDriven` true); every action of the AI is then refused, and the NPC never moves again.
+  Seen in the play of 2026-12-20 (Ulfric and the riders at 16:38, AAF9A and AAF9B at 16:27) and on the rig: the officer 654F7 stood on her way to the block, and scene CD68E stood in phase 33 (859d1fd, two runs; her owner's game read sit state 0, animation-driven true).
+  Before T-343 she stayed seated as a copy and walked on (play 2026-12-19, rig 2026-12-20).
+  The same hold comes without a seat: Moava 8A075136 was gained walking by her owner's reports, just out of her cart, with her copy's graph still in the cart's idle; her AI did nothing after the gain and phase 14 of CD68E never ended (fce97ce, rig 2026-12-21 run 12; in three other runs her AI moved her on).
+  Now an NPC gained seated is watched for 6 s and sent the furniture's exit once its graph has held the idle alone for 1 s; one gained standing in an idle while its owner had it moving is watched for 8 s and sent the exit after 4 s.
+  Rig on MGO, fce97ce and 9fa38a4, 2026-12-21: `Takeover: NPC X lost its seat to this game's AI after the gain, its graph still in the furniture's idle; its graph took 'IdleFurnitureExit' to leave it` for 4 or 5 NPCs in each of three runs, the officer among them; she then walked toward the block by herself.
+  The watch of an NPC gained standing (9fa38a4) has not fired yet: in run 13 Moava was gained standing still, and her AI walked her on by itself.
+  Rig on MGO, efe0d21, 2026-12-21, `live-takeover-replayed-idle`: a copy now keeps the seat a replayed table idle gives it (sit state 3), and the seat watch took Tolfdir out of it at each of four gains; he walked off within 3 s. The test still counts invalid: on MGO this game never asks for him by nearness (no `Sending ownership claim for actor 1C1A1`), and he comes only when the bot leaves, after its checks. It was unreliable there before too (2026-12-19: invalid twice, failed, ok). Cause of the missing claim unknown.
+  Play check: the execution at Helgen goes on to the dragon; nobody stands frozen after the other player leaves. Log: the line above, or `Takeover: NPC X was gained walking by its owner's reports with its graph still in an idle here, and it stayed there; ...`.
+  In its 8 s the watch of an NPC gained standing cannot tell a held idle from one this game's AI has just started on it, so it could cut such an idle short. Watch for an NPC that stands up out of an idle right after a hand-over, with that log line.
+- [ ] **On MGO a man's genitals sometimes showed through his armor in the other player's game (MGO sessions up to 2026-12-25). Fixed (client, same protocol), rig-tested, not seen in play.**
+  MGO's mod "The New Gentleman" makes each man in armor wear an invisible cover item (`TheNewGentleman.esp` AFF), and it does so in both games. Our equip hook refused it on a copy, as only the owner's game may dress one.
+  An NPC's owner mostly sends the cover as an equip; a player's own game never does (0 of 101 equips in player 2's logs). So after a change of armor the player's copy had none until it was made again.
+  Now a copy puts that one item on by itself, and the owner's adding and removing of it is not applied to the copy (`ModCompat/BodyCoverItem`). Without the mod, as on FUS, nothing changes.
+  Rig on MGO, `live-copy-body-cover` (new, MGO only; an NPC run by the bot): cover not worn on v1.9.83-105-g490b1d8c (twice), ok on v1.9.83-108-g770a1509-dirty.8bfa35f, 2026-12-26; `live-equip` and `live-equip-twice` ok.
+  Play check: each player changes armor while the other looks; nothing shows through. Each game fixes what its own player sees, so both need the build. Log of the one who looks: `BodyCover: copy X puts its cover item on`.
+- [ ] **Ralof stood naked when the dragon came (play 2026-12-20, stage 100 of the intro). Fixed for the copy (client, same protocol), rig-tested, not seen in play.**
+  At stage 100 the game that runs him changes his outfit: the cuffs, his cuirass and boots come off, and a new Stormcloak cuirass and boots (Sentinel's, in MGO) go on. An outfit gives its items without an item change.
+  So the other game was told to put on a cuirass its copy did not have; the game ignores such an equip, and the copy stood in no cuirass.
+  Now a copy is first given an armour its owner put on, as hand items already were (`NpcEquipmentCheck::GiveIfMissing`).
+  Rig on MGO: `live-copy-outfit-change` red on the played build 87d5aa6 (twice), ok on 9fa38a4, 2026-12-21; `live-handoff-gear` ok. Two real games, 9fa38a4, run 13: his armour on in both games after stage 100, after the title, after the escape and in the keep.
+  Player 1 saw him naked in her own game too; her log has his new cuirass on him there (3 worn pieces a second after the change), and the rig did not show it. That part: cause unknown.
+  Play check: when the dragon comes, Ralof wears his cuirass in both games. If not, in the other game: `Equipment sync: remote actor 2BF9E could not be given X, which its owner put on`.
+- [ ] **At the execution in Helgen the officer stopped short of the chopping block, so the first prisoner never died (rig, two real games, 2026-12-21; not reached in play since T-343). Cause unknown.**
+  The block strikes once the headsman, the officer and the prisoner have each used it (its script `HeadChopBlockHookupScript`). In runs 11 and 13 (fce97ce, 9fa38a4) the headsman and the prisoner sat at it, and the officer 654F7 stood 188 units from it on her package `MQ101FortGuard1SitBlock`, sit state 0, her graph animation-driven, in both games. Scene CD68E stood in phase 41 and stage 90 never came.
+  She was not handed over then: the game that runs her had walked her there by itself from her marker, 878 units away.
+  Before T-343 she sat at the block within 3 s (rig 2026-12-20 run 6, play 2026-12-19).
+  `two-games-helgen.py` has her use the block after 45 s and logs it as OPEN ("captain at the block"); the axe then fell 19 s later and the rest of the intro ran.
+  Next: which idle holds her graph there, and whether a copy near her (whose AI no longer runs) stands in her way.
+  Play check: the officer pushes the first prisoner down and the axe falls.
+- [!] **From play on MGO, 2026-12-19: three things not fixed.**
+  After sleeping, one player's copy stayed about 270 units from where its owner had it for 14 s (`broke hands: 261.02`); the walk fix above may or may not change it.
+  After waking, a body looked bent out of shape (screenshot); the referee read nothing wrong then. Most likely the loose hands of the item above, which the referee does not read.
+  Parts of a held spell's effect were off the hand. Not reproduced.
+  The other player's game crashed in RaceMenu's skee64.dll, called from OBody, on an Imperial soldier in the intro; nothing of ours is on that stack.
+  Seen again on the rig, 2026-12-20, in the second game as a test loaded a save (`skee64.dll+0x16ec3b`, from OBody).
+- [!] **A copy that jumps a long way can stay drawn where it was (rig, 2026-12-19; not seen in play as such; cause unknown).**
+  `live-capture-file` made the bot's copy jump about 1,400 units; the game had it at the new place, and for ten seconds or more its body was drawn at the old one.
+  Twice in three runs with a long jump. Probably older than this build, not proven.
+  Log: `Referee: copy X broke intact: 1337 (limit 500)`, then `hands -- owner` with the copy's hands over 1,000 units off.
+- [ ] **A party member who became leader did not take over the NPCs around them. Fixed, not tested on the rig, not seen in play.**
+  Only joining a party as leader claimed them.
+  The claims now also follow a lead taken over, 3 s later, so a leader who left has had its NPCs handed on first.
+  Play check: the leader hands over the lead near a fight or a walking NPC; the NPCs keep moving and can be hurt as before.
+- [ ] **A crafted network message could take the server down or run it out of memory. Fixed, unit-tested.**
+  A faction count over the limit threw out of a reader that must not throw, and inventory and actor value lists had no limit at all.
+  Such a message is now dropped whole.
+- [ ] **The other player's hands stayed well below where they were, when their copy did not crouch with them. Fixed, rig-tested, not seen in play.**
+  The copy's arm was bent to the owner's hand only when the gap was 15 units or less in any direction.
+  Now that much of any gap is closed: up to 30 units in height and 15 sideways, so a wider gap never makes the arm jump or move the wrong way.
+  Rig: `live-hand-height` red on the build before (hands 19 units off), green with the fix (0.0).
+  Rig on MGO's XPMSE skeleton, 859d1fd, 2026-12-21: ok, 18 hands at a median of 0.0 units.
+  Play check: player 1 crouches or stands tall with a hand out; on the other screen the hand is at the same height.
+- [ ] **A copy left waiting to sheathe kept the next weapon on its hip. Fixed, rig-tested, not seen in play.**
+  A forced sheathe starts no animation on a copy, so it could wait for good, and the owner's next draw was never applied.
+  The draw now ends the wait.
+  Rig: the long two-player script `live-journey`, sword step (failed before, the sword hung in its sheath for 40 s).
+  Log: `Weapon of player copy X set drawn (first pass); the game went from wantToSheathe to drawn`.
+- [ ] **Quest scenes stop in one player's game when an NPC of theirs is run by the other (T-135; play 2026-12-19, Helgen with Alternate Perspective). Fixed in 41f6e838 (client and server, a protocol change: every player and the server need it), not seen in play.**
+  A scene's phase without conditions waits for its NPCs' packages, and a package ends only in the game that runs the NPC; in the other game the scene stood there for good. Helgen stopped at stage 70: the inn scene 8A2000FA never ended, so Matlara never came free for the next scene (CD68E). In the tower, scene D0594 stood in phase 16 in player 2's game.
+  Now the game that runs the NPC says when its package is done, and the others go on (`SceneService`). Unit test `[scene-sync]`; rig on MGO, 2026-12-19: `live-scene-sync` ok (a scene stands 45 s on an NPC the bot runs, then goes on and ends) and `live-scene-sync-owner` ok (this game runs the NPC and tells the party).
+  The game that runs the NPC says it again every 5 s while its scene plays, so a player who joins, comes back or loads a save in the middle hears it too; rig on MGO, 2026-12-19: `live-scene-sync-rejoin` ok, and red on the build before.
+  Not covered: a scene that has already ended in the game that runs its NPC while it still plays in another, as nobody is left to say it.
+  Rig on MGO, 2026-12-20, two real games (`two-games-helgen.py`): the whole of Helgen was played twice, from the inn into the keep, and every stage checked came in both games.
+  Since T-343 a copy does not finish its lines either, and a phase waits for those too: on the played build 87d5aa6 the execution scene CD68E stood in phase 0 in both games for good (play 2026-12-20; rig, two real games: stages 85, 90 and 100 never came).
+  Since 859d1fd the game that runs the NPC tells the party about its finished lines as well. Rig on MGO, 2026-12-20, `two-games-helgen.py`: the scene went on together from phase 0 to phase 33, where the officer's freeze held it (item "An NPC taken over while seated, or just out of a cart, froze for good").
+  Rig on MGO, 9fa38a4, 2026-12-21, two real games: the whole intro from the inn into the keep, every stage in both games, both players able to move 0.2 s after the title (in play 2026-12-20 player 2 could not move until player 1 left, because Ralof's line in scene D0594 never ended there). The execution needed the test's help at the block (item "At the execution in Helgen the officer stopped short").
+  Play check: the whole of Helgen together. Read `SceneSync: package action N of scene X is complete for Y, run here; told the party` (or `dialogue action`) and, in the other log, `set complete here in phase N`. If a scene still stops: `SceneSync: scene X has stood in phase N for 45 s, waiting on package action ...` names the NPC and who runs it.
+  A finished line from the game that runs the NPC moves the other game's scene on, even while its copy, which started the line a little later, still speaks; listen for the end of a line cut off by the next one.
+- [ ] **In the keep at Helgen, Ralof went to his friend's body and stayed there, saying nothing (play 2026-12-19 21:52). Fixed (client, same protocol), rig-tested with two real games, not seen in play.**
+  Player 1's game, which ran Ralof, was still loading the keep when player 2's reached stages 220, 200 and 250 of the intro, and got all three in the same moment. A stage's scripts run a moment after it is set, and a later stage picks its scripts by what the earlier one set, so his scene never began there; player 2's waited for him (`scene 4E1E2 has stood in phase 1 for 45 s`).
+  Now every game runs stages one after another: the next waits until the scripts of the one before are done, 2 s at most (`QuestService`).
+  In the leader's game a lower stage still goes before one a playing scene holds back (unit test `[held-stage]`).
+  Rig on MGO, 2026-12-20: in `two-games-helgen.py` player 2 goes into the keep first, and Ralof's scene 4E1E2 played in both games. The old build never got that far on the rig, so there is no red run.
+  Play check: enter the keep one after the other. Log: `Quest stage N for 3372B waits for the stages before it`, then `Applying held quest stage N for 3372B, the stages before it have run`.
+- [ ] **Alduin appeared at the execution and did nothing, so the story stopped (play 2026-12-19 21:33). Fixed (client, same protocol), rig-tested with two real games, not seen in play.**
+  Both games' scripts switch him on. Player 2's game announced him first and then handed him to player 1's, the leader's. He had been a copy there as he appeared, so the one action that starts him was lost, and he did nothing more.
+  Now an NPC that a member's own script switches on is left to the leader's game to announce for 5 s, as long as the leader is there too.
+  It is not waited for while the server still has it as another game's: at the tower the script switches him off and on again, nobody announces him then, and player 2's game ran him by itself for those 5 s (builds 5d8029a and 8b461a3 on the rig).
+  Rig on MGO, 2026-12-20, `two-games-helgen.py`: he flew in both games (7134 units). On 46da546 he was player 1's again 0.02 s after the switch at the tower.
+  Play check: he lands, shouts and flies off in both games. Log of the one who does not lead, if nothing came from the leader's game: `Actor 32DB7: no character from the leader's game within 5 s of its switch on; announced here`.
+- [ ] **A body dressed by a script in its first moment lay there naked for the other player (play 2026-12-19 21:33, the beheading mod's second body at Helgen). Fixed (client, same protocol), seen working in the rig's log, not seen in play.**
+  Its clothes came while the copy still waited for its 3D, and the copy then put on what it had worn as it was made. Now such a change goes into what the copy is still to be given.
+  Rig on MGO, 2026-12-20: `CopyInventory: waiting copy 100035, ... applied to the inventory it is still to be given`.
+  Not fixed: each game's mod still makes a body of its own, so there are two. The other game's one then falls through the ground and is switched off after about 7 s (`CorpseFall:`, then `FallStop:`); see "Player 2's game slowed to 6 fps" for that fault of copies that come as a body.
+- [ ] **An NPC stands frozen after the other game hands it over (T-320; play 2026-12-19, Torolf AAF97, the second half of the stop above). Fixed in 33ba7fc1, not seen in play.**
+  The server replays an NPC's last idle on a copy made late, so a copy could sit "at a table" with no table; taken over like that, its AI was refused every action. Torolf was taken over like that three times in the two logs, and did nothing in the 6 s after each time.
+  Now the server forgets the idles of an NPC that went through a door (`went to another place: the N actions kept for its copies are forgotten`, server log), and the game that takes such an NPC over takes it out of the idle (`Takeover: NPC X sat in its furniture as a copy here by its graph alone; its graph took ...`). Unit tests `[replayed-idle]`, `[cell-place]`; rig on MGO `live-takeover-replayed-idle` ok: the NPC leaves the pose and walks off within 3 s of the gain.
+- [ ] **Cart riders climbed out through the middle of the cart and died in a heap, and the cart horses stopped on the way (T-321, O-19; play 2026-12-19 12:58 and 21:29). 33ba7fc1 was not enough; fixed now in client and server (same protocol), rig-tested with two real games, not seen in play.**
+  Two ways led there. The leader's game asked for seated riders 2 s after the cart stopped; since 33ba7fc1 only once a rider has been off its seat for 2 s.
+  And the server by itself handed the leader every NPC its game had announced, 10 s after its arrival, in the middle of the ride: about 20 at once, with the driver, the prisoners and both horses among them. A horse taken over stops, and the cart behind runs into it. The server cannot see that an NPC rides.
+  Now the server no longer does that. The leader's game asks for each NPC itself once it is near and not riding, and for a cart horse once it has stood for 2 s.
+  It asks for none in the first 10 s after a loading screen or the connection: the server holds such a claim back and grants it at the end, and a horse that stood when it was asked for was walking by then (rig, 2026-12-20).
+  Player 1's server and player 1's game need the new build together: an older client on the new server would no longer take over the NPCs around its player.
+  Rig on MGO, `two-games-helgen.py`: red on 2026-12-20 morning without the server's part (the driver and the prisoners died, the ride stopped at stage 42), green with it (all live, the intro goes on); with the 10 s wait too, neither horse was taken over. Bot pair `leaderannounce` ok, unit test `[rider-claim]`.
+  Play check: the carts' ride and arrival in Helgen; both players see each rider climb out at the back. Not explained: the naked NPC spinning under the second cart.
+- [ ] **One player is fined for what the other did (T-322; play 2026-12-19 12:52, the inn at Helgen: player 2's Flames, player 1's bounty). Cause not certain; a guard and TEMPORARY logging since 33ba7fc1.**
+  Player 1's game raised two theft alarms while player 2's Flames played on their copy there. The game bills its own player for a theft by its player or by an actor marked as its follower. A theft by a copy that carries that mark is no longer reported here; a theft by any other copy is, so this game's guards and shopkeepers still react to it.
+  Rig on FUS and MGO, 2026-12-19: `live-copy-theft` ok (the copy's theft fines nobody, marked or not; the player's own does).
+  Nothing of ours gives a player's copy that mark, so it is not known that this was the cause.
+  Read `TheftDiag: theft by X (...)`: who was named, whether marked as a follower, which object, and the code it was reported from. If it names player 1's own character, or a copy without the mark followed by a bounty, the guard does not cover it and that code is the cause.
+- [ ] **The tower wall Alduin breaks stayed whole in player 2's game (T-323; play 2026-12-19 13:11). Cause not certain; TEMPORARY logging since 33ba7fc1.**
+  The wall (6CF54) is dragon furniture: it opens as the dragon using it bites. In player 2's game Alduin is a copy, which refused most of what it was sent and uses no furniture. `DragonActionDiag:` now logs in both games what a dragon performed, or its copy replayed, and whether it was taken: compare `PerchTowerAttackSmashBite` and what came before it.
+  In play both games were offline when the tower scene began and connected in the middle of it (13:10:40 and 13:10:49). Two real games on the rig, f29fba0, 2026-12-19, stages of D0593 set by script: with both connected from the start the wall broke in both games. There player 2's Alduin had gone to the wall through his own AI (`EnterPerchTowerAttackInstant`, target 6CF54) 66 ms before he became a copy.
+  In play 2026-12-19 21:50, both connected from the start, the wall broke in both games. On the rig on 2026-12-20 the bite was taken in both games too; the wall itself was not compared there. `two-games-helgen.py` compares it now, not run since.
+  Rig on MGO, 9fa38a4, 2026-12-21, `two-games-helgen.py`, both connected from the start: the wall broke in the first game only (its piece moved 383 and 0 units). The second game replayed the bite (`PerchTowerAttackSmashBite`, taken) on its copy of Alduin.
+  Not tried to the end: player 2 connecting between the perch and the bite. `python Tools/VR/two-games-cutscene.py MQ101DragonAttack 10 15 20 22 25 30 35 40 --load --at 6CF54 --limit 40 --join-after 35` does that and compares the wall (its piece `Chunk06`, 383 units between whole and broken) in both games.
+- [ ] **A player who joins during a quest never gets the stage it has reached (rig, two real games, f29fba0, 2026-12-19). Not fixed, not seen in play as such.**
+  Player 2 joined after stage 50 of D0593, set by script in the leader's game: two minutes later its quest was still at stage 0, though the 988 references the leader's scripts had switched arrived at once. The server sends a stage only when it changes (`QuestService::OnQuestChanges`); `Party::QuestStages` only drops doubles.
+  32 of 489 objects near the tower then differed, among them the stone blocks `HelgenStoneBlock01` to `05` and 26 invisible walls, gone for the leader only. Why those were not among the 988 is unknown. Rig check: the line above with `10 22 25 35 40 50 --join-after 50`.
+- [ ] **Lokir (654FB) lay dead in player 1's game only (T-324; play 2026-12-19 12:57 and 21:29, on the cart). Fixed (client, same protocol), rig-tested with two real games, not seen in play.**
+  His own quest script killed him there (`MQ101LokirScript.OnHit`): it kills him once an archer it looks for hits him. PLANCK reports every physical bump as a hit by nobody, and a copy riding the cart bumps into its seat and its neighbours (16 hits on him in 20 s); where no archer is set, the script takes nobody for the archer.
+  Now a hit by nobody on a copy is not told to this game's scripts; the game that runs the NPC still has its own hits, and a hit with an attacker goes through (`Copies/HitByNobody.cpp`).
+  Rig on MGO, `two-games-helgen.py`, 2026-12-20: red on three builds before (dead in the leader's game only), green with it.
+  Play check: the ride; Lokir sits, talks and runs in both games. Log: `HitByNobody: copy 654FB was hit by nobody here`. TEMPORARY `SpawnDeathDiag:` stays for any other copy that dies here alone.
+- [ ] **An error box from "Save & Load Accelerator for SKSE Cosaves" stopped the start of the game (`Memory could not be allocated sufficiently close to the SKSE64 DLL`, 0xC0000017; player 2's PC, MGO, rig, 2026-12-20). Not fixed: a fix is written and left out for now, as player 2 decided; not seen in play.**
+  Windows sometimes puts SKSE at the lowest free address, which the launcher had kept free from `0x78000000` on. That mod looks for memory up to 2 GB below SKSE, so it fails for any address under `0x80000000`; the game waits until someone presses OK.
+  It is rare: 9 of about 145 starts on player 2's PC landed at `0x78000000`, and only MGO has that mod.
+  The fix keeps everything below `0x80000000` blocked while SKSE loads (`kSkseReach` in `SELowZone`). Tried in one such start on the rig: SKSE landed at `0x80000000`, with no box and all 189 plugins loaded.
+  Log: `SKSE VR is at 0x78000000` is a start it can happen in.
+- [ ] **Both games crashed on loading a save after a player's own potion had been dropped (rig, two real games, 2026-12-19 23:32). Cause unknown, not seen in play as such.**
+  `SkyrimVR.exe+0x29b46c`: the game deletes the dropped item and reads the potion it was made of, which is freed already. Our sync had put that potion in the world.
+  The hub has the same crash twice from sessions without our mod, so it may be the game's own. Test: one game, offline, drop a brewed potion, load a save.
+- [ ] **The two cart drivers are swapped between the games (seen in both logs, 2026-12-19). Not fixed.** Quest 3372B fills its aliases 17 and 29 in a different order in each game, so a line or a package meant for one driver reaches the other. Related: T-75.
+- [ ] **A body pushed with a sword, which the other game runs, was not seen moving by the other player (T-318; play 2026-12-16 20:32, the spider). Fixed in 8e9094b6 (client only, same protocol), not seen in play.**
+  Player 2's game ran the spider's corpse; player 1's sword pushed it with her hand 74 units off (`no hand of this player's is on it (nearest 74 units); left to its owner`), and her game later put it back. A body another game runs was taken over only with one of this player's hands within 40 units.
+  Now a drawn blade within 25 units of the body counts too, once the body had lain still for 1 s (a body falling from the killing blow is never taken), and not while another player's hand is within 40 units of it (a hand holding it wins over a blade poking it): `BodyClaimRule.h`, unit test `[body-claim]`. The body's nodes are walked only while a blade comes within the body's reach of its root (measured once a second). The rig cannot push with a blade; `live-body-grab` covers the hand path. On MGO that script was red on 2026-12-19, its first runs there: this game asks for the bear, gets it and sends it, then HIGGS lets go while the player walks off far faster than on FUS (2612 units in 10 s against about 550). On FUS it is ok on the build after (8 checks), so the change to the sword did not break the hand path there; it never ran on MGO with an older build. Cause not certain. Play check: drag a body by hand on MGO.
+  Play check: push a corpse of the other game's with your sword, the hand well off; the other player sees it move, and your log says `Body X is moving here with this player's blade on it`. A refusal says what the blade did (`no blade of this player's touched it`, `last touched it N ms before it moved`, `another player's hand holds it`, `lay still only N ms before`).
+  Play check: one player holds a body still in a hand while the other pokes it with a sword; it must stay with the holder, not go back and forth (`asking for it` lines in both logs).
+- [ ] **Skeever bodies the other game runs, pushed there, were not seen moving here (play 2026-12-16 20:31-20:33). Cause unknown.**
+  Player 1's game ran the skeevers and sent her moves of 3B9F9 and 3B9F7 (`is being moved here and has no humanoid skeleton; sending where it is` at 20:30:46 and 20:30:50 on her clock). In player 2's game the copies were then far from where her game had them: `CorpseFall: 3B9F9's ragdoll lies 2666 units below where its owner's corpse is`, then `CorpseDiag: 3B9F9's ragdoll lies 13961 units from where its owner's corpse is, in the player's view; it waits until the player looks away`; `3B9F8's ragdoll lies 79 units ... it waits until the player looks away`. Her pushes never reached the sword check above, since her game ran them. No log mentions the desiccated corpses of the same report.
+- [ ] **NPC attacks on player 2 did no damage (T-319; play 2026-12-16 20:32, the spider). Cause unknown; TEMPORARY diagnostics in dab9af29, not seen in play.**
+  Player 2 saw the spider attack him for about 10 s at the end of the fight (20:32:12 to 20:32:24 on his clock) and was never hurt; player 1's game saw him at full health just after. Player 1's game ran the spider, set it on player 2 after each of his hits, and it spat venom twice (20:31:55, 20:32:09); whom it bit was not logged.
+  TEMPORARY `NpcHitDiag`: in each player's game, every 10 s during a fight, each NPC copy's attacks replayed within 500 units of the player (taken, refused) and each NPC's hits on the player; in the game that runs an NPC, a line each time it turns its fight onto a player, off one, or to the other (`NpcHitDiag: X (name) now fights player N, D units away, before ...`). Rig: `live-npc-fight-switch` on dab9af29 logged the bear's fight on the player, then its switch to the bot's character (the script's step back onto the player could not be set up in the game and was dropped).
+  Play check: let an NPC the other game runs attack you; say whether you were hurt, and read `NpcHitDiag:` in both players' logs.
+  Seen in the same fight, not the cause: player 2's heavy blows (10 and 11) threw his copies of a bandit and the spider to the ground for 6 s each while their owner's game had them fighting on (get-ups refused three times, then the 6 s fallback). A fix (stand at the first refused get-up) was held back on 2026-12-16 to keep the batch small.
+- [ ] **The menu a trade opened closes when the trade ends (T-263; asked 2026-12-16). Built in fae62a4d (client only), not seen in play.**
+  Completed, declined or cancelled: the trade window and the menu close (`Trade: closed the menu that trade N opened`); a menu the player opened before the trade stays open.
+  Rig: `live-trade-close-menu` red on bd97e189, green on fae62a4d (a completed and a cancelled trade close the menu, no cancel of its own is sent, a menu the player opened stays); `live-trade-window` ok.
+
+- [ ] **Another VR player's spells drawn off its copy's hands (play 2026-12-16 20:10-20:11 on bd97e189: smoke off at first, then the whole spell). Fixed in 347e056a (client), not seen in play.**
+  Player 1's log: from 20:10:53 to 20:11:28 the copy's magic nodes sat 31 and 33 units from its hands instead of 10, while its hands were where its owner held them.
+  Cause: the pose carried each magic node along with the hand, and since the pose replay each frame end starts from the last one's transforms; a frame without a pose (out of view, the owner in a menu, the bot's replay ending) let the hand move back to the animation without it, and the gap stayed until the copy was next unposed.
+  Now `PlaceBelowMagicNodes` puts each magic node where its own local transform puts it under the hand as posed, every frame end, before the spell art is hung from it.
+  `SpellArtDiag` now also says how far each magic node is from where its local puts it (about 0 when placed).
+  Rig: `live-spell-swap-hand` (the bot replays the player's stream, swaps spells and a sword while its copy has no pose, then replays again): red on 71139b9 (magic nodes 64 and 69 units off the hands for 20 s), green on 5108412 (every reading 8 units); `live-spell-hand-art` and `live-spell-heal-light` pass.
+  `live-spell-hand-art` had shown the same jump (62 and 68 units) and passed, as it checks only the art against the magic node.
+  Not explained by these logs: the sword "several seconds" late or a spell shown instead (20:14). Its weapon was placed in the hand from 20:13:28; from 20:13:57 its owner was in the journal and sent no new pose, so the copy stood still as it should.
+  Rig on the fixed build: `live-hands`, `live-copy-size`, `live-weapon-grip`, `live-pose-kept`, `live-copy-weapon-swap`, `live-sword-pause`, `live-torch-hand`, `live-blade` pass; `live-copy-walk-posed` failed once (chest 25 from the hips), then passed twice on the build before the fix and twice on the fixed one; `live-weapon-grip-left` was invalid (the rig could not switch on left-handed mode).
+  Play check: ready spells, open and close a menu, walk out of view and back; the spells stay in the copy's hands. Log: `SpellArtDiag: ... magic node N from the hand` stays about 10.
+- [ ] **A sword equipped while the copy's hands are out stayed in its sheath (screenshot 2026-12-16: a spell in the copy's left hand, the sword at its hip). Fixed in 347e056a, seen on the rig, not in play.**
+  Two causes, both measured on the rig (`WeaponNodeDiag`, TEMPORARY: what hangs below each weapon and sheath node, every 5 s per copy):
+  the copy's own AI asked every second to put its weapon away (`Actor::DrawWeaponMagicHands`), its graph refused the sheathe, and it sat in "wantToSheathe";
+  and a weapon equipped on a copy whose hands are out is hung in its sheath, and only the equip animation's draw event moves it to the hand, which a copy never plays.
+  Now `CopySheatheGuard` (Character's vtable slot for DrawWeaponMagicHands) refuses a copy's sheathe unless this game forces it, as the owner's own sheathe does (`SetWeaponDrawnEx`).
+  And `PlayerCopyWeapon` moves a weapon its owner holds drawn from the copy's sheath to its hand after a second, with the game's own call from that draw event (Actor virtual 0x5B0): no animation, no sound.
+  Rig: `live-sword-from-spell` (Flames in both hands, then the sword equipped with the hands out) red before (the sword under WeaponSword for 25 s), green now (under WEAPON, 7 units from the hand, 2 s after the equip).
+  `live-sword-pause`, `live-copy-weapon-swap` (whose swords also sat in sheaths before; never checked), `live-spell-swap-hand`, `live-weapon-grip` pass.
+  Tried and dropped on the way: a forced draw at the equip, a take-back of the asked-for sheathe, a sheathe-then-draw, and a guard on the ActorState setter (it refused the end of every real sheathe).
+  Known gap: a copy whose owner has not drawn or sheathed since the copy came (it arrived drawn, or after a reconnection) is not checked until its owner does.
+  Play check: with spells ready, swap one hand to a sword; the other player sees the sword in the hand within about 2 s. Sheathe; the copy sheathes. Log: `PlayerCopyWeapon: copy X showed Y in its sheath ... moved to its hand`, and `CopySheatheGuard:` lines.
+
+- [ ] **Trading starts by talking (T-263): committed in bd97e189, on FUS and MGO (client, menu, server); rig green, not seen in play.**
+  Activating another player opens the game's message box with their name, "Let's trade" and "Never mind"; an invitation opens a box for the invited player, "X wants to trade with you", Trade or Not now, once they are out of menus and loading screens.
+  Trade opens the trade window for both; Not now tells the inviter "X said not now". The player list's Trade button is gone. On flat no box opens yet: activating invites at once, as before.
+  Rig on 1ef92b4: `live-trade-activate` (talk, Never mind, then Let's trade), `live-trade-ask` (the box, Not now, Trade with the real Activate key, a box that waits for an open inventory), `live-trade-window` and `live-trade-decline` pass; the red half was not run on the old build (its checks read log lines and a box only this change makes).
+  Known limit: a box closes itself (its "no" pressed through the game) only when it is the box shown; one still queued behind a game box shows later, and pressing it does nothing.
+  Play check: talk to the other player, press Let's trade; the other player gets the box in front of them without opening a menu; Trade opens the window on both sides. If pressing Let's trade or Trade behaves like Never mind or Not now, the button numbering is off (log line `ChoiceBox: the game answered with N`).
+
+- [ ] **On MGO the sliding fix warped another player's copy (play 2026-12-17 19:41 on 6dbe082: hands twisted and far off, a giant weapon, the body growing, a hand at infinity). Guarded, rig-tested on FUS only, not seen in play.**
+  MGO's skeleton (XPMSE) hangs NPC Spine1 below "CME Spine [Spn0]" and "CME UBody", helper nodes between the waist and the skeleton root.
+  The walk animation's rebuild (665a8aeb) only carries such nodes and seated the whole upper body on "CME Spine" each frame: the hips sat 122-129 units off on average and the error compounded.
+  Both logs: 166-211 nodes on the rebuild's list (16-22 on FUS), copy hands 10-20 units from the owner's, a hand rotation stretched 1.5 times; MGO's log has no rebuild line before 2026-12-17, so this was its first run there.
+  Now `StanceRebuildUnderstands` leaves the list empty, so the copy is posed as before 665a8aeb (legs may slide), when a node between NPC Spine1 and the skeleton root is not an "NPC" bone or Spine1 has no flattened bone; it logs once which.
+  The rig has no XPMSE skeleton: on FUS the check stays quiet (17-18 nodes listed) and `live-copy-walk-posed`, `live-hands`, `live-copy-size`, `live-pose-kept`, `live-sword-from-spell`, `live-spell-swap-hand` pass.
+  Play check on MGO: walk side by side; the copy keeps its shape. Log: `VRBodySync: the walk animation's rebuild is off for a copy's skeleton: ... CME Spine [Spn0]`.
+  Still open: sliding on MGO, which needs the rebuild to rebuild the CME nodes too, and a rig profile with MGO's skeleton so body changes are tested on it.
+
+- [ ] **Another VR player's copy slides (seen 2026-12-13 08:20 by both players on 7382ddec). Cause found in play logs (f3276f7, MGO, 16:46-16:48); fixed in 6abb428 (FUS and MGO, client and server), not committed, not seen in play yet.**
+  Rig on 6abb428 (cannot be red for this): `live-copy-walk-posed` (feet up to 75 units, chest within 9 of the hips), `live-pose-kept`, `live-copy-size`, `live-spell-hand-art`, `live-spell-heal-light`, `live-copy-weapon-swap` all pass.
+  Play check: walk side by side in view; the copy's legs walk, and its `LegLocalDiag` lines show the foot moving while the copy is in view and travelling.
+  Physics bones below the waist (skirts, tails) now follow their parent instead of being held, and a copy in its knock ragdoll is left to the ragdoll; watch those in play.
+  Play, 2026-12-13 16:46:59 and 16:47:04 (player 1's game, player 2's copy 136 and 310 units away, in view, posed every frame end): the walk animation still turned the calf (up to 69 degrees) while the drawn foot moved 3 and 5 units against the pelvis, as the copy travelled 573 and 411 units.
+  So in play the pose replay holds the legs in one stride while the animation runs underneath; on MGO the animation moves the calf node only (its flattened local never changed in play, but changes about 220 of 300 frames on the FUS rig), which may be why the rig does not show it.
+  The kept-aside change below is now in the tree: each frame end builds the lower body again from the animation's locals and seats the upper body on it.
+  Thought first: the pose replay keeps every bone, legs too, so the walk animation would never reach them (PoseKeepDiag: every frame end finds the bones where the last one left them).
+  The rig says otherwise: on 7382ddec a posed copy replaying a real walk swings its feet 45-47 units against its pelvis (`live-copy-walk-posed`), as walking legs do.
+  A change that builds the legs and waist again from the animation each frame end, and seats the upper body on them, was built and is green on the rig (feet 53, chest within 9 of the hips, `live-spell-hand-art` and `live-pose-kept` pass); it was kept aside, as the rig cannot show the bug it fixes.
+  `live-copy-walk-posed` now records a real walk (the walk key), keeps the copy in view so it stays posed, reads it during the playback, and checks `copy feet moving` and `copy chest on hips`: a guard, not a red test.
+  In play, check (build f3276f7 or later, both players): walk next to each other for a minute. Each game logs, every 5 s per copy, `LegLocalDiag: ...`: whether the walk animation turns the calf, whether the foot moves against the pelvis as drawn, how far the copy travelled, and whether the game runs it in high process.
+  Rig, 2026-12-13: once in seven runs a copy froze whole: its animation did not change at all (0 of 300 frames) while it travelled, and its drawn body fell behind its place; in every other run the calf turned 25-75 degrees and the foot swung 35 units.
+  From play: legs still while the body moved, only walking tried; no sliding on e3ea6cb the evening before, when arms grew and shrank instead. So it came with the changes between e3ea6cb and 7382ddec, most likely the arm fix there (the root no longer written back for a living player; kept bones carried along with the root).
+- **Crash 2026-12-13 08:27 (player 1): another player readied Healing, and its light under the copy's hand crashed the game. Fixed (3379352, FUS and MGO), not committed.**
+  Our own TEMPORARY SpellArtDiag counted the children of every object under the magic nodes; a light has none, and its colour was read as a child list (`VRBodySync::LogSpellArt`). Now only a node's children are counted.
+  Rig: `live-spell-heal-light` (the bot readies Healing in both hands while its copy is posed): red on 7382ddec (the game crashed at 0x1459374BC, as in play), green on 3379352 (the light is listed under the hand, the game goes on). `live-spell-hand-art` passes.
+- **Helgen intro: one Headsman, one Priestess, one set of Thalmor (a protocol change: every player and the server need build 9fa1119 or later, uncommitted).** Play the intro together, in a party.
+  Each game made its own set when it started the intro (quest aliases that "create a reference"), and showed the other game's too: two of each (12-12 17:50).
+  Now a party member's own actor for such an alias is hidden behind the party leader's, as a ghost, and its server character is released; the leader always keeps its own.
+  It comes back when the leader's actor leaves this game, or when the party or its leader changes; when the leader's game deletes its actor, the member's stays off.
+  Rig: `live-quest-twin` (the bot leads and owns a fighter made for ArenaWagerFighterQuest's alias 0; the game starts that quest and makes its own): red on e4ce557 (the check switched off: two fighters, nothing gives way), green on 9fa1119. Unit tests `[quest-twins]`.
+  Not seen in play. In play, check: the member sees one Headsman and one Priestess, and the intro still moves on for the member. Log: `QuestTwins: actor X of this game gives way to Y`.
+  Known limits: a leader's actor rebuilt here (cell reload) shows the member's own for up to 2 s; a leader who reconnects gets a new player id, so actors made before no longer match; the rig used a quest fighter, not the intro itself.
+- **Helgen intro: a Thalmor its own game's script switches off is gone for everyone (uncommitted).** The script disabled each game's Thalmor, and the other game took them over alive, so they fought next to the carts (12-12).
+  Now a temporary actor its own game switched off while its cell is loaded is released as deleted, not handed over.
+  Rig: `live-temp-disable` red on c61ad5e, green on e4c0b98; `live-activate-temp` and `live-copy-abandon` still pass. Not seen in play.
+- **The recorder is a watcher, not a player (a protocol change, uncommitted).** It joined the party, the sleep vote ("Waiting for Recorder") and was handed NPCs (12-12).
+  Now a watcher is left out of the party, the sleep vote, NPC hand-overs, the hour count and the public page.
+  Rig: bot pair `sleepwatch` red then green; `live-record-unseen` green on 9fa1119. Not seen in play.
+- **Crash 12-12 17:51:59 (player 1, Helgen): a rider died while its horse had no AI process.** Not fixed, not reproduced.
+  `Actor::Kill` (0x14060C340) knocks the dead rider's mount with force 0 so the rider falls off, and calls its process's `KnockExplosion` (0x140686920) without checking for one; the process was null.
+  The rider was most likely the Thalmor FF001BF0 that player 1's game had taken over from player 2's, the hand-over the entry above stops. Which horse it was, and why it had no process, is not in the log.
 
 - **NPCs thrown when many are gained at once (T-73; a temporary measurement, client only).** Not seen in play with it.
   Look: after a loading screen into a busy town, when many `Gained ownership of actor` lines land in one second, say whether any NPC flew.
@@ -204,6 +771,15 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   If not: `Takeover: NPC X was moving as a copy here`, `TakeoverDiag: NPC X as it is gained`.
 - **Pull an item off a body the other player's game runs,** then drop something from your inventory. Both show for the other player.
   If not: `BodyTake: X xN taken off Y`, `Dropped item`.
+- **Leave an interior while the other player stays in it, then walk straight back in (O-15 item 1).** The other player is there at once, not after a minute.
+  In play 2026-12-12 player 1 was invisible to player 2 for about 75 s after this; fixed in the uncommitted client of 2026-12-12 (`RunSpawnUpdates` places a waiting copy of a player indoors), rig `live-copy-interior-return` red before, green after; not seen in play.
+  If not: in the returning player's log, the other player's `CharacterSpawnRequest` just after the load out, and no `SpawnReveal: copy ...` once back inside.
+- **A cart ride of an alternate start together, such as Alternate Perspective's Helgen (O-15 item 3, O-19).** The drivers and prisoners stay seated all the way, and the ride goes on to Helgen.
+  On 2026-12-13 the leader's game took the riders over mid-ride as each came within 6000 units, and each died or got up within a second; the intro then waited at MQ101 stage 42 for the dead driver's `ExitCartEnd`.
+  Since 2026-12-13 the leader's game leaves such an NPC alone while it rides; since 33ba7fc1 also while the cart stands; since the build of 2026-12-20 the server hands none over by itself, and the cart horses are left alone too (see "Cart riders" above); rig `two-games-helgen.py`, `live-leader-claim-rider`.
+  Not covered: escorts on foot.
+  If not: in the leader's log, `LeaderClaim: actor X (server id Y) rides in its owner's game` and `... has been off its seat for 2 s; asked for now` against the ride's times. TEMPORARY `SeatDiag:` lines in both logs:
+  `SeatDiag: NPC X becomes a copy here (...)` and `1 s after becoming a copy` (the sit state as a game gives the driver up), `after this game ran 'IdleCartDriverExit' on it (taken|refused)` and `5 s after 'IdleCartDriverExit'` (did the exit finish, was a fight on).
 
 If there is time:
 
@@ -221,6 +797,17 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 `logs/process-end.log` if a game vanishes.
 
 ### Reported or changed from 2026-11-02
+- [ ] **Copies are checked all the time by a referee, and every rig script fails when it reports a break (rig only).**
+  Each frame a posed player copy is measured: all bones near its actor, bone lengths, size, hands where its owner has them, spell and weapon at the hand, a held weapon present and drawn.
+  Log: `Referee: copy X broke <rule>: value (limit)`; a script that breaks a rule on purpose says `# referee allows: <rule>` in its header.
+  The bot now draws when the pose it replays holds a weapon, and claims a weapon only in a hand it equipped one in.
+  Each rig script now leaves the player's hands as it found them: a bow left equipped by one failed the two after it, and a drawn sword the walk test.
+  A dead body another game is dragging is measured too (in one piece, where its owner has it, bone lengths): `Referee: body X ...`, rig `live-body-judged`.
+  A bow or a left-hand weapon missing from the copy's hand fails a run (`live-offhand-bow`).
+  A fault that comes and goes faster than every half second counts as staying.
+  Not covered yet: living NPC copies, what other actors and the world look like, and anything the game undoes after the pose is written.
+  A script that plays the player back to a copy that is never posed is now reported invalid instead of passing.
+  A headset or hand held by one script is let go when it ends, and the bot no longer reports outdoor grid squares while indoors (its copy was removed right after it appeared).
 - [!] **A potion or poison brewed in one player's game did not exist in the others** (T-270). Changed in build v1.9.83-25-gb660d696-dirty.c414e1e, a protocol change (e6120af7: every player and the server need it); rig and bots only, not seen in play.
       A brewed potion or poison has a form id only its own game has, so another game could not find it (`which this game does not have`, `Object to add not found`) and a poisoned weapon arrived clean.
       An item now carries the brew's effects (`Inventory::Entry::BrewedPotion` and `BrewedPoison`, base `FFFFFFFF:0`), and the other game makes the same brew with the game's own manager of player-made items, which hands back one it already has.
@@ -344,7 +931,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
         Hands were within 0.4 units of the held pose in the first half second after closing, so nothing waits for the body to settle. The rig has no real VR arms.
       - Left alone: the skills and map menus still send no pose, so the copy plays its animation there.
       - Open, cause unknown, not a menu: the copy's hand can jump 12 to 18 units at any time on the rig, menu shut or held (2 and 5 of about 22 samples shut on two runs of the fixed build, 1 of 22 unfixed).
-        `ReachHands` corrects at most 15 units, so a body that sways across that limit may flip between corrected and not. Not seen in play as such.
+        `ReachHands` corrected at most 15 units, so a body that swayed across that limit could flip between corrected and not. Not seen in play as such.
+        Changed 2026-12-19: see "The other player's hands stayed well below where they were" at the top.
 - [!] **An NPC taken over while it walks** (play session 2026-10-31 07:55 on c382599; again 2026-11-15 15:55, Ahlam 1A6A5 on player 1)
       - 2026-11-15/16, two real games on player 2's PC (toolbox `tools/two-games-takeover.py`, measured by legs against travel): about 1 in 5 NPCs
         gained mid-walk whose new AI walks them on slides on the new owner's screen; NPCs a game ran from the start never slid (about 25).
@@ -505,6 +1093,7 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       "Doors in a civil war quest". Limits, none shown in play: a door a member's script moved ignores the kept state until someone uses it in
       that game's sight, through a save loaded while connected too; a leader's script that moves a door in the one round trip after
       arriving can be undone; a script reaches every player in the door's cell, party or not.
+      Rig check with two real games, not run yet: `Tools/VR/two-games-cutscene.py <quest> [stage ...]` compares every door near both players after each stage.
 - [!] **A siege for the member** (f6e9063). The battle quests run on the leader only, so its game relays the references its scripts switch
       (`ReferenceEnable:`, in play since 10-25). Not yet seen: a siege's camps, barricades and catapults for player 2. The hostile faction
       (CWSoldierPlayerEnemyFaction 74A4F) reaches NPCs the leader's game owns through the faction sync; NPCs player 2's game owns never get
@@ -533,6 +1122,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Since f997b6a MGO's bone array resolves, but every MGO session of 2026-11-22 logged `local finger bones not found` once and `finger bones not found by shape` for each copy, so fingers went neither way.
       MGO's skeleton (XPMSE, "XP32 True Ragdoll Physics") puts a helper bone with no offset (CME) above the hand's children and above each finger bone: hand, CME Hand, F0, CME F0, F1, CME F1, F2. The search wanted five chains of three bones right below the hand and found one.
       Change in build v1.9.83-10-g38e46247-dirty.e6041df (client on C:\Fus_new and C:\MGO): the search (`FingerChains`, unit tests `[fingerchains]` with FUS's and MGO's hands) looks through bones that sit on their parent, and posing a finger goes through those helpers' own transforms, their scale included.
+      The bend was then still written only to the flattened bone, and XPMSE draws each finger from a node of its own: on the played build 87d5aa6 the owner bent a finger 74 degrees and the copy showed the walk animation's 6 to 17.
+      Since 859d1fd both are written; read from the second rig game's memory on 2026-12-20, every finger bone of the copy is drawn as sent.
       New log lines: `VRBodySync: local finger bones found through helper bones; the fingers are sent; chains of three bones below the hands: left 5, right 5; helper bones looked through: 24`, the same for a copy, and the chain counts at the end of both failure lines.
       Rig on MGO: `live-fingers` RED on 9e6863a (both failure lines), ok on e6041df (`fingers posed (left true, right true)` on the bot's copy). On FUS this rig never poses the bot's copy, so only the sending side shows there (no failure line).
       Only a session's first script gets the replayed pose's fingers and hand check on this rig, as `live-hands` fails after another script: run `live-fingers` first.
@@ -617,6 +1208,17 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
 ## Open work
 
 ### Reported or changed from 2026-11-02
+- [ ] **Found by the third code audit (2026-12-23), not fixed: two crash or sync risks that need a decision or a fact first.**
+      A cell with more than 255 doors and containers loses some of them from sync: `AssignObjectsRequest` and `AssignObjectsResponse` write their count in 8 bits (`Objects.size() & 0xFF`), and `ObjectService::OnCellChange` sends the whole cell in one request.
+      The fix (a wider count, or several requests) is a protocol change: for the owner to batch with the next one.
+      The ragdoll hook on the call to `hkbRagdollDriver::postPhysics` (`HookPostPhysicsOnce`, VR address id 9000012) rewrites that call the first time a copy is posed, mid-play, while animation jobs may be running it: a rare crash risk, once a session.
+      It must still go in after PLANCK's own hook on the same call; moving it to a quiet moment needs PLANCK's install moment read from its source first.
+- [ ] **After a player loaded a save while connected, the server still listed their old inventory. Fixed, rig-tested, not seen in play.**
+      The client sends only changes, and a load sends none, so a copy of that player built afterwards could carry items the save does not have.
+      After a load the game now sends everything the player carries, and the server replaces its list with it.
+      This is a protocol change: the server and every player need the new build.
+      Rig: `live-load-inventory`; the old build fails it (the server was never told the item was gone).
+      Log: `Loaded a save: sent the server the N entries the player carries`; server: `loaded a save: inventory list replaced`.
 - [ ] **Two drop findings from the rig, cause unknown** (seen 2026-12-04 while testing T-270, not reported in play).
       A stack another player dropped arrives as one: the bot drops two plain potions of minor healing as one item (`dropitem 3EADD 2`), the game logs `DroppedItem: placed N (3EADD x2)` and sends the pick-up with count 2, yet the player holds 1 (`GetItemCount`). Two brewed potions the same.
       A scripted `DropObject` of a weapon with a brewed poison reached the bot without its poison, while the pick-up of the same dagger carried it; a player's own drop from the inventory was not checked.
@@ -796,6 +1398,13 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       So the NPC sync overhaul did not bring it. Since `live-load` last passed (11-05, 070635b) both the code (the copy items and hand changes) and the rig's mod list (FUS 5.1.0 since 11-12) changed; which one brought it is not known.
       The bot's player copy was in the cell, its items just set (168 worn entries). In play, the host loaded a save while connected on 11-14 at 15:37 and it went through.
       Next: `live-load` on the 11-05 build against FUS 5.1.0 tells code from mod list; a full dump of the freeze (`freeze.small.dmp` holds stacks only) would show which actor's inventory the game walks.
+- [!] **After saves loaded while connected, the player dies at zero health instead of going down for a revive** (rig, `live-load`, 2026-12-23). Fixed 2026-12-23 (build 975dd900-dirty.5844949), green on the rig, not seen in play.
+      A save keeps the player's essential flag as it was when it was made, and the death system set it only when the server's settings arrived at connect (`PlayerService::ToggleDeathSystem`).
+      `live-essential-after-load` showed it on 975dd900: `Actor.IsEssential` on the player true while connected, false after `DO load last`; true after it with the fix.
+      `PlayerService` now sets it again on every load while connected with the death system on; offline loads are left alone.
+      The symptom: `player.damageav 100000` killed the player (`Death sync: local actor 14 is now dead`) with no `PlayerService: player is down` line, and the game loaded the last save by itself.
+      It is why `live-load` ended INVALID: with the fix, after two loads while connected, the player went down and waited for a revive (`live-load` ok, 16 checks, its first valid run with the down part).
+      Next: in play, a player who loaded a save in a session goes down at zero health (`PlayerService: player is down, waiting for a revive`).
 - [!] **A frozen copy of the other player in a building, and a nameless Imperial soldier in the other game** (2026-11-15 09:08 and 09:13, each time the players went into a building one after the other). Fixed in build 89a8563, rig could not reproduce it, not seen in play.
       Player 2's game had player 1's copy in the shop (09:08, Riverwood Trader) and in Gerdur's house (09:13), a cell it had not loaded, so the copy had no 3D. The server then removed it there.
       The game still held the copy, so it waited to be freed for up to a minute, and stayed switched on: since build d6c5b2c6 a removed copy with no 3D is not switched off, as that can crash.
@@ -811,7 +1420,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Player 1 died while player 2 revived her (20:45): losing a brawl ends the bleedout and the game stands the player up, and the downed system took that for a bleedout that ran out and respawned her.
         Fixed, not seen in play: a down in a brawl (DGIntimidateQuest running and a fist's blow) is left to the game, which stands the player up, so the server never declares a death, alone or with the partner far; the setting that keeps a player down for a revive is put back after it, which the brawl's script clears; a down that outlasts the brawl quest becomes a normal down (`PlayerService.cpp`). Build d3591f6; no rig test (the brawl quest needs its aliases filled by its dialogue); `live-revive-giveup` and `live-death` ok.
       Amren stuck for player 2 during the brawl: player 2's copy fell into its own ragdoll (20:44:13), its get-up was refused three times, and it lay there while player 1's game had him up and chasing; player 2 could neither find nor hit him. Again in the Drunken Huntsman.
-        Fixed, not seen in play: once every get-up is refused, after 6 s, with its owner's NPC standing over 100 units away, the copy is put on its feet there with the game's own move, noted to discovery so its 3D dropping for a frame does not remove it, once in 30 s at most (`InterpolationSystem.cpp`, KnockDown). Build d3591f6. The rig never reproduced the refused get-ups (`live-copy-knockdown` 5 runs: the copy got up each time); it fails now and then on the jump to its owner's place after getting up (up to 802 units), on the old build too.
+        Fixed, not seen in play: once every get-up is refused, after 6 s, with its owner's NPC standing over 100 units away, the copy is put on its feet there with the game's own move, noted to discovery so its 3D dropping for a frame does not remove it, once in 30 s at most (`InterpolationSystem.cpp`, KnockDown).
+        Seen in play 2026-12-16 (a spider, a bandit: up after 6.2 and 6.1 s). Build d3591f6. The rig never reproduced the refused get-ups (`live-copy-knockdown` 5 runs: the copy got up each time); it fails now and then on the jump to its owner's place after getting up (up to 802 units), on the old build too.
       Player 1 heard the low-health heartbeat afterwards; the log shows it started and stopped at each of her three downs. When and how long is still to ask.
 - [ ] **Companions session, 2026-11-15 15:42-16:17** (build 6271913, both logs and the server's read).
       Vilkas without his shield in player 2's game (16:01): player 1's game ran him and sent, at 16:01:08, the unequip of his shield (a light-plugin item) its hook saw; the game then wore it again with no change a hook sees, and player 2's copy kept the unequip. Player 1 saw the shield on after he handed over his sword.
@@ -879,6 +1489,7 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Rig: `live-npc-line`, measured on 23ad300, gave sound id -1 and duration 0 for real lines, and a real sound of about 8 s once asked again. On 355ef2d they wait 15 to 16 ms for the lip file, then start. `live-quest-hold` ok.
       Nothing on the rig shows whether the mouth moves. In play, check: player 2 hears a conversation at normal distance, and the NPC's mouth moves. Player 2 should hear many more lines overall, as most were silent; if barks overlap, say so. `the game had not started it` in the log is a line lost.
 - [ ] **A copy switched off while a game job still ran it** (2026-11-12 23:08:14, a public pair, report 20261112-220845; also 2026-10-18 on v1.9.4). Not fixed: the change below is not shown to touch it.
+      2026-12-23: one path of this crash found and fixed, a copy switched off just after a save load was asked for (T-351, in "Next play session"). The Skeever and T-255 cases below had no save load; whether a door's or a travel's loading screen does the same is not known.
       The server removed a dead Skeever copy (FF0008BE) the game still held. The client's update switched it off at once (`Temporary Remote Held ... disabled and queued`), and 11 ms later a movement job of the game read it, deleted by then (`SkyrimVR.exe+0x714EB2`, MovementControllerNPC, the copy in R15 with form id 0).
       The client's update runs on the game's job threads, beside the jobs that run actors. The October fix kept such a switch-off away from the game's own temporary actors; our own copies were still switched off that way.
       Now the three places that switch off a removed copy queue it, and the main loop switches it off at the start of the next frame, on the main thread (`CopyOff: X switched off at the start of a frame, on the main thread`).
@@ -1006,12 +1617,15 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       The 11-06 one came in the rig, two games on one PC at 2 fps (frames of 469 ms on average). Not known whether our copies play a part; a full dump from a crash in real play would show whose list it was.
 - [ ] **Findings from reading the game's code** (2026-10-31, checked against the game's instructions and public layouts). None of this ran on a real game, so every effect on play is inferred.
       Check each against our code before acting: two claims did not hold when that was done.
-      - Check first: `BSAnimationGraphManager` has `lock` at 0xA0 and the graph index at 0xB0, AE offsets; a public VR layout gives 0x98 and 0xA8. If so, the client takes the wrong lock each time it touches a copy's graph.
-        Reading one game function that takes the lock settles it.
-      - Confirmed: `HookActorProcess` (id 37356, VR 0x1406226a0) sits on a small alarm check. It never sees an actor and skips nothing, so copies run their own AI, against "Remote AI suppression" in KNOWN_ISSUES.
-        It may be what writes a copy's graph each frame (see "An NPC taken over while it walks"). Moving it to 0x1405e0e20 stops the movement step, not the AI, and needs a real game. A decision, not a quick fix.
-        Seen in play 2026-11-08 21:35 to 21:37 at Fort Greymoor: Stormcloak copies near player 2, who is a Stormcloak in that save, went red on the compass, kept combat music on and flickered, without attacking, for about a minute.
-        That fits copies running their own AI against the owner's replay. What started the fight was not logged; the only candidate is the host's PvP hit on player 2 at 21:33:34. Left as it is for now, by player 2's choice.
+      - Fixed, not yet seen in play (T-109, 2026-12-10): on VR, `BSAnimationGraphManager` has `lock` at 0x98 and the active graph at 0xA8 (the game locks +0x98 at 0x1405020d0 and reads +0xA8 at 0x140b1d8b0); the client used the AE offsets 0xA0 and 0xB0 and now uses VR's.
+        Rig: `live-walk` 7 of 7 and `live-copy` 22 of 22; `BehaviorVar::Patch` lines now say `manager index 0` where the build before said `manager index 3794558720`. To see in play: copies' legs and animation as before.
+      - Fixed, not yet seen in play (T-343): `HookActorProcess` (id 37356) sat on a small alarm check on VR (0x1406226a0), never saw an actor and skipped nothing, so copies ran their own AI.
+        It now sits on the actor's AI update, VR 0x1405dee70 (SE 36356): packages, what the actor notices, the fights it starts. The movement, the animation and the character controller run elsewhere and go on.
+        Build v1.9.83-73-g81605463-dirty.1b59a1f, on FUS and MGO. Rig: `live-copy-own-ai` (a bear copy left near the player starts no fight) red twice on the build before, green on the fix.
+        Unchanged on the rig against the build before: copies, NPCs, walking, knockdowns, weapon swaps, drawn spells, follower copies, fight hand-overs, stand-in takeover, AI-walk takeover, theft, crime, mounts.
+        Not shown by the rig: the scene-sync tests and three takeover tests are invalid on both builds (their NPC is not where the script expects it), so quest scenes with a copy in them are untested.
+        Risks to watch in play: a quest scene whose NPC is the other game's copy (Helgen), an NPC that stays remote by mistake now freezes, a taken-over NPC starts from its last package.
+        Seen in play 2026-11-08 at Fort Greymoor: Stormcloak copies went red on the compass, kept combat music on and flickered for about a minute. That is the case the fix is for.
       - One check only: `ApplyAnimationVariables` (id 39004) reads a third argument in r8b, and the live `ForceAction` path passes none, so a copy may get the wrong variables after a forced action.
       - Confirmed, small: `InterruptCast` (SE 33630) is called without its bool, so a copy's magicka refund depends on a leftover register.
       - Suspect: `CalculateRealDamage` applies the multiplier the game skips for a fall, so the health change sent for fall damage is too high. A hit by a player never takes that path.
@@ -1046,7 +1660,7 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       Now the leader's game claims a copy within 6000 units of its own player, a player's own follower at any distance, and any copy inside the player's interior cell, as before. A copy farther away stays with its owner and is claimed once it comes that near (`...; it came within 6000 units of this player`).
       Rig: `live-leader-claim-near` ok; on 1fcdc77 the copy was claimed at 7500 units (its far check failed; the run reads INVALID because the bot then owned no NPC to move).
       Regression run on 2e9c8bb: `live-npc`, `live-levelled`, `live-levelled-copy-rebuild`, `live-follower-stays-in` ok; `live-copy-through-door` ok on a fresh game (INVALID after other scripts had left Ralof the game's); `live-takeover-walk` INVALID twice, no baseline on this PC.
-      Still open: the server's own `LeaderAssignment` hands the leader an NPC its discovery announces anywhere within cell range; last night's loop did not go that way.
+      The server no longer hands the leader an NPC because its discovery announced it: only the leader's own claim does, so the distance above holds for every way.
 - [!] **A crash in the game's eye tracking on a freed eye bone** (2026-11-08 21:36:54, player 2, Fort Greymoor, Irileth; 2026-11-12 19:49 to 22:15, five times on one public machine, each on a follower copy of Jenassa; the hub links two more machines, one on a Whiterun guard that was no copy). Cause unknown, diagnostic deployed.
       The game's per-actor job (0x7084b0, 0x7032f0, 0x5eb3c0) looks up `NPCEyeBone` by name in the actor's 3D, takes a reference, and crashes giving it back: the bone was freed already while still a child in the skeleton. `+5EB6C6`, `null call from +5EB6C9` and the jump to heap memory are this one call.
       The five Jenassa copies were made 3 s to 2 min before each crash (`Follower: E1BA9 ... is player N's; copy ... shows her`).
@@ -1172,6 +1786,9 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       went to player 1 (`Gained ownership of actor 100073`). On reconnect player 2's game announced its own again (`Temporary actor FF0012D4 was made by the game, not by
       this client; kept on connect`) as a new character, 200008, so each game shows a copy of the other's. A temporary form cannot be matched between games by id.
       Again 2026-11-14 15:39:58 at player 2's rejoin: each game had made its own Imperial Captain and soldier in Helgen Keep (FF ids), each announced its pair, so each game had four.
+      Still so on build fc28d29 (two MGO games on the rig, 2026-12-23): `two-games-bugs.py reconnect-body` killed 4 Old Orcs at one spot with 4 reconnects; afterwards one game drew 7 dead Old Orcs there and the other 8.
+      Already after the second reconnect each game drew 3 bodies for 2 deaths. The game that left kept its own earlier body drawn after `Actor removed, form id: FF001C25`.
+      The mages lying there during the reconnects doubled too: the scanner's `more-bodies` in the next test, `brawl` (2, then 3 bodies of one Aspiring Mage in one game, 1 in the other).
 - [ ] **Body flickering and head missing for a few seconds after a respawn** (session 2026-10-31 08:00, player 2 respawning, an older bug by the players' account).
       Not looked at yet.
 - [ ] **`SkyrimVR.exe+0x117B10`, probably moved to `+0x11E941`** A garbage pointer under Skjor's sword in Whiterun, 5 s after this game spawned him
@@ -1215,6 +1832,7 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       got the other's as copies: twice the enemies. Player 2 found no loot on them; the log does not show why. The Helgen keep door stayed locked
       for player 1 and opened for player 2, each game running its own scene.
       Again 2026-11-14 15:40: player 2's copy of the keep scene (4E1E2) stayed at phase 15, waiting on Ralof, a copy there; the door the host's scene opened never opened for player 2. A relayed stage does not move a scene's phase.
+      2026-12-12: the doubled actors a quest creates as it starts (Headsman, Priestess, Thalmor) are now hidden in a member's game behind the leader's; see "one Headsman" under the next play session. Spawns a script makes later (PlaceAtMe) are not covered.
 - [ ] **A lantern moved by hand showed nothing on the other side** (2026-10-24 19:28, outdoors east of Windhelm). Neither game logged a world-object
       move, and which lantern, and what kind of object, is not known. Other carried objects do show (`WorldObject: X was put down over there`).
       Not confirmed either way.
@@ -1349,22 +1967,33 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       that refused would have NPCs it cannot see attacking its player. A design question, not a bug in that line.
 - [ ] **A load door locked here stays shut when the other player opened theirs** (the owner's call, 2026-10-21). A door that does not lead elsewhere
       now opens and unlocks here.
-- [ ] **A flying dragon whose owner goes silent or out of range is still handed over and falls** (older code). Freezing it instead needs a decision.
-- [!] **Handling a living NPC the other game runs: send the pull** (decided 2026-10-10: the grabber's game sends the
-      pull to the game that runs the NPC, which applies it). Needs a safe way to tell when a HIGGS hand holds a copy:
-      the `HandHold` diagnostic read Havok constraints under the world lock from a game thread, corrupted contacts
-      (rig crash at `SkyrimVR+0xa10860`) and was removed. A redo should read them inside the physics step. The rig
-      cannot make a HIGGS grab: DevBench answers the controller state itself, so its buttons never reach HIGGS.
+- [!] **A flying dragon whose owner goes silent is kept with that owner and hangs in the air** instead of being handed over and falling (server, `HandOffAbandonedActors`, 2026-12-10).
+      Bot pair `dragonquiet` green, red without the change; not yet seen in play. Server log: `Handoff: dragon X flying in silent player Y's game stays theirs until they are back`.
+      Still open: an owner whose game unloads a flying dragon (gone far away) gives it up, and it falls in the next owner's game; keeping it flying there needs flight carried with the hand-over.
+- [!] **A living NPC in a HIGGS hand, seen by the other players** (T-164; the owner chose on 2026-12-22 that the holding game takes the NPC over, instead of sending the pull).
+      The holding game picks the actors near the player and their bodies at the frame end (`FindHeldActors`), reads HIGGS's constraints on them right before the physics step (`ReadHoldsBeforeStep`), and asks for an NPC another game runs once a hand has held it for 300 ms.
+      The claim carries the new `Held` flag of `RequestOwnershipClaim` (protocol `8e297a1c`): the server gives the NPC to the holder at once, leader or not, as it gives a dragged body.
+      The holder's game then sends the NPC's bones while the hand holds it and 1 s after; the other games pose their copy from them.
+      Left with its owner, whose game is sent the bones instead (bot test `heldbones`, 2026-12-25): a temporary NPC (the server keeps a living one with its owner), another player's follower.
+      Left with its owner, so only the holder sees the hold: a mount and a flying dragon, whose skeletons a pose cannot hold.
+      Also an NPC seated or in bed, or on a ride (a cart's seat, a moving horse), as the leader's claim waits for those: taken over there, it would lose its seat, or the cart would stop.
+      After the hold the NPC stays with the holder's game, as a body a hand moved does; the leader's game takes it back only when it finds the NPC anew (a load, the leader coming back).
+      Any player in reach can take a living NPC so, in a party or not, as with bodies.
+      Rig on MGO: bot pair `heldclaim` red on the build before and green; `live-npc-held` ok (a knocked-down NPC, as HIGGS's script grab takes no standing one).
+      Rig on FUS, build 0a00c23 (2026-12-23): `live-npc-held`, `live-protected-kill` and `live-leader-claim-near` ok.
+      After a review, build dcc02b7 (2026-12-23, rig on FUS): `live-npc-held` and `live-leader-claim-near` ok; `live-takeover-replayed-idle` invalid as on 2026-12-21 (no nearness claim; the seat watch freed Tolfdir at the late gain).
+      After a second review, build f35d197 (2026-12-23, rig on FUS): the look keeps each body's node too, reads the Havok body from its wrapper in the step, and keeps the bhkWorld it found. `live-npc-held` ok (now with Tolfdir disabled while his bodies are kept), `live-leader-claim-near` ok.
+      Its measurement of the slowest look is answered and removed (95% under 0.21 ms, the worst 2.6 ms).
+      Still TEMPORARY, to remove once a play session answers it: whether this game ever gives back the last reference to a body still in a world (rig: the line never came, the game still held the bodies); a body kept in its world after its NPC's 3D went could lead contact code to a freed node.
+      A rig run with Tolfdir kept 60 units from the player through two loading screens (a travel and back): the game lived, each look under 0.2 ms.
+      `live-follower` fails on `C:\Fus_new`: Lydia (A2C94) is disabled in that testing save, so the client never sees her; not this change.
+      The two-game test `two-games-bugs.py held` could not run: the second game's HIGGS lets go at once (it runs as an overlay), so no game showed the other's hold yet.
+      Not seen in play; an NPC held standing only play can show (the play check is in the next-session list).
 - [!] **Grabbing the other player: a buzz on the grabbed hand** (decided 2026-10-10, no stagger). A `GrabRequest` from
       the grabber's game, passed on by the server as `NotifyGrab`, pulses that hand (`VRHaptics::Pulse`, like
-      `PulseClashHaptics`); a protocol change. Waits on the same grab detection.
-- Checked 2026-10-24 for both items: Cydaphex's port does not detect a HIGGS hold either. Its NPC "hand claim" takes
-  the NPC over when a hand comes into reach, a flag in the ownership claim's epoch with a server rule, so PLANCK and
-  HIGGS grab it on the grabbing PC. That is the "hand claim" route under "Interesting things to add".
-  A detection with no Havok read, for the owner to decide on: a grip held (the controllers' state, as
-  `VRHaptics::GripsHeld` reads it) with that hand within a few units of the copy's body (`NearestHandToBody`, nodes on
-  the main thread). It reads the player's intent rather than HIGGS's hold: a copy without physics bodies here could
-  never be held by HIGGS anyway. The rig's controllers can do both (`DO hold`, `DO grip both`).
+      `PulseClashHaptics`); a protocol change. The hold detection of T-164 (`FindHeldActors`) could tell it; it skips player copies today.
+- Checked 2026-10-24: another VR port detects no HIGGS hold either; its NPC "hand claim" takes the NPC over when a hand
+  comes into reach, so PLANCK and HIGGS act on it in the grabbing game. That is the route under "Interesting things to add".
 - [ ] **Your body pushing loose items** (decided 2026-10-12: the walker's game owns a pushed item). Since 2026-10-12 the
       other game no longer sends a move that starts next to a player's copy, so a walked-into item stays put on both
       sides. To do: collision bodies on the local player's legs and torso (as the weapon bodies are made) so the
@@ -1374,9 +2003,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
         teleporting it. Aims at our slow corpse placement (20-47 ms a move) and flung corpses. 1-2 days.
       - Held objects: drawn from the carrier's hand, and the server gives the object one owner. Aims at "held objects
         flicker". 2-3 days, protocol change.
-      - NPC "hand claim": reach a living NPC and your game takes it over, to grab and shove it. Another route to the
-        NPC pull and the grab buzz above; it replaces the design decided on 10-10, so it is the owner's choice.
-        Protocol change, risky around ownership changes.
+      - NPC "hand claim": reach a living NPC and your game takes it over, before any grab. Since T-164 a hold takes it
+        over; a claim on reach would add PLANCK's shoves and touches. Protocol change, risky around ownership changes.
       - Holsters shown on the other player: we have none. 3-5 days, protocol change.
       - Cheap: mouth movement from the voice audio we already receive; skin colour on player copies, which we never
         set (maybe the "white skin" half of the orc report).
@@ -1462,6 +2090,8 @@ After the session the logs answer the rest: `Stall:`, `Silence:`, `ThreadOwners:
       position free for 10 s left it beside the horse. Next if taken up: build the rider/mount `ExtraInteraction` on
       the copy, then `PutActorOnMountQuick` (real reverse work on VR).
       Checked 2026-11-05: cmpayc's fork has upstream's mount code unchanged, the same as ours; nothing to borrow.
+      Seen in play 2026-12-19 and on the rig 2026-12-20 (Helgen, Alternate Perspective): Hadvar, Tullius and Elenwen sit on their horses in one game only, so the other player sees a horse without a rider (`Mount: copy 198BC of rider 36 told to ride copy 527F1 of mount 30; the game refused it`).
+      `two-games-helgen.py` reports them as `OPEN`. Tullius and Elenwen then went to Helgen on foot, taken over by the leader's game while they still stood beside their horses.
       The siege mod's cavalry needs it, and ships switched off until then (NPC riders the host seats with
       `InitiateMountPackage`). What it takes besides seating the copy:
       - A mount asked before rider and horse have server ids is dropped without a log line (`OnMountEvent`); hold it until both exist.

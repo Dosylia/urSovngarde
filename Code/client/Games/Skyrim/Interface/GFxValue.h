@@ -14,6 +14,7 @@ struct GFxValue
     enum class Type : uint32_t
     {
         kUndefined = 0x00,
+        kBoolean = 0x02,
         kNumber = 0x03,
         kString = 0x04,
         kObject = 0x06,
@@ -64,6 +65,13 @@ struct GFxValue
     void SetNumber(double aNumber) noexcept;
 
     /**
+     * Make an empty value hold a boolean; a boolean holds no reference into the movie.
+     *
+     * @param aValue The boolean.
+     */
+    void SetBool(bool aValue) noexcept;
+
+    /**
      * Give the string the value holds.
      *
      * @return The text; null when the value is no string.
@@ -78,6 +86,15 @@ struct GFxValue
      * @return False when the value holds no object, or the movie has no such member.
      */
     bool GetMember(const char* acpName, GFxValue& aOut) const noexcept;
+
+    /**
+     * Write one member of the object this value holds, through its setter when the movie's class has one.
+     *
+     * @param acpName The member's name.
+     * @param acValue The value to write.
+     * @return False when the value holds no object, or the movie refused the write.
+     */
+    bool SetMember(const char* acpName, const GFxValue& acValue) noexcept;
 
     /**
      * Set the text of the text field this value holds, as plain text.
@@ -116,6 +133,7 @@ private:
     {
         void* m_pData{nullptr}; // +10, the object or string; a managed string points at a node whose first field is its text
         double m_number;        // +10, for a number
+        bool m_boolean;         // +10, for a boolean
     };
 };
 static_assert(sizeof(GFxValue) == 0x18);

@@ -9,8 +9,15 @@ export interface PopupNotification {
   /** milliseconds */
   duration?: number;
   actions?: PopupNotifactionAction[];
-  /** How a toast is framed: something done, or something that failed. */
+  /** How a toast is framed: something done, or something that failed; without a kind it has the gold frame. */
   kind?: 'ok' | 'bad';
+  /** An invitation: its buttons are tall enough for the laser, the first is the gold step, and a line along its foot drains over its duration. */
+  invitation?: boolean;
+  /**
+   * When the popup must go, in milliseconds since the epoch.
+   * It counts down to this without pausing, also when it shows again after a newer popup; `duration` is then its whole length.
+   */
+  expiresAt?: number;
 }
 
 export interface PopupNotifactionAction {

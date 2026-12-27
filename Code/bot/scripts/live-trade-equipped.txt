@@ -1,0 +1,55 @@
+# The player offers a dagger, then equips it before the exchange: a worn item is never taken out, the trade is voided,
+# the player keeps the dagger in hand and the bot gets its gold back.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-equipped
+#
+# Red without the worn check: the take-out would remove the dagger from the player's hand.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+log live trade equipped
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log -- the bot asks; the player accepts and offers the dagger, the bot a hundred gold
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+expect tradepartneritems == 1
+
+log -- the player equips the dagger; both accept
+log DO console player.equipitem 1397E
+wait 3
+trade confirm
+wait 2
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradegivenback >= 1 20
+waitfor tradeend exchange_failed 5
+expect tradereceived == 0
+
+log -- the dagger stayed, in hand
+wait 3
+log CHECK logged Trade: [0-9A-F]+:1397E is offered 1 times but held 0 times; nothing is taken out
+log CHECK absent Trade: added \d+ entries for trade
+log CHECK ref 14 count 1397E 1
+log CHECK ref 14 count F 0
+log CHECK papyrus Actor IsEquipped 14 1397E is true
+log CHECK game alive
+log done
+stop

@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Services/VRConnectService.h>
+#include <Helpers/GameScreens.h>
 #include <Services/ConnectFile.h>
 #include <Services/TransportService.h>
 
@@ -244,15 +245,14 @@ void VRConnectService::OnUpdate(const UpdateEvent&) noexcept
     }
 
     // A trip through the main menu counts as a save load: a New Game started there raises no load event, and is another character all the same.
-    static const BSFixedString s_mainMenu("Main Menu");
-    const UI* pUI = UI::Get();
-    const bool cAtMainMenu = pUI && pUI->GetMenuOpen(s_mainMenu);
+    const bool cAtMainMenu = GameScreens::IsMainMenu();
     if (cAtMainMenu && !m_atMainMenu)
         ++m_saveLoads;
     m_atMainMenu = cAtMainMenu;
 
     // Character creation, or a race menu later, changes the look and often the name with no loading screen: both go at once.
     static const BSFixedString s_raceMenu("RaceSex Menu");
+    const UI* pUI = UI::Get();
     const bool cInRaceMenu = pUI && pUI->GetMenuOpen(s_raceMenu);
     if (m_inRaceMenu && !cInRaceMenu && m_state == State::kOnline)
     {
@@ -368,6 +368,8 @@ void VRConnectService::OnConnected(const ConnectedEvent&) noexcept
     // Connected somewhere else from the menu: a drop from there must not come back to the friend's server.
     if (m_chosen && m_transport.GetServerEndpoint() != m_chosen->Address.c_str())
         m_chosen.reset();
+    // The address that answered is the one to come back to after an outage.
+    m_chosenNext.clear();
     m_state = State::kOnline;
     m_failedAttempts = 0;
     m_autoConnectDone = true;

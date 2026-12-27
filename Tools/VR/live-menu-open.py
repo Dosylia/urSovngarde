@@ -11,13 +11,12 @@ In VR also: the page renders while the panel shows it, and the panel lands in th
 import importlib.util
 import os
 import re
-import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from plugin_call import call  # noqa: E402
+from plugin_call import call, game_pid as find_game_pid  # noqa: E402
 
 spec = importlib.util.spec_from_file_location('launcher_join', os.path.join(HERE, 'live-launcher-join.py'))
 shared = importlib.util.module_from_spec(spec)
@@ -39,12 +38,8 @@ def this_game_log():
 
 
 def game_pid():
-    listing = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {GAME}', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout
-    for line in listing.splitlines():
-        fields = [field.strip('"') for field in line.split('","')]
-        if len(fields) > 1 and fields[0].lower() == GAME.lower():
-            return int(fields[1])
-    return None
+    """The running game's process id, or None when it does not run."""
+    return find_game_pid(GAME)
 
 
 def main():

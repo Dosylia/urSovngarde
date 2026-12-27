@@ -32,6 +32,7 @@ Player::Player(Player&& aRhs) noexcept
     , m_place{std::exchange(aRhs.m_place, {})}
     , m_hiddenFromPublicPage{aRhs.m_hiddenFromPublicPage}
     , m_flat{aRhs.m_flat}
+    , m_watcher{aRhs.m_watcher}
 {
 }
 

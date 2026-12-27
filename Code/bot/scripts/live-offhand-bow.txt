@@ -1,0 +1,62 @@
+# Another player's copy shows what its owner holds in either hand: a sword with a dagger beside it, then a bow.
+#
+#   python Tools\VR\live-check.py live-offhand-bow
+#
+# The referee judges the copy all through, so a weapon missing from a hand fails the run; a bow left undrawn is missing from its hand.
+# referee proves: weapon-missing
+log live offhand and bow
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log REQUIRE copy 3d
+
+log -- a sword in the right hand and a dagger in the left
+log DO console player.additem 12EB7 1
+log DO console player.additem 1397E 1
+log DO console player.equipitem 12EB7 1 right
+log DO console player.equipitem 1397E 1 left
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO swing right 0.30 0.30 1.35 -0.15 300 hold 120000
+wait 3
+additem 12EB7 1
+additem 1397E 1
+equip 12EB7
+equip 1397E left
+draw on
+capture other 10
+wait 1
+log DO logmark
+replay me 2
+log REQUIRE logged holds its weapons right-handed: .*held: left hand yes, right hand yes
+
+log -- a bow
+draw off
+log DO papyrus Actor SheatheWeapon 14
+wait 3
+log DO console player.additem 13985 1
+log DO console player.equipitem 13985
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+additem 13985 1
+equip 13985 bow
+draw on
+capture other 10
+wait 1
+log CHECK papyrus Actor GetEquippedItemType copy n:0 is 7
+log DO logmark
+replay me 2
+log REQUIRE logged holds its weapons right-handed: .*held: left hand yes, right hand no
+log SHOT the copy's bow
+wait 4
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+log CHECK game alive
+wait 3
+log done
+stop

@@ -1,0 +1,62 @@
+# My game survives going into an interior just after copies near the player left it (T-243).
+#
+#   python Tools\VR\live-check.py live-copies-interior-trip
+#
+# PLANCK 0.8.2 and later hold a reference on the ragdoll of each NPC they make active, and let go of it only while the NPC is still in the world.
+# At the first physics step in a new Havok world they release what they still hold; one whose ragdoll the game had freed crashed at activeragdoll.dll+3BD39.
+# An interior has a Havok world of its own, while the exterior cells of a worldspace share one, so the trips here go into Riverwood's inn and back out.
+# Copies leave just before a trip in two ways: three of the bot's bears left behind outside (one of them dead), and the bot's own character going in first.
+# It needs PLANCK 0.8.2 or 0.8.3 to show anything; with 0.8.1 it is a plain travel test.
+# A run counts only when (REQUIRE) the game removed a copy and the player arrived in the inn.
+log live copies interior trip
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 5
+
+log -- 3 bears of this bot's next to the player, one of them killed, so a dead copy lies there as a ragdoll too
+npc temp 23A8A
+npc temp 23A8A
+npc temp 23A8A
+waitfor owned == 3 30
+wait 8
+log CHECK npc exists
+npclife dead 0
+wait 8
+
+log DO god on
+wait 3
+log -- the player goes into Riverwood's inn and leaves the bears outside; the bot follows
+log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
+wait 20
+log REQUIRE player cell 133C6
+log CHECK game alive
+log REQUIRE logged CopyGone: \w+ removed as remote
+wait 3
+
+log -- back at the rig's start by Mistwatch
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 40
+log CHECK game alive
+
+log -- the bot goes into the inn first, and the player follows 4 seconds later
+stay
+cell 133C6
+wait 4
+log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
+wait 20
+log REQUIRE player cell 133C6
+log CHECK game alive
+wait 3
+
+log -- both back out, the bot first
+cell out
+wait 4
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 40
+log CHECK game alive
+log DO god off
+wait 3
+log done
+stop

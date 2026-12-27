@@ -1,0 +1,59 @@
+# A changed offer takes back both acceptances, and an acceptance of an older revision counts for nothing.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-stale
+#
+# The player accepts; the bot then lowers its gold, so the player's acceptance no longer stands.
+# The bot accepts the revision before its change, which the server ignores; the player cancels and nothing moved.
+# Red without the revision check: the old acceptance would stand and the exchange would run for less gold than accepted.
+# A run counts only when (REQUIRE): the player starts with one iron dagger and no gold.
+log live trade stale
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds one iron dagger and no gold
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem F 1000000
+wait 2
+log DO console player.additem 1397E 1
+wait 2
+log REQUIRE ref 14 count 1397E 1
+log REQUIRE ref 14 count F 0
+
+log -- both offer; the player accepts
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 2
+trade offer F:100
+waitfor traderevision >= 3 15
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradeconfirmed partner 10
+
+log -- the bot lowers its gold: the player's acceptance goes
+trade offer F:50
+waitfor traderevision >= 4 15
+expect not tradeconfirmed partner
+
+log -- the bot accepts the revision before its change: it does not count
+trade confirm stale
+wait 3
+expect not tradeconfirmed self
+expect tradeopen
+
+log -- the player cancels; nothing moved
+log DO export urSovngarde_TradeCancel
+waitfor tradeend cancelled 15
+expect tradereceived == 0
+wait 3
+log CHECK absent Trade: took out the offer
+log CHECK ref 14 count 1397E 1
+log CHECK ref 14 count F 0
+log CHECK game alive
+log done
+stop

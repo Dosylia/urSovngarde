@@ -35,6 +35,8 @@ struct Player
     void SetUsername(String aUsername) noexcept;
     void SetMods(Vector<String> aMods) noexcept;
     [[nodiscard]] const Vector<String>& GetMods() const noexcept { return m_mods; }
+    //! The server mod ids of the plugins this player's game has, as it said when connecting.
+    [[nodiscard]] const Vector<uint16_t>& GetModIds() const noexcept { return m_modIds; }
     //! The plugins of its game that add or change NPCs (RequestNpcPlugins); empty until it says.
     void SetNpcPlugins(Vector<String> aPlugins) noexcept { m_npcPlugins = std::move(aPlugins); }
     [[nodiscard]] const Vector<String>& GetNpcPlugins() const noexcept { return m_npcPlugins; }
@@ -54,6 +56,9 @@ struct Player
     // Whether the player plays flat Skyrim rather than Skyrim VR, as its game said when connecting.
     [[nodiscard]] bool IsFlat() const noexcept { return m_flat; }
     void SetFlat(bool aFlat) noexcept { m_flat = aFlat; }
+    //! A watcher has no character (the session recorder): it is never in a party, a sleep vote or the choice of an NPC's owner.
+    [[nodiscard]] bool IsWatcher() const noexcept { return m_watcher; }
+    void SetWatcher(bool aWatcher) noexcept { m_watcher = aWatcher; }
 
     void Send(const ServerMessage& acServerMessage, TiltedPhoques::EPacketFlags aFlags = TiltedPhoques::kReliable) const;
     // For voice: a lost packet is a short gap, never a delay behind a resend.
@@ -98,5 +103,6 @@ private:
     String m_place;
     bool m_hiddenFromPublicPage{false};
     bool m_flat{false};
+    bool m_watcher{false};
     bool m_voiceEnabled{false};
 };

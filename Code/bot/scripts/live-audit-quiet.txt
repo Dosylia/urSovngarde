@@ -1,0 +1,20 @@
+# A quiet minute with the sync audit on: the player's game reports its hour, weather and NPCs, and the server opens no difference.
+#
+#   python Tools\VR\live-check.py live-audit-quiet
+#
+# The player stands at the rig's start for a minute and a half; the bot plants nothing.
+# The minute's game-time line must show the player's reports compared and none differing, and no "Audit: differs" line may open.
+log live audit quiet
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO logmark
+wait 90
+log CHECK server logged Audit: minute tick=\d+ kind=game-time compared=[1-9]\d* agreed=[1-9]\d* differed=0
+log CHECK server logged Audit: minute tick=\d+ kind=clock player=\d+ reports=[1-9]\d* leastms=-?\d+ medianms=-?\d+ mostms=-?\d+
+log CHECK server absent Audit: differs
+log CHECK server absent Audit: still differed
+log CHECK game alive
+log done
+stop

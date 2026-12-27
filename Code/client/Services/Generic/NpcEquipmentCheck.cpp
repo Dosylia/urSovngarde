@@ -172,6 +172,27 @@ void Run(World& aWorld, TransportService& aTransport) noexcept
 }
 
 /**
+ * Give a copy one of an item its owner's game has in use and the copy lacks, as equipping an item it lacks does nothing.
+ * The game sends no item for what a script's change of outfit gives an NPC, and an item picked up after the copy was made can come late.
+ *
+ * @param apCopy The copy.
+ * @param apItem The item.
+ * @return True when the copy has the item now.
+ */
+bool GiveIfMissing(Actor* apCopy, TESForm* apItem) noexcept
+{
+    if (apCopy->GetItemCountInInventory(apItem) > 0)
+        return true;
+    auto* pObject = Cast<TESBoundObject>(apItem);
+    if (!pObject)
+        return false;
+
+    ScopedInventoryOverride _;
+    apCopy->AddObjectToContainer(pObject, nullptr, 1, nullptr);
+    return apCopy->GetItemCountInInventory(apItem) > 0;
+}
+
+/**
  * Make an NPC's copy wear the shield its owner wears, or none, from an equipment snapshot.
  * A shield the copy lacks is added to its inventory first; when that fails, the copy keeps its own.
  *
@@ -185,16 +206,7 @@ void ApplyShield(Actor* apActor, const Inventory& acOwnerEquipment) noexcept
     if (pWanted == pWorn)
         return;
 
-    // The copy may not have it yet (an inventory change that did not reach this game); equipping an item it lacks does nothing.
-    if (pWanted && apActor->GetItemCountInInventory(pWanted) <= 0)
-    {
-        if (auto* pObject = Cast<TESBoundObject>(pWanted))
-        {
-            ScopedInventoryOverride _;
-            apActor->AddObjectToContainer(pObject, nullptr, 1, nullptr);
-        }
-    }
-    if (pWanted && apActor->GetItemCountInInventory(pWanted) <= 0)
+    if (pWanted && !GiveIfMissing(apActor, pWanted))
     {
         spdlog::info("Equipment sync: remote actor {:X} shield {:X} could not be given to the copy; its own left as it is", apActor->formID, pWanted->formID);
         return;

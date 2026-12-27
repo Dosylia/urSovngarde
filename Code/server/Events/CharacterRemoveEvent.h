@@ -8,10 +8,13 @@
  */
 struct CharacterRemoveEvent
 {
-    CharacterRemoveEvent(const uint32_t aServerId)
+    CharacterRemoveEvent(const uint32_t aServerId, const bool aDeletedByOwner = false)
         : ServerId(aServerId)
+        , DeletedByOwner(aDeletedByOwner)
     {
     }
 
     uint32_t ServerId;
+    //! The game that ran it deleted it (NotifyRemoveCharacter::DeletedByOwner).
+    bool DeletedByOwner;
 };

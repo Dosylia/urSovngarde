@@ -107,6 +107,24 @@ std::optional<ActorOwnershipToken> GetBodyTakeToken(const Actor* apBody, const N
     return GetRemoteOwnershipToken(apBody->formID);
 }
 
+/**
+ * Find another player's character in this game.
+ *
+ * @param aWorld The mod's world, which knows the players' characters.
+ * @param aPlayerId The player's id on the server.
+ * @return The character, or null when that player has none here.
+ */
+Actor* FindPlayerActor(World& aWorld, const uint32_t aPlayerId) noexcept
+{
+    auto view = aWorld.view<FormIdComponent, PlayerComponent>();
+    for (const auto cEntity : view)
+    {
+        if (view.get<PlayerComponent>(cEntity).Id == aPlayerId)
+            return Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(cEntity).Id));
+    }
+    return nullptr;
+}
+
 void ShowHudMessage(const TiltedPhoques::String& acMessage)
 {
     using TShowHudMessage = void(const char*, const char*, bool);

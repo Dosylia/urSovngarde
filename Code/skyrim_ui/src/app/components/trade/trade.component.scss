@@ -1,0 +1,566 @@
+@import 'env';
+
+// The trade window, laid out like the game's barter menu: categories in a column, your items, then what each side gives.
+// Sized to the VR panel: the window gets 417px under the top bar at 16px, so every row you press is 2.4rem and nothing else grows.
+// Its frame and size are set on the popup's window in the root's styles; this fills it.
+
+// The menu's in-game tones that have no custom property of their own.
+$line: rgba(240, 232, 214, 0.25);
+$line-strong: rgba(240, 232, 214, 0.45);
+$sunken: rgba(0, 0, 0, 0.45);
+$gold-soft: rgba(192, 152, 44, 0.18);
+$gold-wash: linear-gradient(90deg, rgba(192, 152, 44, 0.3), rgba(192, 152, 44, 0.08));
+$pressed: rgba(240, 232, 214, 0.85);
+$on-gold: #111111;
+$hit: 2.4rem;
+
+.trade {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.6rem;
+  width: 100%;
+  height: 100%;
+  padding: 1rem 1.2rem;
+  background: rgba(0, 0, 0, 0.92);
+  color: var(--ur-ink);
+  line-height: 1.1;
+}
+
+// Text inside takes the window's line height, not the global 1em.
+.trade * {
+  line-height: inherit;
+}
+
+.trade-head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.trade-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ur-ink);
+}
+
+.trade-body {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr) 21rem;
+  gap: 0.9rem;
+  min-height: 0;
+}
+
+// Buttons in the window are drawn here, not by the global faded button.
+.trade-cat,
+.trade-row,
+.trade-item {
+  opacity: 1;
+  font-size: 1rem;
+  text-transform: none;
+  transition: none;
+
+  &:active:not([disabled]) {
+    filter: none;
+    transform: none;
+  }
+}
+
+// Categories, a column like the game's inventory; the key to the item marks sits under them.
+.trade-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.trade-cat {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: $hit;
+  padding: 0 0.7rem;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--ur-ink-2);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+
+  &[aria-pressed='true'] {
+    color: var(--ur-ink);
+    background: rgba(240, 232, 214, 0.1);
+    border-left-color: var(--ur-gold);
+  }
+
+  &:hover {
+    color: var(--ur-gold-hi);
+    background: $gold-soft;
+  }
+}
+
+.trade-key {
+  display: grid;
+  margin: auto 0 0;
+  padding: 0.25rem 0 0 0.7rem;
+  list-style: none;
+  font-size: 0.85rem;
+  line-height: 1.05;
+  color: var(--ur-ink-2);
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+}
+
+// Your items: search, the column heads, the list.
+.trade-mine {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 0.4rem;
+  min-width: 0;
+  min-height: 0;
+}
+
+.trade-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: $hit;
+  padding: 0 0.7rem;
+  color: var(--ur-ink-2);
+  background: $sunken;
+  border: 2px solid $line-strong;
+
+  &:hover,
+  &:focus-within {
+    border-color: var(--ur-gold-hi);
+  }
+
+  input[type='text'] {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    font-size: 1rem;
+    opacity: 1;
+    color: var(--ur-ink);
+    background: transparent;
+    border: 0;
+
+    &::placeholder {
+      color: var(--ur-ink-2);
+      opacity: 1;
+    }
+  }
+}
+
+.trade-cols,
+.trade-row {
+  display: grid;
+  grid-template-columns: 1.15rem minmax(0, 1fr) 2.8rem 4.4rem;
+  align-items: center;
+  column-gap: 0.6rem;
+}
+
+.trade-cols {
+  padding: 0 0.6rem 0.25rem;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ur-ink-2);
+  border-bottom: 1px solid $line-strong;
+}
+
+.trade-list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.trade-row {
+  position: relative;
+  width: 100%;
+  min-height: $hit;
+  padding: 0.2rem 0.6rem;
+  text-align: left;
+  color: var(--ur-ink);
+  border-bottom: 1px solid $line;
+  cursor: pointer;
+
+  // The game's list pointer: a gold arrow at the row under the laser.
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 0.45rem;
+    height: 0.7rem;
+    transform: translateY(-50%);
+    background: var(--ur-gold-hi);
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+    opacity: 0;
+  }
+
+  &.picked {
+    background: $gold-soft;
+
+    .trade-tick {
+      color: $on-gold;
+      background: var(--ur-gold);
+      border-color: var(--ur-gold);
+
+      fa-icon {
+        visibility: visible;
+      }
+    }
+  }
+
+  &:hover {
+    background: $gold-wash;
+
+    &::before {
+      opacity: 1;
+    }
+  }
+}
+
+.trade-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ur-ink-2);
+}
+
+.trade-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.4rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.trade-marks {
+  display: inline-flex;
+  gap: 0.35rem;
+  font-size: 0.9em;
+  color: var(--ur-ink-2);
+}
+
+.trade-coin {
+  color: var(--ur-gold);
+}
+
+.trade-tick {
+  display: grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  font-size: 0.75rem;
+  border: 2px solid $line-strong;
+
+  fa-icon {
+    visibility: hidden;
+  }
+}
+
+.trade-picked {
+  font-weight: 400;
+  color: var(--ur-gold-hi);
+}
+
+.trade-empty {
+  margin: 0.5rem 0;
+  color: var(--ur-ink-2);
+}
+
+// A press inverts the row, in your items and in "You give" alike.
+.trade-row:active,
+button.trade-item:active {
+  color: $on-gold;
+  background: $pressed;
+
+  .trade-num,
+  .trade-marks,
+  .trade-picked {
+    color: #333333;
+  }
+}
+
+// The deal: what you give, what they give, then Accept.
+.trade-deal {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  min-height: 0;
+}
+
+.trade-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  min-height: 0;
+}
+
+.trade-side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-auto-rows: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.5rem 0.6rem;
+  background: $sunken;
+  border: 2px solid $line;
+
+  // An accepted side wears the ready look: the ok frame and a green glow from the corner.
+  &.ready {
+    border-color: var(--ur-ok);
+    background: radial-gradient(120% 90% at 0% 100%, rgba(124, 207, 134, 0.16), transparent 60%), $sunken;
+
+    .trade-status {
+      color: var(--ur-ok);
+    }
+  }
+}
+
+.trade-side-title {
+  margin: 0 0 0.3rem;
+  font-size: 1rem;
+  line-height: 1.2;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ur-ink-2);
+}
+
+// Rows you read are 1.9rem; rows in "You give" are pressed, so they are 2.4rem.
+.trade-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  width: 100%;
+  min-height: 1.9rem;
+  padding: 0.25rem 0;
+  text-align: left;
+  color: var(--ur-ink);
+  border-bottom: 1px solid $line;
+
+  .trade-num {
+    flex: none;
+  }
+
+  // A row the partner just added or changed: marked for the 2 s that Accept waits.
+  &.new {
+    padding-left: 0.4rem;
+    background: $gold-soft;
+    box-shadow: inset 3px 0 0 var(--ur-gold-hi);
+  }
+}
+
+button.trade-item {
+  min-height: $hit;
+  padding: 0.2rem 0.4rem;
+  cursor: pointer;
+
+  &:hover {
+    background: $gold-wash;
+  }
+}
+
+.trade-new {
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ur-gold-hi);
+}
+
+.trade-total {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.15rem 0.6rem;
+  margin: 0.2rem 0 0;
+  padding-top: 0.3rem;
+  font-size: 0.85rem;
+  color: var(--ur-ink-2);
+  border-top: 1px solid $line-strong;
+}
+
+.trade-status {
+  margin: 0.3rem 0 0;
+  font-size: 0.9rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ur-ink-2);
+}
+
+// Accept when it can't be pressed stays readable, not faded.
+// Hatched with its reason when nothing is offered (trade-off).
+// The warn frame and a draining line for the 2 s after any change (trade-locked): a fade would flicker at every change.
+.menu-button.trade-off[disabled],
+.menu-button.trade-locked[disabled] {
+  opacity: 1;
+  color: var(--ur-ink-2);
+  cursor: default;
+
+  .menu-button-icon {
+    color: var(--ur-ink-2);
+  }
+}
+
+.menu-button.trade-locked[disabled] {
+  position: relative;
+  overflow: hidden;
+  color: var(--ur-ink);
+  border-color: var(--ur-busy);
+  background: linear-gradient(180deg, rgba(21, 25, 33, 0.9), rgba(7, 8, 10, 0.94));
+}
+
+.trade-wait {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0.25rem;
+  background: var(--ur-busy);
+  transform-origin: left;
+  animation: trade-drain 2s linear forwards;
+}
+
+@keyframes trade-drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+// Covers over the whole window: "How many?" and the exchange.
+.trade-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.86);
+}
+
+.trade-ask {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  width: min(31rem, 100%);
+  padding: 1.1rem 1.4rem;
+  background: rgba(0, 0, 0, 0.9);
+  border: 2px solid $line-strong;
+}
+
+.trade-ask-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.trade-what {
+  margin: -0.4rem 0 0;
+  text-align: center;
+  color: var(--ur-ink-2);
+}
+
+.trade-count {
+  margin: 0;
+  font-size: 2rem;
+  line-height: 1;
+
+  b {
+    font-weight: 400;
+    color: var(--ur-gold-hi);
+  }
+}
+
+// The slider replaces the global range style and its arrows.
+input[type='range'].trade-slider {
+  display: block;
+  width: 100%;
+  height: $hit;
+  margin: 0;
+  opacity: 1;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+
+  &::before,
+  &::after {
+    display: none;
+  }
+
+  &::-webkit-slider-runnable-track {
+    height: 0.5rem;
+    background: linear-gradient(90deg, var(--ur-gold) var(--fill, 0%), rgba(240, 232, 214, 0.2) 0);
+    border: 1px solid $line-strong;
+    border-image: none;
+  }
+
+  &::-webkit-slider-thumb {
+    width: 1.6rem;
+    height: 2.2rem;
+    margin-top: -0.9rem;
+    background: #0c0d10;
+    border: 2px solid var(--ur-gold-hi);
+    box-shadow: 0 0 0.6rem rgba(239, 203, 99, 0.4);
+    -webkit-appearance: none;
+    appearance: none;
+  }
+}
+
+.trade-steps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+
+  .menu-button {
+    min-width: 3.8rem;
+    min-height: 3rem;
+    font-size: 1.1rem;
+  }
+}
+
+.trade-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 0.2rem;
+}
+
+.trade-busy {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+// For less motion the line stays full; the words still give the reason.
+@media (prefers-reduced-motion: reduce) {
+  .trade-wait {
+    animation: none;
+  }
+}

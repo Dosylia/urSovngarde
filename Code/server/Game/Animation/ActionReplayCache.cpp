@@ -1,6 +1,7 @@
 #include "ActionReplayCache.h"
 #include <Game/Animation/AnimationEventLists.h>
 #include <optional>
+#include <WeaponDrawEvents.h>
 
 ActionReplayChain ActionReplayCache::FormRefinedReplayChain() noexcept
 {
@@ -78,7 +79,8 @@ bool ActionReplayCache::IsExitAction(const ActionEvent& acAction) noexcept
 
 bool ActionReplayCache::ShouldIgnoreAction(const ActionEvent& acAction) noexcept
 {
-    return AnimationEventLists::kIgnore.contains(acAction.EventName);
+    // A copy's weapon is drawn by the state it comes with, not by an old draw replayed (issue 810).
+    return AnimationEventLists::kIgnore.contains(acAction.EventName) || WeaponDrawEvents::DrawsWeapon(acAction.EventName).has_value();
 }
 
 std::optional<std::string_view> ActionReplayCache::FindInstantCounterpartForAction(std::string_view aAction) noexcept

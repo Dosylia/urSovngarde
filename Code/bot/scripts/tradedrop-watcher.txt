@@ -1,0 +1,43 @@
+# The other side of tradedrop-actor.txt: drops out mid-exchange twice, reconnects, and asks for its step each time.
+
+log tradedrop watcher
+waitfor connected 45
+waitfor known other 40
+
+log 1. accept, offer a sword, accept, then drop before applying what is received
+waitfor tradeinvites >= 1 40
+trade accept
+waitfor tradeopen 15
+trade offer 12EB7:1
+trade step2 vanish
+waitfor traderevision >= 3 15
+trade confirm
+wait 5
+reconnect
+waitfor connected 45
+waitfor known other 40
+trade resume
+waitfor tradereceived >= 1 15
+expect tradegivenback == 0
+
+log 2. ask, offer, accept, then drop before reporting the take-out
+wait 3
+trade invite other
+waitfor tradeopen 15
+trade offer 12EB7:1
+trade step1 vanish
+waitfor traderevision >= 3 15
+waitfor tradeconfirmed partner 20
+trade confirm
+wait 5
+reconnect
+waitfor connected 45
+waitfor known other 40
+trade resume
+waitfor tradegivenback >= 1 15
+expect tradereceived == 1
+expect connected
+
+report bot-tradedrop-watcher.txt
+log done
+stop

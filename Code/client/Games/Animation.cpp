@@ -13,6 +13,7 @@
 #include <Misc/BSFixedString.h>
 
 #include <World.h>
+#include <Copies/DragonActionDiag.h>
 #include <Copies/Takeover.h>
 
 #include <mutex>
@@ -113,6 +114,8 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         const auto res = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
         // TEMPORARY: what this game's AI performs on an NPC it just gained.
         Takeover::NoteOwnAction(action.ActorId, apAction->eventName.AsAscii(), res != 0);
+        if (!pExtension->IsRemote())
+            Takeover::NoteCartIdle(pActor, apAction->eventName.AsAscii(), res != 0);
 
         // spdlog::debug("Action event name: {}, target name: {}", apAction->eventName.AsAscii(), apAction->targetEventName.AsAscii());
 
@@ -123,6 +126,9 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         action.EventName = apAction->eventName.AsAscii();
         action.TargetEventName = apAction->targetEventName.AsAscii();
         action.IdleId = apAction->idleForm ? apAction->idleForm->formID : 0;
+
+        // TEMPORARY: what a dragon does in the game that runs it.
+        DragonActionDiag::Note(pActor, action.EventName.c_str(), apAction->target, action.TargetEventName.c_str(), false, res != 0);
 
         // Save for later
         if (res)

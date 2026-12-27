@@ -21,7 +21,15 @@ struct ActorState : IMovementState
     uint32_t flags1;
     uint32_t flags2;
 
-    WeaponState GetWeaponState() const noexcept { return static_cast<WeaponState>(flags2 >> 5 & 7); }
+    /**
+     * Read the weapon state out of a flags2 word, this actor's or one recorded or received.
+     *
+     * @param aFlags2 The word.
+     * @return The state, as WeaponState counts it.
+     */
+    static uint32_t WeaponStateOf(const uint32_t aFlags2) noexcept { return aFlags2 >> 5 & 7; }
+
+    WeaponState GetWeaponState() const noexcept { return static_cast<WeaponState>(WeaponStateOf(flags2)); }
     static const char* WeaponStateName(WeaponState aState) noexcept
     {
         static constexpr const char* kNames[8] = {"sheathed", "wantToDraw", "drawing", "drawn", "wantToSheathe", "sheathing", "6", "7"};
@@ -75,7 +83,14 @@ struct ActorState : IMovementState
 
     //! KNOCK_STATE_ENUM, bits 25-27 of flags1 (CommonLibVR ActorState1).
     //! Anything but normal (0) is a body thrown down, lying in its ragdoll, or getting up.
-    bool IsKnockedDown() const noexcept { return (flags1 & 0xE000000) != 0; }
+    bool IsKnockedDown() const noexcept { return KnockState() != 0; }
+
+    /**
+     * Read this actor's knock state; on a copy it stays the copy's own, never its owner's.
+     *
+     * @return KNOCK_STATE_ENUM, bits 25-27 of flags1: 0 normal, anything else thrown down, in its ragdoll, or getting up.
+     */
+    uint32_t KnockState() const noexcept { return (flags1 >> 25) & 7; }
     //! A living body thrown down and lying in its ragdoll, which a hand can carry like a corpse.
     //! Not normal (0), and not getting up (6, kGetUp), which an animation plays.
     bool IsInKnockRagdoll() const noexcept

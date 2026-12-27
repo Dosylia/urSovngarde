@@ -1,0 +1,48 @@
+# Trades with the other bot three times, no game needed: a full exchange, a declined invitation, and an exchange the
+# other side cannot take its offer out for, after an acceptance of an older revision that must be ignored.
+#
+#   powershell -ExecutionPolicy Bypass -File Tools\VR\run-bot-tests.ps1 -Pair trade
+#
+# This side asks, offers gold and accepts; the other side answers, offers a sword and plays each failure.
+# Red without the server's trade service: no trade opens, so the first waitfor fails.
+
+log trade actor
+waitfor connected 45
+waitfor players >= 1 30
+waitfor known other 40
+
+log 1. a full exchange: a hundred gold for an iron sword
+trade invite other
+waitfor tradeopen 15
+trade offer F:100
+# Opened at revision 1; each side's offer raises it once.
+waitfor traderevision >= 3 15
+expect tradepartneritems == 1
+trade confirm
+waitfor tradereceived >= 1 20
+waitfor tradeend completed 5
+expect tradegivenback == 0
+
+log 2. a declined invitation
+wait 2
+trade invite other
+waitfor tradeend declined 20
+
+log 3. an old acceptance is ignored, then the other side fails to take out and this side gets its gold back
+wait 2
+trade invite other
+waitfor tradeopen 15
+trade offer F:5
+waitfor traderevision >= 3 15
+trade confirm stale
+wait 2
+expect not tradeconfirmed self
+trade confirm
+waitfor tradegivenback >= 1 20
+waitfor tradeend exchange_failed 5
+expect tradereceived == 1
+expect connected
+
+report bot-trade-actor.txt
+log done
+stop

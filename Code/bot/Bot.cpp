@@ -1,4 +1,5 @@
 #include "Bot.h"
+#include "BotParse.h"
 #include <filesystem>
 #include "../common/BuildVersion.h"
 #include "HostWhereabouts.h"
@@ -36,6 +37,8 @@
 #include <Messages/RequestTimeSkip.h>
 #include <Messages/RequestOwnershipClaim.h>
 #include <Messages/RequestActorPresence.h>
+#include <Messages/RequestAuditReport.h>
+#include "../common/AuditKinds.h"
 #include <Messages/RequestFollowerState.h>
 #include <Messages/RequestPlayerHealthUpdate.h>
 #include <Messages/MountRequest.h>
@@ -54,6 +57,8 @@
 #include <Messages/NotifyPartyInfo.h>
 #include <Messages/NotifyPartyJoined.h>
 #include <Messages/PartyLeaveRequest.h>
+#include <Messages/PartyChangeLeaderRequest.h>
+#include <Messages/RequestWeatherChange.h>
 #include <Messages/NotifyPlayerJoined.h>
 #include <Messages/NotifyPlayerLeft.h>
 #include <Messages/NotifyRemoveCharacter.h>
@@ -77,6 +82,8 @@
 #include <Messages/RequestQuestUpdate.h>
 #include <Messages/RequestWarState.h>
 #include <Messages/NotifyQuestUpdate.h>
+#include <Messages/RequestSceneActionDone.h>
+#include <Messages/NotifySceneActionDone.h>
 #include <Messages/RequestActorValueChanges.h>
 #include <Messages/RequestDeathStateChange.h>
 #include <Messages/RequestHealthChangeBroadcast.h>
@@ -100,6 +107,13 @@
 #include <TiltedCore/ViewBuffer.hpp>
 
 #include <spdlog/spdlog.h>
+#include <Messages/TradeInviteRequest.h>
+#include <Messages/TradeAnswerRequest.h>
+#include <Messages/TradeOfferRequest.h>
+#include <Messages/TradeConfirmRequest.h>
+#include <Messages/TradeCancelRequest.h>
+#include <Messages/TradeHandOverReport.h>
+#include <Messages/TradeResumeRequest.h>
 #include <base/VectorFormat.h>
 
 #include <algorithm>
@@ -210,34 +224,9 @@ std::string Join(const std::vector<std::string>& acArgs)
     return result;
 }
 
-bool ParseFloat(const std::string& acText, float& aOut) noexcept
-{
-    try
-    {
-        aOut = std::stof(acText);
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
-}
+using BotParse::ParseFloat;
+using BotParse::ParseHex;
 
-bool ParseHex(const std::string& acText, uint32_t& aOut) noexcept
-{
-    try
-    {
-        aOut = static_cast<uint32_t>(std::stoul(acText, nullptr, 16));
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
-}
-
-// The temper the script line "loot" gives an item it marks "tempered": the game's "Fine" grade.
-constexpr float kLootTemper = 1.1f;
 
 /**
  * Read the arguments of the script line "loot": which way the stacks go, then each stack as <base>:<count>[:tempered].
@@ -263,26 +252,20 @@ bool ParseLootMove(const std::vector<std::string>& acArgs, const uint32_t aSkyri
 
     for (size_t i = 1; i < acArgs.size(); ++i)
     {
-        const std::string& cWord = acArgs[i];
-        const size_t cFirstColon = cWord.find(':');
-        if (cFirstColon == std::string::npos)
+        uint32_t baseId = 0;
+        int32_t count = 0;
+        std::string mark;
+        if (!BotParse::ParseStack(acArgs[i], baseId, count, mark))
             return false;
-        const size_t cSecondColon = cWord.find(':', cFirstColon + 1);
-        const std::string cCount = cWord.substr(cFirstColon + 1, cSecondColon == std::string::npos ? std::string::npos : cSecondColon - cFirstColon - 1);
-        const bool cTempered = cSecondColon != std::string::npos && cWord.substr(cSecondColon + 1) == "tempered";
-        if (cSecondColon != std::string::npos && !cTempered)
+        const bool cTempered = mark == "tempered";
+        if (!mark.empty() && !cTempered)
             return false;
 
-        uint32_t baseId = 0;
-        if (!ParseHex(cWord.substr(0, cFirstColon), baseId))
-            return false;
         Inventory::Entry item{};
         item.BaseId = GameId(aSkyrimModId, baseId);
-        item.Count = std::atoi(cCount.c_str());
-        if (item.Count <= 0)
-            return false;
+        item.Count = count;
         if (cTempered)
-            item.ExtraHealth = kLootTemper;
+            item.ExtraHealth = BotParse::kFineTemper;
         aItems.push_back(item);
     }
     return true;
@@ -440,6 +423,15 @@ template <class T> bool Bot::SendMsg(const T& acMessage, TiltedPhoques::EPacketF
     return true;
 }
 
+// The trade lines live in BotTrade.cpp, which sends these through the template above.
+template bool Bot::SendMsg<TradeInviteRequest>(const TradeInviteRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeAnswerRequest>(const TradeAnswerRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeOfferRequest>(const TradeOfferRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeConfirmRequest>(const TradeConfirmRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeCancelRequest>(const TradeCancelRequest&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeHandOverReport>(const TradeHandOverReport&, TiltedPhoques::EPacketFlags) noexcept;
+template bool Bot::SendMsg<TradeResumeRequest>(const TradeResumeRequest&, TiltedPhoques::EPacketFlags) noexcept;
+
 void Bot::UpdateSpeech(Clock::time_point aNow) noexcept
 {
     const auto cElapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(aNow - m_speechStart).count();
@@ -550,6 +542,38 @@ void Bot::ApplyFakeNetwork() noexcept
     spdlog::info("Fake network on what this bot sends: {:.0f} ms lag, {:.1f}% lost, {:.1f}% 40 ms late", cLag, cLoss, cReorder);
 }
 
+/**
+ * Send an audit report a test plants: an hour this bot's game shows, or a test event it saw now.
+ *
+ * @param acArgs "time <hour>" or "probe <hex subject>".
+ * @return True: the script goes on whatever happened.
+ */
+bool Bot::RunAuditCommand(const std::vector<std::string>& acArgs) noexcept
+{
+    RequestAuditReport report{};
+    report.SampleTick = GetClock().GetCurrentTick();
+    // Without the server's clock a probe would read as a state, and a state as of no moment.
+    if (report.SampleTick == 0)
+    {
+        spdlog::error("[script] audit: this bot has no server clock yet");
+        return true;
+    }
+    float hour = 0.f;
+    uint32_t subject = 0;
+    if (acArgs.size() >= 2 && acArgs[0] == "time" && ParseFloat(acArgs[1], hour))
+        report.Records.push_back(AuditRecord{AuditKinds::kGameTime, 0, 0, 0, {static_cast<int64_t>(std::lround(hour * 1000.f)), 0}});
+    else if (acArgs.size() >= 2 && acArgs[0] == "probe" && ParseHex(acArgs[1], subject))
+        report.Records.push_back(AuditRecord{AuditKinds::kProbe, subject, 0, report.SampleTick, {}});
+    else
+    {
+        spdlog::error("[script] audit needs 'time <hour>' or 'probe <hex subject>'");
+        return true;
+    }
+    SendMsg(report);
+    spdlog::info("[script] audit {} sent at tick {}", acArgs[0], report.SampleTick);
+    return true;
+}
+
 // The NPCs this bot runs, as a game reports what it has loaded, with whom they fight ("npc fights").
 void Bot::SendPresence() noexcept
 {
@@ -640,7 +664,8 @@ void Bot::Tick() noexcept
         // depends on range could be tested at all, which is most of what happens when players separate.
         {
             const auto grid = GridCellCoords::CalculateGridCellCoords(m_position.x, m_position.y);
-            if (!m_gridReported || grid.X != m_reportedGridX || grid.Y != m_reportedGridY)
+            // Indoors there are no grid squares: announcing one would tell the server the bot is outdoors.
+            if (!IsIndoors() && (!m_gridReported || grid.X != m_reportedGridX || grid.Y != m_reportedGridY))
             {
                 if (m_gridReported)
                     spdlog::info("Grid change: ({}, {}) -> ({}, {})", m_reportedGridX, m_reportedGridY, grid.X, grid.Y);
@@ -687,6 +712,8 @@ void Bot::SendAuthentication() noexcept
     request.Username = m_options.Name.c_str();
     request.Level = 1;
     request.IsFlat = m_options.Flat;
+    // An unseen bot only watches: the server keeps it out of parties, sleep votes and NPC ownership.
+    request.IsWatcher = m_options.Unseen;
 
     Mods::Entry skyrim{};
     skyrim.Filename = "Skyrim.esm";
@@ -925,8 +952,26 @@ void Bot::Assign() noexcept
     m_phaseStart = Clock::now();
 }
 
+/**
+ * Whether the bot stands in an interior: it has a real cell and no worldspace.
+ * A bot outdoors without a worldspace stands in a stand-in cell made for its grid square.
+ */
+bool Bot::IsIndoors() const noexcept
+{
+    return m_worldSpace == GameId{} && m_cell != GameId{} && !m_standaloneCell;
+}
+
 void Bot::SendCellEntry() noexcept
 {
+    if (IsIndoors())
+    {
+        EnterInteriorCellRequest interior{};
+        interior.CellId = m_cell;
+        SendMsg(interior);
+        spdlog::info("Cell entry sent: interior cell {:X}:{:X}", m_cell.ModId, m_cell.BaseId);
+        return;
+    }
+
     const auto grid = GridCellCoords::CalculateGridCellCoords(m_position.x, m_position.y);
 
     // A standalone bot has no real cell, and an empty one is indistinguishable from "no cell at all": the server's
@@ -1109,7 +1154,10 @@ void Bot::SendMovement() noexcept
     movement.WorldSpaceId = m_worldSpace;
     movement.Direction = 0.f;
     if (m_holdPose && m_lastReplayedPose.HasData)
+    {
         update.UpdatedVRPose = m_lastReplayedPose;
+        DropUnequippedWeapons(update.UpdatedVRPose);
+    }
     if (m_castAiming)
     {
         VRPose& pose = update.UpdatedVRPose;
@@ -1123,6 +1171,54 @@ void Bot::SendMovement() noexcept
     // Unreliable, as the game's client sends movement: the next one, 50 ms later, makes good a lost one.
     SendMsg(message, MovementFlags());
     m_lastMovement = Clock::now();
+}
+
+/**
+ * Tell the server this character's weapon is drawn or sheathed (DrawWeaponRequest).
+ *
+ * @param aDrawn True when drawn.
+ */
+void Bot::SendWeaponDrawn(const bool aDrawn) noexcept
+{
+    DrawWeaponRequest request{};
+    request.Id = m_serverId;
+    request.IsWeaponDrawn = aDrawn;
+    SendMsg(request);
+}
+
+/**
+ * Draw when a replayed pose starts holding a weapon and sheathe when it stops, as the player it was recorded from did.
+ * A script that said `draw` decides itself. Only a draw this made is sheathed again.
+ *
+ * @param acPose The pose just replayed.
+ */
+void Bot::MatchDrawToPose(const VRPose& acPose) noexcept
+{
+    if (m_drawSetByScript || !m_hasCharacter || !acPose.HasWeapons)
+        return;
+    // A left-handed player's weapon hand is the left one; a torch in the other hand draws nothing.
+    const bool cHolding = acPose.WeaponHeld[acPose.LeftHanded ? 0 : 1];
+    if (cHolding == m_drewForPose)
+        return;
+    m_drewForPose = cHolding;
+    SendWeaponDrawn(cHolding);
+    spdlog::info("[script] weapon {} with the replayed pose", cHolding ? "drawn" : "sheathed");
+}
+
+/**
+ * Cut a replayed pose's claim of what the hands hold to the one-handed items this bot has equipped.
+ * The recording holds what its player held, and the other games build the copy from what this bot equips.
+ *
+ * @param aPose The pose about to be sent.
+ */
+void Bot::DropUnequippedWeapons(VRPose& aPose) const noexcept
+{
+    // A left-handed player's right slot is in the left hand.
+    const size_t cRightSlotHand = aPose.LeftHanded ? 0 : 1;
+    if (!m_rightSlotHoldsItem)
+        aPose.WeaponHeld[cRightSlotHand] = false;
+    if (!m_leftSlotHoldsItem)
+        aPose.WeaponHeld[1 - cRightSlotHand] = false;
 }
 
 /**
@@ -1240,10 +1336,27 @@ void Bot::SendHit(const uint32_t aTargetId, const float aDelta, const uint64_t a
     spdlog::info("Hit {:X} for {:.1f}, at tick {} ({} ms ago)", aTargetId, aDelta, request.Tick, static_cast<int64_t>(cNow) - static_cast<int64_t>(request.Tick));
 }
 
-void Bot::SendEquip(const uint32_t aBaseId, const uint32_t aSlot, const bool aUnequip, const bool aSpell) noexcept
+/**
+ * Equip or unequip as this bot's character, and keep what a replayed pose may claim the hands hold.
+ *
+ * @param aBaseId The item or spell, a form id of the base game's.
+ * @param aSlot The equip slot: right, left or both; 0 for none, as for arrows.
+ * @param aUnequip True to take it off.
+ * @param aSpell True for a spell.
+ * @param aBow True for a bow, which the left hand holds.
+ */
+void Bot::SendEquip(const uint32_t aBaseId, const uint32_t aSlot, const bool aUnequip, const bool aSpell, const bool aBow) noexcept
 {
     if (!m_hasCharacter) // entity 0 is a real id; see SendMovement
         return;
+
+    // A bow or a two-handed item takes both slots, and hangs where a recorded one-handed pose does not say, so it claims nothing.
+    // "bow" says it is a bow, which the left slot holds.
+    const bool cHoldsItem = !aUnequip && !aSpell && aSlot != kSlotBoth;
+    if (aSlot == kSlotRight || aSlot == kSlotBoth)
+        m_rightSlotHoldsItem = cHoldsItem;
+    if (aSlot == kSlotLeft || aSlot == kSlotBoth)
+        m_leftSlotHoldsItem = cHoldsItem || (aBow && !aUnequip);
 
     if (!aSpell)
     {
@@ -1509,6 +1622,7 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         m_serverId = message.ServerId;
         m_ownershipEpoch = message.OwnershipEpoch;
         m_hasCharacter = true;
+        m_drewForPose = false;
         m_phase = Phase::InWorld;
         m_lastMovement = {};
 
@@ -1747,9 +1861,18 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         return;
     }
 
+    if (HandleTradeMessage(acMessage))
+        return;
+
     if (opcode == NotifyTimeSkip::Opcode)
     {
-        AnswerTimeSkip(static_cast<const NotifyTimeSkip&>(acMessage));
+        const auto& cNotice = static_cast<const NotifyTimeSkip&>(acMessage);
+        if (cNotice.SkipEvent == NotifyTimeSkip::Event::kAgreed)
+        {
+            ++m_timeSkipsAgreed;
+            spdlog::info("Time skip: everyone agreed, {:.2f} h", cNotice.Hours);
+        }
+        AnswerTimeSkip(cNotice);
         return;
     }
 
@@ -1940,6 +2063,10 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
     {
         const bool leader = opcode == NotifyPartyJoined::Opcode ? static_cast<const NotifyPartyJoined&>(acMessage).IsLeader : static_cast<const NotifyPartyInfo&>(acMessage).IsLeader;
         const uint32_t leaderId = opcode == NotifyPartyJoined::Opcode ? static_cast<const NotifyPartyJoined&>(acMessage).LeaderPlayerId : static_cast<const NotifyPartyInfo&>(acMessage).LeaderPlayerId;
+        m_partyMembers.clear();
+        for (const uint32_t cMember : opcode == NotifyPartyJoined::Opcode ? static_cast<const NotifyPartyJoined&>(acMessage).PlayerIds : static_cast<const NotifyPartyInfo&>(acMessage).PlayerIds)
+            m_partyMembers.push_back(cMember);
+        m_partyLeaderId = leaderId;
         if (leader && m_keepLeadership)
             spdlog::info("Leading the party (party lead): the host's game is a member");
         else if (leader && !m_leftParty)
@@ -1989,6 +2116,14 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
         const auto& message = static_cast<const NotifyQuestUpdate&>(acMessage);
         ++m_questUpdates[message.Id.BaseId];
         spdlog::info("Quest update relayed to this bot: quest {:X}:{:X}, stage {}, status {}", message.Id.ModId, message.Id.BaseId, message.Stage, message.Status);
+        return;
+    }
+
+    // A scene's package another party member's game says is complete, as the server passes it on.
+    if (opcode == NotifySceneActionDone::Opcode)
+    {
+        const auto& message = static_cast<const NotifySceneActionDone&>(acMessage);
+        spdlog::info("Scene package relayed to this bot: scene {:X}:{:X}, action {}", message.SceneId.ModId, message.SceneId.BaseId, message.ActionIndex);
         return;
     }
 
@@ -2077,6 +2212,9 @@ void Bot::HandleMessage(const ServerMessage& acMessage) noexcept
 
 bool Bot::RunScript() noexcept
 {
+    // A take-out report the script holds goes out once its hold has passed, whatever line the script is on.
+    StepTrade();
+
     // "reportevery <seconds>": a report whatever the script is doing, for a play session that compares it with the game.
     if (m_reportEvery > 0.f && Clock::now() >= m_nextReport)
     {
@@ -2203,6 +2341,23 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "timeskip <hours>": this bot presses OK in the Sleep/Wait menu for that long, as a player's game confirms a shared skip.
+    if (name == "timeskip")
+    {
+        float hours = 0.f;
+        if (args.empty() || !ParseFloat(args[0], hours))
+        {
+            spdlog::warn("Line {}: timeskip needs its hours", acCommand.Line);
+            return true;
+        }
+        RequestTimeSkip request{};
+        request.SkipStep = RequestTimeSkip::Step::kConfirm;
+        request.Hours = hours;
+        SendMsg(request);
+        spdlog::info("[script] Time skip: confirmed {:.2f} h", hours);
+        return true;
+    }
+
     if (name == "wait")
         return Seconds(now - m_commandStart) >= arg(0, 1.f);
 
@@ -2304,6 +2459,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         uint32_t slot = kSlotRight;
         bool spell = false;
         bool npc = false;
+        bool bow = false;
         for (size_t i = 1; i < args.size(); ++i)
         {
             if (args[i] == "left")
@@ -2316,10 +2472,15 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
                 spell = true;
             else if (args[i] == "npc")
                 npc = true;
+            else if (args[i] == "bow")
+            {
+                slot = kSlotBoth;
+                bow = true;
+            }
         }
         if (!npc)
         {
-            SendEquip(baseId, slot, name == "unequip", spell);
+            SendEquip(baseId, slot, name == "unequip", spell, bow);
             return true;
         }
 
@@ -2707,8 +2868,19 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
                         update.UpdatedVRPose.RightHandOffset[i] = m_handTargets[1][i];
                     }
                 }
+                if (m_handLift != 0.f && update.UpdatedVRPose.HasData && update.UpdatedVRPose.HasHandCheck)
+                {
+                    update.UpdatedVRPose.LeftHandOffset[2] += m_handLift;
+                    update.UpdatedVRPose.RightHandOffset[2] += m_handLift;
+                }
                 if (!asNpc && update.UpdatedVRPose.HasData)
+                {
                     KeepReplayedPose(update.UpdatedVRPose);
+                    DropUnequippedWeapons(update.UpdatedVRPose);
+                    VRPose held = m_lastReplayedPose;
+                    DropUnequippedWeapons(held);
+                    MatchDrawToPose(held);
+                }
                 const glm::vec3 place = m_replayBase + (FromNet(captured.Update.UpdatedMovement.Position) - origin);
                 update.UpdatedMovement.Position = ToNet(place);
                 update.UpdatedMovement.CellId = m_cell;
@@ -3152,7 +3324,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         m_lagCentre.reset();
         if (args.empty())
         {
-            spdlog::error("[script] cell needs a hex cell id, or 'out' to go back to the worldspace");
+            spdlog::error("[script] cell needs a hex cell id, or 'out' or 'back' to go back to the worldspace");
             return true;
         }
 
@@ -3160,9 +3332,13 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         // announcing worldspace 0, and the server withheld the bot from its partner for ever -- "other
         // worldspace". That was this command losing it, not the mod.
         static GameId s_worldSpaceBeforeInterior{};
+        static glm::vec3 s_positionBeforeInterior{};
 
-        if (args[0] == "out")
+        // "cell back": out again to where the bot went in; "cell out" keeps the place it had inside.
+        if (args[0] == "out" || args[0] == "back")
         {
+            if (args[0] == "back")
+                m_position = s_positionBeforeInterior;
             m_cell = GameId{};
             m_worldSpace = s_worldSpaceBeforeInterior;
             m_standaloneCell = false;
@@ -3182,6 +3358,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
                 return true;
             }
             s_worldSpaceBeforeInterior = m_worldSpace;
+            s_positionBeforeInterior = m_position;
             m_cell = GameId{};
             m_worldSpace = GameId{m_skyrimModId, worldId & 0x00FFFFFF};
             m_standaloneCell = false;
@@ -3193,6 +3370,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
 
         const uint32_t baseId = static_cast<uint32_t>(std::strtoul(args[0].c_str(), nullptr, 16)) & 0x00FFFFFF;
         s_worldSpaceBeforeInterior = m_worldSpace;
+        s_positionBeforeInterior = m_position;
         m_cell = GameId{m_skyrimModId, baseId};
         m_worldSpace = GameId{};
         m_standaloneCell = false;
@@ -3333,6 +3511,19 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "handlift <units>": a replayed VR pose says the hands are this much higher than the recording had them, 0 to stop.
+    // The joint angles stay, so the copy's own arms leave its hands that much below, as with a body that stands higher or lower than its owner's.
+    if (name == "handlift")
+    {
+        if (args.empty() || !ParseFloat(args[0], m_handLift))
+        {
+            spdlog::error("[script] handlift needs a number of units");
+            return true;
+        }
+        spdlog::info("[script] replayed hands raised by {}", m_handLift);
+        return true;
+    }
+
     // "npcfly on|off": the NPC's next movement updates say it is flying (Movement::Flying), as a dragon's owner's game
     // does while it is in the air; sent at once with no movement.
     if (name == "npcfly")
@@ -3380,11 +3571,24 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             update.UpdatedMovement.WorldSpaceId = GameId{};
         }
         // "npcmove <dx> <dy> <dz> posed": with a position-only body pose, as an owner sends while it moves a body with no humanoid skeleton.
+        // "... posed bones": with the joint rotations of the last captured pose instead, as an owner sends while it drags a humanoid body.
         if (args.size() > 3 && args[3] == "posed")
         {
             VRPose& pose = update.UpdatedVRPose;
             pose.HasData = true;
             pose.NoBones = true;
+            if (args.size() > 4 && args[4] == "bones")
+            {
+                const VRPose* pLast = LastCapturedBones();
+                if (!pLast)
+                {
+                    spdlog::error("[script] npcmove posed bones: no captured pose to send");
+                    return true;
+                }
+                pose = *pLast;
+                pose.HasHandCheck = false;
+                pose.HasWeapons = false;
+            }
             pose.HasRootPosition = true;
             pose.RootPosition[0] = m_npcPosition.x;
             pose.RootPosition[1] = m_npcPosition.y;
@@ -3393,6 +3597,42 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         // Reliable, unlike a stream of movement: this one step is all the test sends, and no later one would make it good.
         SendMsg(message);
         spdlog::info("[script] NPC {:X} moved to ({:.0f})", npcId, m_npcPosition);
+        return true;
+    }
+
+    // "holdbones ref:<hex> <seconds>": the bones of an NPC another game runs, sent as a game does whose player holds it while it stays there (it sits).
+    // They are those of the last captured pose; without one every bone is unturned, which only shows that they arrive.
+    if (name == "holdbones")
+    {
+        float seconds = 0.f;
+        const KnownActor* pHeld = args.empty() ? nullptr : ActorOfRef(args[0]);
+        if (!pHeld || args.size() < 2 || !ParseFloat(args[1], seconds))
+        {
+            spdlog::error("[script] holdbones needs the reference of a known actor and seconds, e.g. 'holdbones ref:3550C 5'");
+            return true;
+        }
+        static Clock::time_point s_nextSend{};
+        if (now >= s_nextSend)
+        {
+            s_nextSend = now + std::chrono::milliseconds(33);
+            ClientReferencesMoveRequest message{};
+            message.Tick = GetClock().GetCurrentTick();
+            ReferenceUpdate& update = message.Updates[pHeld->ServerId];
+            update.UpdatedMovement.Position = ToNet(pHeld->PositionKnown ? pHeld->Position : m_position);
+            update.UpdatedMovement.CellId = m_cell;
+            update.UpdatedMovement.WorldSpaceId = m_worldSpace;
+            VRPose& pose = update.UpdatedVRPose;
+            pose.HasData = true;
+            if (const VRPose* pLast = LastCapturedBones())
+            {
+                pose.HasLegs = pLast->HasLegs;
+                pose.Bones = pLast->Bones;
+            }
+            SendMsg(message, MovementFlags());
+        }
+        if (Seconds(now - m_commandStart) < seconds)
+            return false;
+        spdlog::info("[script] let go of {:X} after sending its bones for {:.0f} s", pHeld->ServerId, seconds);
         return true;
     }
 
@@ -3703,6 +3943,9 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             m_cell = m_awayFromCell;
             m_standaloneCell = m_awayFromStandalone;
             m_isAway = false;
+            // Outdoors the change of grid square reports the return by itself; indoors nothing else would.
+            if (IsIndoors())
+                SendCellEntry();
         }
         spdlog::info("[script] teleported {} ({:.0f}, {:.0f})", args[0], m_position.x, m_position.y);
         return true;
@@ -3800,17 +4043,22 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
-    // "draw on|off": this character's weapon drawn or sheathed, as a client says it (DrawWeaponRequest). The server
-    // keeps it and sends it with the character the next time it is spawned for someone; it is not passed on live.
+    // "audit time <hour>": this bot's game shows that hour, as a game's audit report says it (RequestAuditReport), so the server's hour check is tested.
+    // "audit probe <hex subject>": this bot saw a test event now, which no other game sees, so the server names the games that missed it.
+    if (name == "audit")
+        return RunAuditCommand(args);
+
+    // "draw on|off": this character's weapon drawn or sheathed, as a client says it (DrawWeaponRequest).
+    // The server keeps it for the next spawn of the character and passes a player's on to the others live.
+    // After it, replayed poses no longer draw or sheathe by themselves.
     if (name == "draw")
     {
         if (!m_hasCharacter)
             return true;
-        DrawWeaponRequest request{};
-        request.Id = m_serverId;
-        request.IsWeaponDrawn = args.empty() || args[0] != "off";
-        SendMsg(request);
-        spdlog::info("[script] weapon {}", request.IsWeaponDrawn ? "drawn" : "sheathed");
+        const bool cDrawn = args.empty() || args[0] != "off";
+        m_drawSetByScript = true;
+        SendWeaponDrawn(cDrawn);
+        spdlog::info("[script] weapon {}", cDrawn ? "drawn" : "sheathed");
         return true;
     }
 
@@ -3839,6 +4087,27 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    // "enter <hex world space> <x> <y> <z>": goes outdoors into another world space at that point, as a teleport there would.
+    // A bot follows its host only through cell entries the server relays in range, never across world spaces, so a script
+    // that sends the player into another world space sends the bot there with this.
+    if (name == "enter")
+    {
+        uint32_t worldSpaceId = 0;
+        glm::vec3 position{};
+        if (args.size() < 4 || !ParseHex(args[0], worldSpaceId) || !ParseFloat(args[1], position.x) || !ParseFloat(args[2], position.y) || !ParseFloat(args[3], position.z))
+        {
+            spdlog::error("[script] enter needs a hex world space and x y z, e.g. 'enter D45F0 136590 43240 -12185'");
+            return true;
+        }
+        m_worldSpace = Skyrim(worldSpaceId);
+        m_position = position;
+        m_walkTarget = position;
+        m_cell = GameId{}; // a synthetic one for the grid square (SendCellEntry)
+        SendCellEntry();
+        spdlog::info("[script] entered world space {:X} at ({:.0f})", worldSpaceId, position);
+        return true;
+    }
+
     if (name == "teleport")
     {
         float x = 0.f, y = 0.f;
@@ -3857,8 +4126,9 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
 
     // Stop going where the host goes. A bot follows the host through every load door, which is what most tests
     // want; the ones about what is left behind when a player walks away need somebody to stay behind.
-    // "claim ref:<hex> [follower]": ask the server for the actor of that reference, as a game asks for an actor it has
-    // loaded (a party leader's claim) or for its own follower (RequestOwnershipClaim::Follower).
+    // "claim ref:<hex> [follower|held]": ask the server for the actor of that reference, as a game asks for an actor it has
+    // loaded (a party leader's claim), for its own follower (RequestOwnershipClaim::Follower), or for a living NPC its player
+    // holds in a hand (RequestOwnershipClaim::Held).
     // "claim captured": ask for the actor the last "capture" recorded, so "replay npc" can play the recording onto the game's copy.
     if (name == "claim" && !args.empty() && args[0] == "captured")
     {
@@ -3891,9 +4161,10 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.ServerId = pFound->ServerId;
         request.ExpectedOwnershipEpoch = pFound->OwnershipEpoch;
         request.Follower = args.size() > 1 && args[1] == "follower";
+        request.Held = args.size() > 1 && args[1] == "held";
         SendMsg(request);
         spdlog::info("[script] claimed actor {:X} (reference {:X}) at epoch {}{}", request.ServerId, pFound->Ref.BaseId & 0x00FFFFFF, request.ExpectedOwnershipEpoch,
-                     request.Follower ? " as our follower" : "");
+                     request.Follower ? " as our follower" : request.Held ? " as held in our player's hand" : "");
         return true;
     }
 
@@ -3920,6 +4191,40 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
     {
         m_keepLeadership = true;
         spdlog::info("[script] keeping the party's leadership if the server gives it");
+        return true;
+    }
+
+    // "party give": as the party's leader, hands the lead to the other member, as the party menu does.
+    if (name == "party" && !args.empty() && args[0] == "give")
+    {
+        const auto cOther = std::find_if(m_partyMembers.begin(), m_partyMembers.end(), [this](const uint32_t aId) { return aId != m_partyLeaderId; });
+        if (cOther == m_partyMembers.end() || m_partyLeaderId != m_playerId)
+        {
+            spdlog::warn("Line {}: party give: this bot does not lead a party with another member", acCommand.Line);
+            return true;
+        }
+        m_keepLeadership = false;
+        m_leftParty = true; // the lead may not come back to this bot and make it leave
+        PartyChangeLeaderRequest request{};
+        request.PartyMemberPlayerId = *cOther;
+        SendMsg(request);
+        spdlog::info("[script] the party's lead handed to player {}", *cOther);
+        return true;
+    }
+
+    // "weather <hex>": as the party's leader, says the weather is that Skyrim.esm form.
+    if (name == "weather")
+    {
+        uint32_t baseId = 0;
+        if (args.empty() || !ParseHex(args[0], baseId))
+        {
+            spdlog::warn("Line {}: weather needs a hex form id", acCommand.Line);
+            return true;
+        }
+        RequestWeatherChange request{};
+        request.Id = Skyrim(baseId);
+        SendMsg(request);
+        spdlog::info("[script] weather {:X} sent", baseId);
         return true;
     }
 
@@ -3963,6 +4268,23 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
 
         SendMsg(request);
         spdlog::info("[script] quest {:X}: {} {}", base, args[1], request.Stage);
+        return true;
+    }
+
+    // "scenedone <scene hex> <action>": a package action of a Skyrim.esm scene is complete in this bot's game, as the game that runs its NPC says it.
+    if (name == "scenedone")
+    {
+        uint32_t scene = 0;
+        if (args.size() < 2 || !ParseHex(args[0], scene))
+        {
+            spdlog::error("[script] scenedone needs a hex scene id and an action's index, e.g. 'scenedone 2726E 1'");
+            return true;
+        }
+        RequestSceneActionDone request{};
+        request.SceneId = GameId(0, scene);
+        request.ActionIndex = static_cast<uint32_t>(arg(1, 0.f));
+        SendMsg(request);
+        spdlog::info("[script] package action {} of scene {:X} said to be complete", request.ActionIndex, scene);
         return true;
     }
 
@@ -4109,6 +4431,17 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
             else if (args[i] == "base" && ParseHex(args[i + 1], hexId))
                 request.FormId = Skyrim(hexId);
         }
+        // "npc temp <base> alias <hex quest> <alias id>": made by that quest alias's "create a reference", as a real game
+        // reports the intro's Headsman (QuestTwins), so a party member's own actor for that alias gives way to this one.
+        for (size_t i = 1; i + 2 < args.size(); ++i)
+        {
+            uint32_t questId = 0;
+            if (args[i] == "alias" && ParseHex(args[i + 1], questId))
+            {
+                request.QuestAlias.QuestId = Skyrim(questId);
+                request.QuestAlias.AliasId = static_cast<uint32_t>(std::strtoul(args[i + 2].c_str(), nullptr, 10));
+            }
+        }
         SendMsg(request);
         m_npcPosition = m_position;
 
@@ -4160,6 +4493,35 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         values.Values[kHealth] = arg(0, 0.f);
         SendMsg(values);
         spdlog::info("[script] NPC {:X} sent at health {:.0f}", pNpc->ServerId, arg(0, 0.f));
+        return true;
+    }
+
+    // "npcidle <event>": an NPC this bot owns goes into that idle, named alone as the server replays it on a copy made late.
+    if (name == "npcidle")
+    {
+        if (args.empty())
+        {
+            spdlog::error("[script] npcidle needs a graph event, e.g. 'npcidle IdleTableEnterInstant'");
+            return true;
+        }
+        const KnownActor* pNpc = nullptr;
+        for (const auto& actor : m_actors)
+            if (actor.OwnedByUs && !actor.IsPlayer && actor.ServerId != m_serverId)
+                pNpc = &actor;
+        if (!pNpc)
+        {
+            spdlog::warn("[script] npcidle: this bot owns no NPC");
+            return true;
+        }
+        ActionEvent idle{};
+        idle.Tick = GetClock().GetCurrentTick();
+        idle.ActorId = pNpc->ServerId;
+        idle.EventName = args[0].c_str();
+        idle.TargetEventName = args[0].c_str();
+        RequestActionEvents actions{};
+        actions.Actions[pNpc->ServerId].push_back(idle);
+        SendMsg(actions);
+        spdlog::info("[script] NPC {:X} performs '{}'", pNpc->ServerId, args[0]);
         return true;
     }
 
@@ -4278,11 +4640,22 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         return true;
     }
 
+    if (name == "trade")
+        return RunTradeCommand(args);
+
     if (name == "disconnect")
     {
         spdlog::info("[script] disconnecting on purpose");
         m_phase = Phase::Detached;
         Close();
+        return true;
+    }
+
+    // "loginagain": the login once more on the same connection, which no real game sends; the server must ignore it.
+    if (name == "loginagain")
+    {
+        SendAuthentication();
+        spdlog::info("[script] second login sent on the same connection");
         return true;
     }
 
@@ -4458,6 +4831,9 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
     }
 
     const std::string& what = acArgs[0];
+
+    if (what.starts_with("trade"))
+        return EvaluateTrade(acArgs, aOutWhy);
 
     auto findActor = [this](const uint32_t aServerId) -> const KnownActor*
     {
@@ -4738,12 +5114,16 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
 
     if (what == "bonesago")
     {
-        // bonesago <who> <op> <ms>: how long ago the actor's owner last sent its bones.
+        // bonesago <who> <op> <ms>: how long ago the server last sent the actor's bones.
+        // bonesago <who> never: the actor is known and its bones never came.
         uint32_t id = 0;
         float wanted = 0.f;
-        if (!parseId(1, id) || acArgs.size() < 4 || !ParseFloat(acArgs[3], wanted))
+        const bool cNever = acArgs.size() == 3 && acArgs[2] == "never";
+        if (!parseId(1, id) || (!cNever && (acArgs.size() < 4 || !ParseFloat(acArgs[3], wanted))))
             return std::nullopt;
         const KnownActor* pActor = id != kNoId ? findActor(id) : nullptr;
+        if (cNever && pActor && pActor->BonesAt == Clock::time_point{})
+            return true;
         if (!pActor || pActor->BonesAt == Clock::time_point{})
         {
             aOutWhy = pActor ? fmt::format("{:X}: no bones ever came", id) : std::string("no such actor known");
@@ -4751,6 +5131,8 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
         }
         const float cAgo = static_cast<float>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - pActor->BonesAt).count());
         aOutWhy = fmt::format("{:X}: bones last came {:.0f} ms ago", id, cAgo);
+        if (cNever)
+            return false;
         const std::string& op = acArgs[2];
         if (op == ">=") return cAgo >= wanted;
         if (op == "<=") return cAgo <= wanted;
@@ -4981,6 +5363,34 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
         return std::nullopt;
     }
 
+    if (what == "carries")
+    {
+        // carries <hex base id> <op> <n>: how many of that item the server said another player carries, when it last sent their character.
+        uint32_t baseId = 0;
+        float wanted = 0.f;
+        if (acArgs.size() < 4 || !ParseHex(acArgs[1], baseId) || !ParseFloat(acArgs[3], wanted))
+            return std::nullopt;
+        const KnownPlayer* pHost = Host();
+        if (!pHost)
+        {
+            aOutWhy = "nobody else is here yet";
+            return false;
+        }
+        int32_t count = 0;
+        for (const auto& entry : pHost->InventoryContent.Entries)
+            if (entry.BaseId == Skyrim(baseId))
+                count += entry.Count;
+        const float value = static_cast<float>(count);
+        aOutWhy = fmt::format("the server has them carrying {} of item {:X}", count, baseId);
+        const std::string& op = acArgs[2];
+        if (op == "==") return value == wanted;
+        if (op == ">=") return value >= wanted;
+        if (op == "<=") return value <= wanted;
+        if (op == ">") return value > wanted;
+        if (op == "<") return value < wanted;
+        return std::nullopt;
+    }
+
     if (what == "invchanges")
     {
         // invchanges <hex base id> <op> <n>: changes of that item the server passed on for other players' characters.
@@ -5184,6 +5594,16 @@ std::optional<bool> Bot::Evaluate(const std::vector<std::string>& acArgs, std::s
         return std::nullopt;
     }
 
+    // "timeskipsagreed <op> <n>": how many shared time skips everyone agreed on since this bot joined.
+    if (what == "timeskipsagreed" && acArgs.size() > 2)
+    {
+        float wanted = 0.f;
+        if (!ParseFloat(acArgs[2], wanted))
+            return std::nullopt;
+        aOutWhy = fmt::format("{} time skip(s) agreed", m_timeSkipsAgreed);
+        return BotParse::Compare(acArgs[1], static_cast<float>(m_timeSkipsAgreed), wanted);
+    }
+
     if (what == "actors")
     {
         // actors <op> <n>: how many character copies this bot is holding, its own included. A join-and-leave loop
@@ -5287,7 +5707,8 @@ bool Bot::MoveTowards(const glm::vec3& acTarget, const float aSpeed, const float
         m_position.z = pHost->Position.z;
 
     const auto gridAfter = GridCellCoords::CalculateGridCellCoords(m_position.x, m_position.y);
-    if (gridAfter != gridBefore)
+    // Indoors there are no grid squares to report.
+    if (gridAfter != gridBefore && !IsIndoors())
         SendCellEntry();
 
     return arrived;
@@ -5339,6 +5760,19 @@ uint32_t Bot::TargetId(const std::string& acWho) const noexcept
     char* pEnd = nullptr;
     const unsigned long cId = std::strtoul(acWho.c_str(), &pEnd, 16);
     return pEnd != acWho.c_str() ? static_cast<uint32_t>(cId) : kNoId;
+}
+
+/**
+ * Find the bones of the newest captured update that has some.
+ *
+ * @return Its pose, or null when nothing captured holds bones.
+ */
+const VRPose* Bot::LastCapturedBones() const noexcept
+{
+    const auto cLast = std::find_if(m_capture.rbegin(), m_capture.rend(), [](const CapturedUpdate& acCaptured) {
+        return acCaptured.HasUpdate && acCaptured.Update.UpdatedVRPose.HasData && !acCaptured.Update.UpdatedVRPose.NoBones;
+    });
+    return cLast == m_capture.rend() ? nullptr : &cLast->Update.UpdatedVRPose;
 }
 
 const KnownActor* Bot::ActorOfRef(const std::string& acWord) const noexcept

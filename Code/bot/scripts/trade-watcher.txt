@@ -1,0 +1,39 @@
+# The other side of trade-actor.txt: answers each invitation, offers an iron sword, accepts, and in the third trade
+# reports that it could not take its offer out.
+
+log trade watcher
+waitfor connected 45
+waitfor known other 40
+
+log 1. accept, offer a sword, accept the exchange
+waitfor tradeinvites >= 1 40
+trade accept
+waitfor tradeopen 15
+trade offer 12EB7:1
+waitfor traderevision >= 3 15
+trade confirm
+waitfor tradereceived >= 1 20
+waitfor tradeend completed 5
+
+log 2. decline
+waitfor tradeinvites >= 2 30
+trade decline
+
+log 3. accept, offer, then fail to take the sword out
+waitfor tradeinvites >= 3 30
+trade accept
+waitfor tradeopen 15
+trade offer 12EB7:1
+waitfor traderevision >= 3 15
+trade step1 fail
+waitfor tradeconfirmed partner 20
+trade confirm
+waitfor tradeend exchange_failed 20
+expect tradegivenback == 0
+expect connected
+
+# Outlive the other side, whose last checks are of this trade's end.
+wait 10
+report bot-trade-watcher.txt
+log done
+stop

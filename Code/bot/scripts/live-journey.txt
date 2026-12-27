@@ -1,0 +1,202 @@
+# One long session as two players play it, the referee watching the other player's body all the way:
+# meet, spells, sword, blades, a door and a room, outside again, a reconnect with the party's lead, a loaded save, walk.
+# A failure names the step it happened in.
+#
+#   python Tools\VR\live-check.py live-journey
+#
+# The bot records the game player's own movement and pose and plays them back as its own character, so the copy moves as a person does.
+# The player stands with scripted controllers while recorded: without them the rig's headset lies on the floor.
+# max runtime: 900
+log live journey
+party lead
+waitfor connected 45
+collect spawn
+expect known me
+waitfor known other 40
+wait 6
+
+log -- step: meet
+log DO god on
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log REQUIRE copy 3d
+
+log -- step: spells
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 120000
+wait 1
+capture other 12
+wait 1
+equip 12FCD spell
+equip 12FCD left spell
+draw on
+# The player looks at the copy: a spell's effect is only made on a copy that is on screen.
+log DO look at copy 500 hold 40000
+wait 2
+log REQUIRE view copy
+log DO logmark
+replay me 2
+log CHECK logged SpellArtDiag: copy [0-9A-F]+ left magic node \d+ from the hand
+log CHECK absent SpellArtDiag: copy [0-9A-F]+ \w+ magic node (1[6-9]|[2-9]\d|\d{3,}) from the hand
+
+log -- step: sword
+draw off
+log DO console player.additem 12EB7 1
+log DO console player.equipitem 12EB7
+wait 2
+log DO papyrus Actor DrawWeapon 14
+wait 4
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO swing right 0.30 0.30 1.35 -0.15 300 hold 120000
+wait 3
+additem 12EB7 1
+equip 12EB7
+draw on
+capture other 12
+wait 1
+log DO logmark
+holdpose on
+replay me 2
+wait 3
+log REQUIRE copy 3d
+log CHECK logged VRWeaponBody: actor \w+ right weapon .* is a body in the world now
+log CHECK hands within 80
+
+log -- step: blades
+infront 70
+# The swing is aimed at where the copy's blade was last logged, every 5 s.
+wait 6
+log REQUIRE view copy
+log DO logmark
+log DO swing right through copy 1500 past 0.15 hold 4000
+wait 3
+log CHECK logged Clash: our right
+log CHECK logged BladeStop: our right blade met \w+'s (left|right) blade
+wait 4
+log CHECK logged BladeStop: our right blade let go
+log DO swing right through copy 1500
+wait 4
+holdpose off
+
+log -- step: a door and the room behind it
+draw off
+log DO papyrus Actor SheatheWeapon 14
+log DO console player.moveto 9B0A5
+wait until 60 player cell 5DE24
+wait 8
+log DO papyrus ObjectReference SetOpen 9B0A5 b:false
+wait 2
+log REQUIRE ref 9B0A5 closed
+wait 4
+# The bot goes in after its player; it sees them again once it is in the cell, and only then can it stand by them.
+cell 5DE24
+waitfor known other 40
+wait 5
+infront 70
+wait 2
+activate 9B0A5 by me
+wait 4
+log CHECK ref 9B0A5 open
+log REQUIRE copy 3d
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 120000
+wait 1
+capture other 12
+wait 1
+log DO logmark
+replay me 1
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: outside again
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait until 60 player in Tamriel
+wait 15
+# Out first, to where it went in: the bot sees its player again only from outdoors and near.
+cell back
+waitfor known other 40
+wait 5
+infront 70
+wait 2
+log REQUIRE copy 3d
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO logmark
+replay me 1
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: reconnect, and the party's lead with its weather
+log DO f6
+wait 10
+log DO f6
+wait 15
+waitfor known other 60
+wait 5
+log REQUIRE bot logged info\] Leading the party
+log DO logmark
+weather 81A
+wait until 20 logged Weather: the party leader's weather [0-9A-F]+ forced here
+log CHECK logged Weather: the party leader's weather [0-9A-F]+ forced here
+log DO logmark
+party give
+wait until 20 logged Weather: [0-9A-F]+ here; sent to the party as its leader's
+log CHECK logged Weather: the game's own again
+log REQUIRE copy 3d
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO logmark
+replay me 1
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+
+log -- step: a loaded save
+log DO logmark
+log DO load last
+wait until 90 logged Finished loading, triggering visit cell
+log CHECK logged Finished loading, triggering visit cell
+log DO waitfor inworld 90
+wait 8
+# The save is elsewhere: back to the spot the bot knows.
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+waitfor known other 60
+wait 15
+log REQUIRE copy 3d
+log DO god on
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 60000
+wait 1
+# The recording holds what the player's hands hold, so this character has its weapon out too.
+draw on
+capture other 12
+wait 1
+log DO logmark
+replay me 2
+log CHECK logged VRBodySync: actor [0-9A-F]+ hands -- owner
+log CHECK game alive
+log CHECK absent VRBodySync: actor [0-9A-F]+ has a bone the renderer cannot use
+# Last, as the walk ends wherever the heading leads, in water on some runs, and nothing after it may depend on that.
+log -- step: walk
+log DO swing right 0.25 0.25 1.0 -0.1 300 hold 120000
+wait 1
+log DO mark walked player
+log DO key w 6000
+capture other 8
+wait 2
+log REQUIRE moved walked atleast 100
+log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
+wait 3
+log CHECK slide mark
+wait 1
+log CHECK copy gait walking 8
+replay me 2
+wait 8
+log CHECK slide below 20
+
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 10
+log DO god off
+wait 2
+log done
+stop

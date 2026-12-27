@@ -25,4 +25,11 @@ void Queue(const Actor* apActor) noexcept;
  * @return The copies' handles, in the order queued; a copy can be in it twice.
  */
 std::vector<uint32_t> TakeQueued() noexcept;
+
+/**
+ * Queue taken handles again, for the next frame.
+ *
+ * @param acHandles Handles from TakeQueued.
+ */
+void PutBack(const std::vector<uint32_t>& acHandles) noexcept;
 } // namespace FrameStartSwitchOff

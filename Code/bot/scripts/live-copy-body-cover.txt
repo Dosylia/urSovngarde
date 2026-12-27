@@ -1,0 +1,57 @@
+# The copy of another game's NPC wears the item that hides its body under armor, also when that game never says so (MGO, play 2026-12-25).
+#
+#   $env:SKYRIM_FUS_ROOT = 'C:\MGO'; python Tools\VR\live-check.py live-copy-body-cover
+#
+# MGO's mod "The New Gentleman" puts an invisible cover item (TheNewGentleman.esp AFF) on every man in armor; without it his body shows through the armor.
+# The mod runs in both games, but only the owner's game may dress a copy, so this game's own cover for the copy was refused.
+# A player's game never says that its player put the cover on, so after a change of armor the player's copy had none.
+# The bot runs an Anoriath of its own next to the player and dresses him in an iron cuirass; the bot never speaks of the cover.
+# His copy here has to wear the cuirass and the cover.
+# Then he changes it for a steel one and back again: the cover has to come back each time.
+# A temporary NPC, so that this game, the party's leader, does not claim him from the bot.
+# MGO only: FUS has no such mod, so the checks of the cover fail there.
+log live copy body cover
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO god on
+wait 2
+
+log -- the bot runs an Anoriath next to the player
+npc temp 13B97
+waitfor owned == 1 20
+wait 6
+log REQUIRE npc exists
+additem 12E49 1 npc
+additem 13952 1 npc
+wait 3
+
+log -- he puts on an iron cuirass
+equip 12E49 noslot npc
+wait 5
+log REQUIRE npc equipped 12E49
+log CHECK npc equipped TheNewGentleman.esp:AFF
+
+log -- he changes it for a steel one
+unequip 12E49 noslot npc
+equip 13952 noslot npc
+wait 5
+log CHECK npc equipped 13952
+log CHECK npc equipped TheNewGentleman.esp:AFF
+
+log -- and back into the iron one
+unequip 13952 noslot npc
+equip 12E49 noslot npc
+wait 5
+log CHECK npc equipped 12E49
+log CHECK npc equipped TheNewGentleman.esp:AFF
+wait 2
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

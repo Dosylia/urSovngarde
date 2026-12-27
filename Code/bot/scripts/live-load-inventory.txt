@@ -1,0 +1,41 @@
+# The server does not keep listing what a player no longer carries after they load a save.
+#
+#   python Tools\VR\live-check.py live-load-inventory
+#
+# A load sends no inventory changes of its own, so the client sends the server the whole list after it.
+# The player is given an item the save does not hold, then loads the save the session started from.
+# The bot rejoins before and after, and reads what the server says the player carries: the item gone, the gold still there.
+log live load inventory
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log DO console player.additem 13989 1
+wait 4
+disconnect
+wait 2
+reconnect
+waitfor connected 45
+waitfor known other 40
+wait 3
+expect carries 13989 == 1
+log DO logmark
+log DO load last
+wait until 90 logged Loaded a save: sent the server
+log -- back to where the bot knows the player, as the save is elsewhere
+log DO console cow Tamriel 34 -9
+log DO waitfor inworld 90
+wait 10
+disconnect
+wait 2
+reconnect
+waitfor connected 45
+waitfor known other 40
+wait 3
+expect carries 13989 == 0
+expect carries F >= 1
+log CHECK game alive
+wait 3
+log done
+stop

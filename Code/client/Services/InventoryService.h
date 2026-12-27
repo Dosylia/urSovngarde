@@ -60,8 +60,8 @@ struct InventoryService
 
 private:
     /**
-     * Checks whether local actors their weapon draw states have changed,
-     * and if so, send the new states to the server.
+     * Twice a second: tell the server of each character of this game whose weapon came out or was put away.
+     * Told too is a draw or a sheathe that came to nothing, as in a stagger: the server took the action at its word (WeaponDrawRules::HasDrawFailed).
      */
     void RunWeaponStateUpdates() noexcept;
     /**

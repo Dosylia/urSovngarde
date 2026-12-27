@@ -1,0 +1,71 @@
+# Items keep their extra data through a trade, both ways: a tempered dagger, an enchanted sword and a poisoned mace.
+# ticket: T-263
+#
+#   python Tools\VR\live-check.py live-trade-extra
+#
+# 1. The bot gives the three to the player for nothing: the player's game adds them with their extra data.
+# 2. The player gives them back: the bot receives them still tempered, enchanted and poisoned, so the player's game
+#    found the right stacks and sent their extra data.
+# Red without extra data in trades: the bot receives plain weapons in part 2.
+# A run counts only when (REQUIRE): the player starts with none of the three weapons.
+log live trade extra
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player holds none of the three
+log DO console player.removeitem 1397E 100
+log DO console player.removeitem 12EB7 100
+log DO console player.removeitem 13982 100
+wait 2
+log REQUIRE ref 14 count 1397E 0
+log REQUIRE ref 14 count 12EB7 0
+log REQUIRE ref 14 count 13982 0
+
+log 1. the bot gives the three; the player offers nothing
+trade invite other
+wait 2
+log DO logmark
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+trade offer 1397E:1:tempered 12EB7:1:enchanted 13982:1:poisoned
+waitfor traderevision >= 2 15
+trade confirm
+wait 3
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradeend completed 20
+wait 3
+log CHECK logged Trade: added 3 entries for trade \d+
+log CHECK ref 14 count 1397E 1
+log CHECK ref 14 count 12EB7 1
+log CHECK ref 14 count 13982 1
+
+log 2. the player gives them back; the bot offers nothing
+trade invite other
+wait 2
+log DO export urSovngarde_TradeAnswer 1
+waitfor tradeopen 15
+log DO export urSovngarde_TradeOfferItem 0x1397E 1
+wait 1
+log DO export urSovngarde_TradeOfferItem 0x12EB7 1
+wait 1
+log DO export urSovngarde_TradeOfferItem 0x13982 1
+waitfor tradepartneritems == 3 15
+trade confirm
+wait 3
+log DO export urSovngarde_TradeConfirm 1
+waitfor tradereceived >= 2 20
+waitfor tradeend completed 5
+
+log -- the bot got them back with their extra data; the player holds none
+wait 3
+log CHECK bot logged info\] Trade: received .*1397E x1 tempered
+log CHECK bot logged info\] Trade: received .*12EB7 x1 enchanted
+log CHECK bot logged info\] Trade: received .*13982 x1 poisoned
+log CHECK ref 14 count 1397E 0
+log CHECK ref 14 count 12EB7 0
+log CHECK ref 14 count 13982 0
+log CHECK game alive
+log done
+stop

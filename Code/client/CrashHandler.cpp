@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <exception>
 #include <map>
+#include <span>
 #include <unordered_map>
 #include <vector>
 #include <filesystem>
@@ -23,6 +24,7 @@
 #include <sstream>
 #include <strsafe.h>
 #include <Games/Memory.h>
+#include <Helpers/HandledFault.h>
 #include <Helpers/SmallDump.h>
 
 using time_point = std::chrono::system_clock::time_point;
@@ -490,6 +492,35 @@ BOOL CALLBACK CrashDumpCallback(PVOID, const PMINIDUMP_CALLBACK_INPUT apInput, P
 }
 } // namespace
 
+/**
+ * Tell whether the code that ran into a fault catches it itself, as a plugin that guards a risky call does (HandledFault).
+ * That is no crash: a report freezes the game for seconds, and the crash logger called after it ends the game.
+ * The first ones of a session are logged.
+ *
+ * @param acFault The fault.
+ * @return True when it does, so the fault is left to it.
+ */
+static bool IsCaughtWhereItHappened(const EXCEPTION_POINTERS& acFault) noexcept
+{
+    CrashGuard::Enter();
+    const void* pCatcher = HandledFault::FindCatcher(acFault);
+    CrashGuard::Leave();
+    if (!pCatcher)
+        return false;
+
+    static std::atomic<uint32_t> s_caught{0};
+    constexpr uint32_t cMostLogged = 10;
+    if (s_caught.fetch_add(1) < cMostLogged)
+    {
+        char where[MAX_PATH + 64];
+        char catcher[MAX_PATH + 64];
+        DescribeCodeAddress(acFault.ExceptionRecord->ExceptionAddress, where, sizeof(where));
+        DescribeCodeAddress(const_cast<void*>(pCatcher), catcher, sizeof(catcher));
+        spdlog::warn("HandledFault: a fault at {} is caught by the code that ran into it, {}; no crash, the game goes on", where, catcher);
+    }
+    return true;
+}
+
 LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo)
 {
     // A fault inside a guarded section is recovered further up this thread's stack, so it is not reported.
@@ -519,6 +550,9 @@ LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo)
             }
         }
     }
+
+    if (pExceptionInfo->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && IsCaughtWhereItHappened(*pExceptionInfo))
+        return EXCEPTION_CONTINUE_SEARCH;
 
     // One report per exception type, so a recovered access violation does not use up the one for a /GS failure.
     static int alreadyCrashedAV = 0;
@@ -843,6 +877,8 @@ std::atomic<int64_t> s_lastBeatMs{0};
 std::atomic<uint64_t> s_frames{0};
 std::atomic<DWORD> s_updateThreadId{0};
 std::atomic<int64_t> s_loadingScreenAtMs{0};
+//! Asks the watchdog's thread to log every thread (AskForThreads).
+std::atomic<bool> s_threadsAsked{false};
 
 int64_t NowMs() noexcept
 {
@@ -952,32 +988,60 @@ void LogThread(const char* apWhat, const DWORD aThreadId, const char* apLabel = 
     }
 }
 
+/**
+ * Copy the top of a thread's stack and where it is, suspending it only for that.
+ * Nothing is allocated or logged while it is suspended: it may hold the heap lock or the logger's.
+ *
+ * @param aThreadId The thread.
+ * @param aStack Receives the stack's words, from its top.
+ * @param aContext Receives its registers.
+ * @return How many words were copied; 0 when the thread cannot be read.
+ */
+size_t CopyStackTop(const DWORD aThreadId, const std::span<uintptr_t> aStack, CONTEXT& aContext) noexcept
+{
+    HANDLE hThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, aThreadId);
+    if (!hThread)
+        return 0;
+    aContext.ContextFlags = CONTEXT_CONTROL;
+    SIZE_T copied = 0;
+    if (SuspendThread(hThread) != static_cast<DWORD>(-1))
+    {
+        // Shrink the window until it reads: the stack ends somewhere above rsp.
+        if (GetThreadContext(hThread, &aContext))
+            for (SIZE_T size = aStack.size_bytes(); size >= 4096 && copied == 0; size /= 2)
+                ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(aContext.Rsp & ~static_cast<DWORD64>(7)), aStack.data(), size, &copied);
+        ResumeThread(hThread);
+    }
+    CloseHandle(hThread);
+    return copied / sizeof(uintptr_t);
+}
+
+/**
+ * Tell whether a module named by DescribeCodeAddress is Windows' own or the C runtime.
+ *
+ * @param acName The module's name, with or without an offset after it.
+ * @return True when it is.
+ */
+bool IsSystemModule(const std::string& acName) noexcept
+{
+    std::string lower(acName);
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.rfind("ntdll", 0) == 0 || lower.rfind("kernel", 0) == 0 || lower.rfind("ucrtbase", 0) == 0 || lower.rfind("msvcp", 0) == 0 || lower.rfind("vcruntime", 0) == 0;
+}
+
 // The module a thread's own code runs in: the entry nearest the thread's start that is not the C runtime or the system.
 // Read off its stack, as LogThread does, so a thread started through ucrtbase still names its owner.
 std::string ThreadOwner(const DWORD aThreadId) noexcept
 {
-    HANDLE hThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, aThreadId);
-    if (!hThread)
-        return "unreadable";
-
     static uintptr_t s_stack[4096];
     CONTEXT context{};
-    context.ContextFlags = CONTEXT_CONTROL;
-    SIZE_T copied = 0;
-    if (SuspendThread(hThread) != static_cast<DWORD>(-1))
-    {
-        if (GetThreadContext(hThread, &context))
-            for (SIZE_T size = sizeof(s_stack); size >= 4096 && copied == 0; size /= 2)
-                ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(context.Rsp & ~static_cast<DWORD64>(7)), s_stack, size, &copied);
-        ResumeThread(hThread);
-    }
-    CloseHandle(hThread);
-    if (copied == 0)
+    const size_t cWords = CopyStackTop(aThreadId, s_stack, context);
+    if (cWords == 0)
         return "unreadable";
 
     std::string owner = "system";
     char desc[MAX_PATH + 64];
-    for (size_t slot = 0; slot < copied / sizeof(uintptr_t); ++slot)
+    for (size_t slot = 0; slot < cWords; ++slot)
     {
         auto* pCandidate = reinterpret_cast<void*>(s_stack[slot]);
         if (!IsExecutableAddress(pCandidate))
@@ -985,9 +1049,7 @@ std::string ThreadOwner(const DWORD aThreadId) noexcept
         DescribeCodeAddress(pCandidate, desc, sizeof(desc));
         std::string module(desc);
         module = module.substr(0, module.find('+'));
-        std::string lower(module);
-        std::transform(lower.begin(), lower.end(), lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (lower.rfind("ntdll", 0) != 0 && lower.rfind("kernel", 0) != 0 && lower.rfind("ucrtbase", 0) != 0 && lower.rfind("msvcp", 0) != 0 && lower.rfind("vcruntime", 0) != 0)
+        if (!IsSystemModule(module))
             owner = module;
     }
     return owner;
@@ -1134,6 +1196,85 @@ LONG NTAPI HookNtTerminateProcess(HANDLE ahProcess, LONG aStatus)
     return s_realTerminateProcess(ahProcess, aStatus);
 }
 
+/**
+ * Say where a thread is in one line: the address it runs at, then the callers on its stack that are not Windows' own.
+ *
+ * @param aThreadId The thread.
+ * @return The line; empty for a thread that runs nothing but Windows' own code or cannot be read.
+ */
+std::string WhereThreadIs(const DWORD aThreadId) noexcept
+{
+    constexpr size_t cMostCallers = 12;
+    static uintptr_t s_stack[1024];
+    CONTEXT context{};
+    const size_t cWords = CopyStackTop(aThreadId, s_stack, context);
+    char desc[MAX_PATH + 64];
+    std::string callers;
+    size_t count = 0;
+    for (size_t slot = 0; slot < cWords && count < cMostCallers; ++slot)
+    {
+        auto* pCandidate = reinterpret_cast<void*>(s_stack[slot]);
+        if (!IsExecutableAddress(pCandidate))
+            continue;
+        DescribeCodeAddress(pCandidate, desc, sizeof(desc));
+        if (IsSystemModule(desc))
+            continue;
+        callers += std::string(" < ") + desc;
+        ++count;
+    }
+    if (callers.empty())
+        return {};
+    DescribeCodeAddress(reinterpret_cast<void*>(context.Rip), desc, sizeof(desc));
+    return desc + callers;
+}
+
+/**
+ * Wait on the watchdog's thread, writing meanwhile the lines a fault leaves for it: the faulting thread waits only a second for them.
+ *
+ * @param aMs How long, in milliseconds.
+ */
+void WaitOnWatchdog(const int64_t aMs) noexcept
+{
+    const int64_t cUntil = NowMs() + aMs;
+    for (int64_t left = aMs; left > 0; left = cUntil - NowMs())
+    {
+        if (WaitForSingleObject(s_watchdogWake.load(), static_cast<DWORD>(left)) == WAIT_FAILED)
+            Sleep(static_cast<DWORD>(left));
+        LogPendingSevereExceptions();
+    }
+}
+
+/**
+ * Log where every thread is, how busy each was for a second, and how much the game read from disk meanwhile.
+ */
+void LogAllThreads() noexcept
+{
+    IO_COUNTERS ioBefore{}, ioAfter{};
+    GetProcessIoCounters(GetCurrentProcess(), &ioBefore);
+    const auto cBefore = ThreadCpuTimes();
+    WaitOnWatchdog(1000);
+    if (IsProcessExiting() || !s_loggerAlive.load(std::memory_order_acquire))
+        return;
+    const auto cAfter = ThreadCpuTimes();
+    GetProcessIoCounters(GetCurrentProcess(), &ioAfter);
+    spdlog::info("Threads: {} threads; the game read {} MB in {} reads in the last second", cAfter.size(), (ioAfter.ReadTransferCount - ioBefore.ReadTransferCount) >> 20,
+                 ioAfter.ReadOperationCount - ioBefore.ReadOperationCount);
+    for (const auto& [cId, cTime] : cAfter)
+    {
+        LogPendingSevereExceptions();
+        if (IsProcessExiting() || !s_loggerAlive.load(std::memory_order_acquire))
+            return;
+        if (cId == GetCurrentThreadId())
+            continue;
+        const std::string cWhere = WhereThreadIs(cId);
+        if (cWhere.empty())
+            continue;
+        const auto cThen = std::find_if(cBefore.begin(), cBefore.end(), [cId](const auto& acEntry) { return acEntry.first == cId; });
+        const uint64_t cUsed = cThen != cBefore.end() && cTime >= cThen->second ? cTime - cThen->second : 0;
+        spdlog::info("Threads: {} used {} ms: {}", cId, cUsed / 10000, cWhere);
+    }
+}
+
 // Where the game is while it runs slowly, read at that moment.
 // The main thread may only be waiting, so the thread that works the most in the next 100 ms is read too.
 void LogSlowFrame(const char* apLabel) noexcept
@@ -1224,6 +1365,8 @@ DWORD WINAPI WatchdogMain(LPVOID) noexcept
         // While the game exits only the lines above are written.
         if (IsProcessExiting() || !s_loggerAlive.load(std::memory_order_acquire))
             continue;
+        if (s_threadsAsked.exchange(false))
+            LogAllThreads();
         const int64_t cBeat = s_lastBeatMs.load(std::memory_order_relaxed);
         if (!cBeat)
             continue; // the game has not run a frame of ours yet
@@ -1327,6 +1470,15 @@ DWORD WINAPI WatchdogMain(LPVOID) noexcept
 void NoteLoadingScreen() noexcept
 {
     s_loadingScreenAtMs.store(NowMs(), std::memory_order_relaxed);
+}
+
+/**
+ * Have the watchdog's thread log where every thread is, how busy each was for a second, and how much the game read from disk meanwhile.
+ * Returns at once; the game runs on, each thread held only while the top of its stack is copied.
+ */
+void AskForThreads() noexcept
+{
+    s_threadsAsked.store(true);
 }
 
 void Beat() noexcept

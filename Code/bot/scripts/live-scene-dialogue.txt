@@ -19,7 +19,8 @@ log DO god on
 log DO console set gamehour to 12
 # Console travel, which can crash a game that has been up a while (VR_TODO): run this on a fresh headless.ps1 up.
 log DO console cow WhiterunWorld 5 -3
-wait 90
+# The market's scenes begin when they will: up to four minutes for the first line, and no longer than it takes.
+wait until 240 logged Dialogue: \w+ \(server id \w+\) says .* in scene \w+ phase \d+; sent
 log CHECK logged Dialogue: \w+ \(server id \w+\) says .* in scene \w+ phase \d+; sent
 log CHECK game alive
 log -- back to the rig's start in Tamriel: a next script's bot finds no host in Whiterun

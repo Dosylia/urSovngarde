@@ -10,6 +10,7 @@
 #include <Structs/Vector3_NetQuantize.h>
 #include <Structs/Rotator2_NetQuantize.h>
 #include <Structs/ActorValues.h>
+#include <Structs/QuestAliasKey.h>
 
 using TiltedPhoques::String;
 
@@ -34,7 +35,7 @@ struct CharacterSpawnRequest final : ServerMessage
                ActionsToReplay == acRhs.ActionsToReplay && FaceTints == acRhs.FaceTints && PlayerId == acRhs.PlayerId &&
                OwnershipEpoch == acRhs.OwnershipEpoch && IsDead == acRhs.IsDead && IsPlayer == acRhs.IsPlayer && IsWeaponDrawn == acRhs.IsWeaponDrawn &&
                IsPlayerSummon == acRhs.IsPlayerSummon && IsDragon == acRhs.IsDragon && LeveledNpcPickId == acRhs.LeveledNpcPickId && FollowerOfPlayerId == acRhs.FollowerOfPlayerId &&
-               RevivedSinceDeath == acRhs.RevivedSinceDeath && GetOpcode() == acRhs.GetOpcode();
+               RevivedSinceDeath == acRhs.RevivedSinceDeath && QuestAlias == acRhs.QuestAlias && MadeByPlayerId == acRhs.MadeByPlayerId && GetOpcode() == acRhs.GetOpcode();
     }
 
     uint32_t ServerId{};
@@ -63,4 +64,8 @@ struct CharacterSpawnRequest final : ServerMessage
     bool IsDragon{};
     //! Its owner's game revived it since its last death (ActorData::RevivedSinceDeath).
     bool RevivedSinceDeath{};
+    //! The quest alias that made this temporary actor in the game that announced it, if one did.
+    QuestAliasKey QuestAlias{};
+    //! The player whose game announced it with that alias (0 without one).
+    uint32_t MadeByPlayerId{};
 };

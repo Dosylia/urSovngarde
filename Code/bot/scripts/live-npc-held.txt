@@ -1,0 +1,67 @@
+# A living NPC in this player's HIGGS hand: this game asks for it when another game runs it, then sends its bones, so the other players see what the hand does to it.
+# ticket: T-164
+#
+#   python Tools\VR\live-check.py live-npc-held
+#   python Tools\VR\live-check.py --expect-fail live-npc-held     on a build without the change: must be RED
+#
+# Only the game that runs an NPC sends its motion, and a living NPC's bones were never sent: an arm a hand pulled was seen only by the player pulling it.
+# Here the bot leads the party, so this game never asks for the bot's NPCs by nearness, and the bot's Tolfdir (1C1A1) stands in front of the player.
+# The player takes him with the right hand (HIGGS): this game must ask for him, get him although it does not lead, and send his bones.
+# HIGGS's script grab takes no standing NPC, and the rig's controllers never close HIGGS's hand on one, so he is knocked over first: HIGGS takes a living NPC lying in his ragdoll.
+# So this covers the hold's detection, the claim and the bones of a knocked-down NPC; an NPC held standing is checked in play.
+# HIGGS lets go of the knocked copy about a second after taking it, with or without the hand-over, so the bones are checked just after the hand-over.
+# The game keeps a Tolfdir it took over: run this in a fresh game.
+log live npc held
+party lead
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the game drops its connection (F6), so the party passes to the bot; then it connects again, as a member
+log DO f6
+wait 10
+log DO f6
+wait 15
+waitfor known other 60
+log REQUIRE bot logged info\] Leading the party
+# The server holds a claim of a living NPC back until 10 s after the claiming player arrived.
+wait 12
+
+log -- the bot's Tolfdir, alive, in front of the player
+log DO papyrus Actor SheatheWeapon 14
+infront 120
+wait 1
+npc 1C1A1
+waitfor owned == 1 20
+wait 8
+log REQUIRE logged CharacterSpawnRequest, server id: \w+, form id: 1C1A1,
+log REQUIRE papyrus Actor IsDead npc is false
+
+log -- the player knocks him over and takes him with the right hand, and this game must ask for him and send his bones
+log DO papyrus ObjectReference PushActorAway 14 npc f:2
+wait 1
+log DO grab npc right
+waitfor owned == 0 10
+wait 1
+expect bonesago mynpc <= 600
+log CHECK logged HeldActor: 1C1A1 \(.*\) is in this player's (left|right) hand
+log CHECK logged HeldActor: NPC 1C1A1 \(server id \w+\) is held here; asking for it, so that this side sends its bones
+log CHECK logged Gained ownership of actor \w+ \(form 1C1A1\)
+log CHECK logged VRBodySync: (NPC|body) 1C1A1 is (held|being moved) here, sending its bones to the other players
+
+log -- the hand lets go: his bones stop once he no longer moves
+log DO release right
+wait 8
+expect bonesago mynpc >= 1500
+log CHECK logged HeldActor: 1C1A1 is out of this player's hands after \d+ ms
+log CHECK game alive
+
+log -- TEMPORARY: he goes while the look keeps his bodies; the game must have taken them out of their world by the time the look gives them back
+log DO papyrus ObjectReference Disable npc b:false
+wait 2
+log CHECK absent HeldActor: TEMPORARY this game gave back the last reference to \d+ bodies \(the last of 1C1A1\), [1-9]\d* of them still in a world
+log CHECK game alive
+wait 3
+log done
+stop

@@ -34,7 +34,7 @@ log -- the player casts a Fireball at her (Spell.Cast, there is no sword arm wit
 log DO papyrus Spell Cast 1C789 14 npc
 wait 6
 log CHECK npc dead
-log CHECK logged KillingBlow: \w+ \(server id \w+\) killed here by this player
+log CHECK logged KillingBlow: \w+ \(server id \w+\) is killed here by this player
 log CHECK logged Death sync: local actor \w+ is now dead, telling the server
 log CHECK game alive
 wait 2

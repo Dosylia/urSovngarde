@@ -221,6 +221,9 @@
               (settingsUpdated)="updateGroupPosition()"
             ></app-settings>
           </app-popup>
+          <app-popup *ngSwitchCase="RootView.TRADE" data-popup="trade">
+            <app-trade (done)="closeView()"></app-trade>
+          </app-popup>
           <app-popup
             *ngSwitchCase="RootView.PLAYER_MANAGER"
             data-popup="playerManager"

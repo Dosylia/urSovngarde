@@ -28,6 +28,7 @@
 #include <Forms/TESWorldSpace.h>
 #include <PlayerCharacter.h>
 #include <ExtraData/ExtraCount.h>
+#include <Services/SyncedObjects.h>
 
 #include <Games/Overrides.h>
 
@@ -43,7 +44,14 @@ constexpr float kLoadedRadius = 8192.f;
 
 const Vector<FormType> kItemTypes{FormType::Weapon, FormType::Armor, FormType::Ammo, FormType::Book, FormType::Ingredient, FormType::Alchemy,
                                   FormType::Misc, FormType::Key, FormType::SoulGem, FormType::Scroll, FormType::Light};
+} // namespace
 
+/**
+ * Tell whether a reference is an item lying in the world, of a kind a player can pick up.
+ *
+ * @param apRef The reference.
+ * @return True for a weapon, armour, ammunition, book, ingredient, potion, misc item, key, soul gem, scroll or light.
+ */
 bool IsItem(const TESObjectREFR* apRef) noexcept
 {
     if (!apRef || !apRef->baseForm)
@@ -53,6 +61,9 @@ bool IsItem(const TESObjectREFR* apRef) noexcept
             return true;
     return false;
 }
+
+namespace
+{
 
 float DistanceTo(const TESObjectREFR* apRef, const glm::vec3& acPosition) noexcept
 {
@@ -64,6 +75,21 @@ float DistanceTo(const TESObjectREFR* apRef, const glm::vec3& acPosition) noexce
 template <class T> bool IsStillOurs(const TESObjectREFR* apRef, const T& acMotion) noexcept
 {
     return acMotion.BaseFormId == 0 || (apRef->baseForm && apRef->baseForm->formID == acMotion.BaseFormId);
+}
+
+/**
+ * Give an object held still here for another player back to physics, so that it falls.
+ *
+ * @param aRefFormId The object's reference.
+ * @param acMotion What is known of its movement; nothing is done unless it is held.
+ */
+template <class T> void LetGoIfHeld(const uint32_t aRefFormId, const T& acMotion) noexcept
+{
+    if (!acMotion.Held)
+        return;
+    const TESObjectREFR* pRef = Cast<TESObjectREFR>(TESForm::GetById(aRefFormId));
+    if (pRef && !pRef->IsDeleted() && IsStillOurs(pRef, acMotion))
+        pRef->SetMotionType(TESObjectREFR::kMotionDynamic);
 }
 
 //! Movement worth sending: a couple of units or a few degrees of turn; less is physics jitter.
@@ -205,6 +231,13 @@ void DroppedItemService::OnConnected(const ConnectedEvent&) noexcept
 
 void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
 {
+    // Whatever the other player was holding is let go here.
+    for (const auto& [id, refFormId] : m_refById)
+        if (const auto cMotion = m_motion.find(id); cMotion != m_motion.end())
+            LetGoIfHeld(refFormId, cMotion->second);
+    for (const auto& [formId, motion] : m_objectMotion)
+        LetGoIfHeld(formId, motion);
+
     // Ids belong to one server session's view; a reconnect gets them again with the next cell entry.
     m_refById.clear();
     m_idByRef.clear();
@@ -212,15 +245,6 @@ void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
     m_announced.clear();
     m_reportedOldDrops = false;
     m_motion.clear();
-
-    // Whatever the other player was holding is let go here.
-    for (const auto& [formId, motion] : m_objectMotion)
-    {
-        if (!motion.Held)
-            continue;
-        if (TESObjectREFR* pRef = Cast<TESObjectREFR>(TESForm::GetById(formId)); pRef && !pRef->IsDeleted())
-            pRef->SetMotionType(TESObjectREFR::kMotionDynamic);
-    }
     m_objectMotion.clear();
     m_objectCandidates.clear();
 }

@@ -1,0 +1,50 @@
+# A script that dresses an NPC in armour it gave him shows on his copy too.
+#
+#   python Tools\VR\live-check.py live-copy-outfit-change
+#
+# At Helgen the game that ran Ralof dressed him in a new cuirass and boots when the dragon came (play 2026-12-20, stage 100 of MQ101), and his copy stood naked.
+# A script's change of outfit gives the NPC its items without an item change: the copy is told to put on an item it does not have, and the game ignores that.
+# The bot runs an Anoriath of its own next to the player, dressed in his own clothes, then changes his clothes for an iron cuirass it never gave him, in one moment.
+# His copy here has to wear the cuirass, not his clothes.
+# Armour goes on with no slot, as a game sends it.
+# A temporary NPC, so that this game, the party's leader, does not claim him from the bot.
+# A run counts only when (REQUIRE) his copy here wore his clothes before the change.
+log live copy outfit change
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO god on
+wait 2
+
+log -- the bot runs an Anoriath next to the player, in his own clothes
+npc temp 13B97
+waitfor owned == 1 20
+wait 6
+log REQUIRE npc exists
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+wait 3
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+wait 6
+log REQUIRE npc equipped 261C0
+
+log -- his owner's script puts him in an iron cuirass it gave him without an item change
+unequip 261C0 noslot npc
+equip 12E49 noslot npc
+wait 5
+log CHECK npc equipped 12E49
+log CHECK npc unequipped 261C0
+log CHECK npc equipped 13910
+wait 2
+log CHECK game alive
+log DO god off
+wait 2
+log done
+stop

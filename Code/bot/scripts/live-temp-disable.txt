@@ -1,0 +1,30 @@
+# A temporary actor its own game's script switches off is gone for everyone: it is never handed to another game.
+#
+#   python Tools\VR\live-check.py live-temp-disable
+#   python Tools\VR\live-check.py --expect-fail live-temp-disable     on a build without the change: must be RED
+#
+# In the Helgen intro, each game's script disables its own Thalmor; the owner let them go as "transferring ownership",
+# and the other game took them over alive, so they fought next to the carts (play, 2026-12-12).
+# Here the player's game places an NPC (base 6DC9D) the bot sees as a copy, then switches it off as a script does.
+# A run counts only when (REQUIRE): the placed NPC is this game's own, registered with the server.
+log live temp disable
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player's game places an NPC; the bot gets its copy
+log DO place 6DC9D
+wait 6
+log REQUIRE logged Spawn Actor: [0-9A-F]+, and NPC
+
+log -- the player's game switches it off, as a script's Disable does
+log DO logmark
+log DO papyrus ObjectReference Disable placed b:false
+wait 8
+
+log CHECK logged Deleted: local actor [0-9A-F]+, server id [0-9A-F]+, was (deleted|switched off) here; released as deleted
+log CHECK server absent Transferred ownership of actor \w+ from player \d+ to player \d+ for owner relinquished control
+log CHECK game alive
+log done
+stop

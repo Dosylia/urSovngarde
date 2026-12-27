@@ -25,6 +25,15 @@ private:
     void ProcessConnectMessage(CefRefPtr<CefListValue> aEventArgs);
     void ProcessDisconnectMessage();
     void ProcessRevealPlayersMessage();
+
+    /**
+     * Pass one of the trade window's calls to the trade service, on the game's thread.
+     * tradeInvite (player id), tradeAnswer (accept), tradeOffer ("index:count,..." of the listed stacks), tradeConfirm (accept), tradeCancel.
+     *
+     * @param acEventName The call's name.
+     * @param aEventArgs Its arguments.
+     */
+    void ProcessTradeMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs);
     void ProcessChatMessage(CefRefPtr<CefListValue> aEventArgs);
     void ProcessSetTimeCommand(CefRefPtr<CefListValue> aEventArgs);
     void ProcessTeleportMessage(CefRefPtr<CefListValue> aEventArgs);

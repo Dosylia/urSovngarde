@@ -120,17 +120,17 @@ uint32_t PlayerManager::Count() const noexcept
 }
 
 /**
- * List the server ids of every connected player, loading ones and those in the main menu included.
+ * List the server ids of every connected player who plays, loading ones and those in the main menu included: watchers left out.
  *
  * @param apLeaving A player who is disconnecting, still listed, and must not count; null when nobody is.
  * @return Their server ids.
  */
-std::vector<uint32_t> PlayerManager::ListIds(const Player* apLeaving) const noexcept
+std::vector<uint32_t> PlayerManager::ListPlayingIds(const Player* apLeaving) const noexcept
 {
     std::vector<uint32_t> ids;
     for (const auto& [cConnectionId, cpPlayer] : m_players)
     {
-        if (cpPlayer.get() != apLeaving)
+        if (cpPlayer.get() != apLeaving && !cpPlayer->IsWatcher())
             ids.push_back(cpPlayer->GetId());
     }
     return ids;

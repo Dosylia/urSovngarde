@@ -1,5 +1,8 @@
 # Something I hold in my HIGGS hand clashes with the other player's sword, and both of us feel and hear it.
 #
+# The hand targets here are places a real arm cannot reach, so the copy's hands are not where the owner has them.
+# referee allows: hands
+#
 #   python Tools\VR\live-check.py live-clash
 #
 # The copy holds a drawn iron sword, a body in this world (VRWeaponBody).
@@ -48,6 +51,9 @@ log DO papyrus Actor SheatheWeapon 14
 wait 4
 log DO drop 5ACE4 here
 wait 7
+# The rig's controller rests at the floor: raised to the height of the copy's blade, so the move onto it keeps the player on the ground.
+log DO swing right 0.30 0.30 1.15 -0.35 300 hold 40000
+wait 1
 log DO grab dropped right
 wait 5
 log DO sample held 2

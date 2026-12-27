@@ -6,6 +6,8 @@
 # Here the other side revives this bot once from beside it, then tries again from far away, which must be refused.
 log downed actor
 waitfor connected 45
+# The other side walks off to try a revive from far away: this one is down and must not go after it.
+stay
 collect spawn
 record downed actor
 waitfor players >= 1 30

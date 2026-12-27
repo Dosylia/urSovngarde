@@ -49,6 +49,13 @@ public:
     //! PlayerService takes the end of each as a safe point; the client's update does not see the screen itself.
     static uint32_t LoadingScreensQueued();
 
+    /**
+     * Tell whether a menu holds the world still now.
+     *
+     * @return True when one does; false too before the game made its UI.
+     */
+    static bool IsGamePaused() noexcept;
+
     bool GetMenuOpen(const BSFixedString& acName) const;
     void CloseAllMenus();
     void DebugLogAllMenus();
@@ -67,6 +74,23 @@ public:
      * @return The menu; null when it is not open or the game's UI does not exist yet.
      */
     static IMenu* FindOpenMenu(const BSFixedString& acName) noexcept;
+
+    /**
+     * Find the game's UI message queue, where menus are asked to show, hide and update.
+     *
+     * @return The queue; null before the game made it.
+     */
+    static void* MessageQueue() noexcept;
+
+#ifdef SKYRIMVR
+    /**
+     * Make a UI message's data from the queue's own factory, as the game does before queueing it.
+     *
+     * @param acpName The data's type name ("HUDData", "MessageBoxData").
+     * @return The data, from the game's heap; null when the queue or the factory is missing.
+     */
+    static void* CreateMessageData(const char* acpName) noexcept;
+#endif
 
     BSFixedString* LookupMenuNameByInstance(IMenu* apMenu);
 

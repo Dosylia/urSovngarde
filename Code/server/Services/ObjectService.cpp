@@ -6,6 +6,7 @@
 
 #include <Events/CharacterRemoveEvent.h>
 #include <Events/PlayerLeaveCellEvent.h>
+#include <Events/PlayerLeaveEvent.h>
 
 #include <Messages/ActivateRequest.h>
 #include <Messages/NotifyActivate.h>
@@ -17,8 +18,12 @@
 #include <Messages/NotifyScriptAnimation.h>
 #include <Messages/RequestReferenceEnable.h>
 #include <Messages/NotifyReferenceEnable.h>
+#include <Messages/RequestTurningPiece.h>
+#include <Messages/NotifyTurningPiece.h>
 #include <Services/PartyService.h>
 #include <Structs/DoorState.h>
+#include <Structs/TurningPiecePosition.h>
+#include <TurningPieceRecord.h>
 
 namespace
 {
@@ -31,6 +36,24 @@ struct DoorRecord
     CellIdComponent Where{};
 };
 Map<GameId, DoorRecord> s_doorStates;
+
+// The pieces of puzzles used or found in this session.
+Map<GameId, TurningPieceRecord> s_turningPieces;
+
+/**
+ * Check if a player's game has the place of an object loaded.
+ * Outdoors that is every player near its user, not only those in that very cell: the user's game had it loaded to use it.
+ *
+ * @param apPlayer The player.
+ * @param acObjectCell The object's cell.
+ * @param acUserCell Where the player who used it stands.
+ * @return True when the object is loaded in that player's game.
+ */
+bool HasObjectLoaded(const Player* apPlayer, const GameId& acObjectCell, const CellIdComponent& acUserCell) noexcept
+{
+    const CellIdComponent& cCell = apPlayer->GetCellComponent();
+    return cCell.Cell == acObjectCell || (!acUserCell.IsInInteriorCell() && !cCell.IsInInteriorCell() && acUserCell.IsInRange(cCell, false));
+}
 } // namespace
 
 ObjectService::ObjectService(World& aWorld, entt::dispatcher& aDispatcher)
@@ -42,6 +65,8 @@ ObjectService::ObjectService(World& aWorld, entt::dispatcher& aDispatcher)
     m_lockChangeConnection = aDispatcher.sink<PacketEvent<LockChangeRequest>>().connect<&ObjectService::OnLockChange>(this);
     m_scriptAnimationConnection = aDispatcher.sink<PacketEvent<ScriptAnimationRequest>>().connect<&ObjectService::OnScriptAnimationRequest>(this);
     m_referenceEnableConnection = aDispatcher.sink<PacketEvent<RequestReferenceEnable>>().connect<&ObjectService::OnReferenceEnableRequest>(this);
+    m_turningPieceConnection = aDispatcher.sink<PacketEvent<RequestTurningPiece>>().connect<&ObjectService::OnTurningPiece>(this);
+    m_leaveConnection = aDispatcher.sink<PlayerLeaveEvent>().connect<&ObjectService::OnPlayerLeave>(this);
 }
 
 // TODO(cosideci): the cell handling of objects need to be revamped.
@@ -163,20 +188,79 @@ void ObjectService::OnActivate(const PacketEvent<ActivateRequest>& acMessage) co
     notifyActivate.ActivatorId = acMessage.Packet.ActivatorId;
     notifyActivate.PreActivationOpenState = acMessage.Packet.PreActivationOpenState;
 
-    // Outdoors, every player who has the door's cell loaded gets it, not only those in that very cell.
-    // The sender's game made the activation, so the door is within the sender's loaded grid.
     const CellIdComponent cSenderCell = acMessage.pPlayer->GetStandingCell();
     for (auto pPlayer : m_world.GetPlayerManager())
     {
-        if (pPlayer == acMessage.pPlayer)
-            continue;
-
-        const CellIdComponent& cCell = pPlayer->GetCellComponent();
-        const bool cSameCell = cCell.Cell == acMessage.Packet.CellId;
-        const bool cLoadedThere = !cSenderCell.IsInInteriorCell() && !cCell.IsInInteriorCell() && cSenderCell.IsInRange(cCell, false);
-        if (cSameCell || cLoadedThere)
+        if (pPlayer != acMessage.pPlayer && HasObjectLoaded(pPlayer, acMessage.Packet.CellId, cSenderCell))
             pPlayer->Send(notifyActivate);
     }
+}
+
+/**
+ * Keep where a piece of a puzzle stands, and bring the games that have it elsewhere to that.
+ * One that counts goes to everyone near it, the sender too, so two players who use it together end with the same.
+ * One a game decided always counts, and one as found on coming in as TurningPieceRecord::GivesWayTo says; otherwise the sender is told where it stands.
+ * A gate that something else than the puzzle moved is no longer kept.
+ *
+ * @param acMessage The piece, where it stands in the sender's game, and why it is sent.
+ */
+void ObjectService::OnTurningPiece(const PacketEvent<RequestTurningPiece>& acMessage) const noexcept
+{
+    const RequestTurningPiece& cPacket = acMessage.Packet;
+    if (!TurningPiecePosition::IsValid(cPacket.Position))
+        return;
+    const auto cKept = s_turningPieces.find(cPacket.Id);
+    if (cPacket.Why == RequestTurningPiece::Reason::Forgotten)
+    {
+        // Another game may have told it anew since.
+        if (cKept != s_turningPieces.end() && cKept->second.Position == cPacket.Position)
+            s_turningPieces.erase(cKept);
+        return;
+    }
+    const CellIdComponent cSenderCell = acMessage.pPlayer->GetStandingCell();
+    NotifyTurningPiece notify{};
+    notify.Id = cPacket.Id;
+
+    bool othersHere = false;
+    for (const Player* pPlayer : m_world.GetPlayerManager())
+        othersHere = othersHere || (pPlayer != acMessage.pPlayer && HasObjectLoaded(pPlayer, cPacket.CellId, cSenderCell));
+
+    const uint32_t cSender = acMessage.pPlayer->GetId();
+    const bool cDecided = cPacket.Why == RequestTurningPiece::Reason::Decided;
+    const bool cAsked = cPacket.Why == RequestTurningPiece::Reason::Asked;
+    if (cKept == s_turningPieces.end() && cAsked)
+        return;
+    if (cKept != s_turningPieces.end() && !cDecided)
+    {
+        const bool cStandsRight = cKept->second.Position == cPacket.Position;
+        if (cStandsRight || !cKept->second.GivesWayTo(cSender, othersHere))
+        {
+            notify.Position = cKept->second.Position;
+            // One who asks learns from the answer that the gate is shared at all.
+            if (!cStandsRight || cAsked)
+                acMessage.pPlayer->Send(notify);
+            return;
+        }
+    }
+
+    s_turningPieces[cPacket.Id] = TurningPieceRecord{cPacket.Position, cSender, cDecided};
+    notify.Position = cPacket.Position;
+    for (Player* pPlayer : m_world.GetPlayerManager())
+    {
+        if (HasObjectLoaded(pPlayer, cPacket.CellId, cSenderCell))
+            pPlayer->Send(notify);
+    }
+}
+
+/**
+ * Forget where the pieces of puzzles stand once the last player leaves, watchers aside: the next session may play another save.
+ *
+ * @param acEvent The player who leaves.
+ */
+void ObjectService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) const noexcept
+{
+    if (m_world.GetPlayerManager().ListPlayingIds(acEvent.pPlayer).empty())
+        s_turningPieces.clear();
 }
 
 void ObjectService::OnLockChange(const PacketEvent<LockChangeRequest>& acMessage) const noexcept
@@ -207,18 +291,10 @@ void ObjectService::OnLockChange(const PacketEvent<LockChangeRequest>& acMessage
     if (acMessage.Packet.IsLocked)
         s_doorStates.erase(acMessage.Packet.Id);
 
-    // Outdoors, every player who has the reference's cell loaded gets it, not only those in that very cell (as OnActivate).
-    // The sender's game changed the lock, so the reference is within the sender's loaded grid.
     const CellIdComponent cSenderCell = acMessage.pPlayer->GetStandingCell();
     for (Player* pPlayer : m_world.GetPlayerManager())
     {
-        if (pPlayer == acMessage.pPlayer)
-            continue;
-
-        const CellIdComponent& cCell = pPlayer->GetCellComponent();
-        const bool cSameCell = cCell.Cell == acMessage.Packet.CellId;
-        const bool cLoadedThere = !cSenderCell.IsInInteriorCell() && !cCell.IsInInteriorCell() && cSenderCell.IsInRange(cCell, false);
-        if (cSameCell || cLoadedThere)
+        if (pPlayer != acMessage.pPlayer && HasObjectLoaded(pPlayer, acMessage.Packet.CellId, cSenderCell))
             pPlayer->Send(notifyLockChange);
     }
 }

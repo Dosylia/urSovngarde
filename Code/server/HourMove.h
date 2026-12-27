@@ -5,8 +5,9 @@
 #include <optional>
 
 /**
- * How far a plugin's hour move takes the shared clock forward: to the next time it is the hour asked for, never back.
- * Plain values in and out, so the unit tests check it without a server (HourMoveService applies it).
+ * The shared clock's hour arithmetic: an hour and minutes as one number, and how far a plugin's hour move takes the clock forward.
+ * A move goes to the next time it is the hour asked for, never back.
+ * Plain values in and out, so the unit tests check it without a server (HourMoveService and CalendarService apply it).
  */
 namespace HourMove
 {
@@ -24,4 +25,13 @@ constexpr float kShortestMoveHours = 1.f / 60.f;
  * @return The hours to move; nothing when it is that hour already, the clock just passed it, or a number is broken.
  */
 std::optional<float> HoursUntil(float aNow, float aTarget) noexcept;
+
+/**
+ * Work out the clock's hour for a time of day.
+ *
+ * @param aHours The hour, from 0 to 23.
+ * @param aMinutes The minutes, from 0 to 59.
+ * @return The hour with the minutes as its fraction, below aHours + 1.
+ */
+float HourOf(int aHours, int aMinutes) noexcept;
 } // namespace HourMove
