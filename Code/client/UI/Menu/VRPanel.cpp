@@ -8,10 +8,13 @@
 #include <UI/Menu/PageInput.h>
 #include <UI/Menu/PanelGeometry.h>
 
+#include <Services/ConnectFile.h>
 #include <Services/MenuService.h>
 #include <Services/OverlayService.h>
 
+#include <Games/Skyrim/Interface/UI.h>
 #include <Games/Skyrim/VR/VRControllers.h>
+#include <Helpers/GameScreens.h>
 
 #include <World.h>
 #include <Utils.h>
@@ -30,6 +33,8 @@ constexpr float kStickDeadZone = 0.3f;
 constexpr auto kScrollEvery = std::chrono::milliseconds(60);
 // Held this long, both stick clicks open or close the panel: a passing press while moving or turning does not.
 constexpr auto kChordHold = std::chrono::seconds(1);
+// The player is told how to open the menu once they have played this long: the lines about connecting come in the first seconds.
+constexpr auto kTellAfter = std::chrono::seconds(15);
 
 /**
  * Read both hands' buttons and sticks.
@@ -120,6 +125,31 @@ VREyeDraw::Pointing PointingFor(const std::array<std::optional<VRControllers::Po
     }
     return pointing;
 }
+
+/**
+ * Name the file that stands in the player's folder once they have opened the menu with both stick clicks.
+ *
+ * @return Its path.
+ */
+std::filesystem::path OpenedOnceFile() noexcept
+{
+    return ConnectFile::PlayerFolder() / "menu-opened-once";
+}
+
+/**
+ * Remember on this PC that the player has opened the menu with both stick clicks, so no later game start tells them how.
+ */
+void RememberOpened() noexcept
+{
+    const auto cPath = OpenedOnceFile();
+    std::error_code error;
+    if (std::filesystem::exists(cPath, error))
+        return;
+
+    std::filesystem::create_directories(cPath.parent_path(), error);
+    if (!std::ofstream(cPath))
+        spdlog::warn("VRPanel: could not remember that the player opened the menu; the next game start tells them how again");
+}
 } // namespace
 
 /**
@@ -131,7 +161,7 @@ VRPanel::~VRPanel()
 }
 
 /**
- * Keep the panel going: open or close it on both stick clicks, show it while the menu is on it, keep it in front of the player, follow the laser, and send it new pictures of the page.
+ * Keep the panel going: open or close it on both stick clicks, tell the player about them once, show it while the menu is on it, keep it in front of the player, follow the laser, and send it new pictures of the page.
  * The game's update thread, every frame, before the page's own update.
  *
  * @param aOverlay The overlay service, which owns the page's browser.
@@ -142,8 +172,10 @@ void VRPanel::Update(OverlayService& aOverlay, VRPage& aPage) noexcept
     auto& menu = World::Get().ctx().at<MenuService>();
     // Placed and drawn from the headset's node: without it the menu would hold the game's input with nothing shown.
     const auto cHead = VRControllers::HeadSpaceNow();
-    menu.SetShowable(MenuSurface::kPanel, VREyeDraw::IsReady() && cHead.has_value());
+    const bool cShowable = VREyeDraw::IsReady() && cHead.has_value();
+    menu.SetShowable(MenuSurface::kPanel, cShowable);
     ToggleOnStickChord();
+    TellHowToOpen(cShowable && aOverlay.GetInGame() && !GameScreens::IsLoading() && !IsPausingMenuOpen());
 
     const bool cShown = menu.GetSurface() == MenuSurface::kPanel;
     if (cShown != m_shown)
@@ -194,10 +226,42 @@ void VRPanel::ToggleOnStickChord() noexcept
     else if (menu.GetSurface() == MenuSurface::kNone)
     {
         if (menu.Open(MenuSurface::kPanel))
+        {
+            m_doneTelling = true;
+            RememberOpened();
             spdlog::info("VRPanel: opened by both stick clicks");
+        }
         else
             Utils::ShowModHudMessage("the menu cannot open here");
     }
+}
+
+/**
+ * Tell the player on the HUD how to open the menu, once per game start, after they have been playing for kTellAfter.
+ * A player who has ever opened it with both stick clicks on this PC is not told (RememberOpened).
+ *
+ * @param aCanPlay True while the menu could open and no loading screen or pausing menu hides the HUD; otherwise the wait starts over.
+ */
+void VRPanel::TellHowToOpen(const bool aCanPlay) noexcept
+{
+    if (m_doneTelling)
+        return;
+
+    const auto cNow = std::chrono::steady_clock::now();
+    // No update may run while a loading screen shows, so one that came and went since the last update is told by the count.
+    const uint32_t cLoadingScreens = UI::LoadingScreensQueued();
+    if (!aCanPlay || cLoadingScreens != m_loadingScreensSeen)
+        m_playingSince = cNow;
+    m_loadingScreensSeen = cLoadingScreens;
+    if (cNow - m_playingSince < kTellAfter)
+        return;
+
+    m_doneTelling = true;
+    std::error_code error;
+    if (std::filesystem::exists(OpenedOnceFile(), error))
+        return;
+    Utils::ShowModHudMessage("press and hold both thumbsticks to open the menu");
+    spdlog::info("VRPanel: told the player how to open the menu");
 }
 
 /**
