@@ -1854,10 +1854,10 @@ def when_same(r, read, right, limit):
         time.sleep(0.5)
 
 
-def bring_to(game, form, y=0.0):
+def bring_to(game, form, y=0.0, x=0.0):
     """That game's player to that object; the loading screen, if any, is not waited for."""
     try:
-        game.papyrus('ObjectReference', 'MoveTo', '0x14', [{'form': form}, 0.0, y, 0.0, False])
+        game.papyrus('ObjectReference', 'MoveTo', '0x14', [{'form': form}, float(x), float(y), 0.0, False])
     except urllib.error.HTTPError as error:
         # The game answers only after its loading screen.
         if error.code != 504:
@@ -1959,6 +1959,264 @@ def t_puzzles(r, n):
     n.append('%s: the gate the first game alone moved was named (%d line(s))' % ('PASS' if problems else 'FAIL', len(problems)))
     for line in problems[:3]:
         n.append('   ' + line)
+
+
+def door_change(one, two):
+    """How differently the symbols of the two outer rings look in two pictures of t_rings: 0 for the same, about 1 for others.
+    It is 1 less the correlation of the blurred pictures, which a torch's flicker does not change."""
+    import numpy
+    from PIL import Image, ImageFilter
+    symbols = []
+    for path in (one, two):
+        picture = Image.open(path).convert('L').resize((1024, 1024)).filter(ImageFilter.GaussianBlur(4))
+        # Above the heads of the players, who stand before the door.
+        symbols.append(numpy.asarray(picture.crop((400, 150, 640, 275)), dtype=float).ravel())
+    return 1.0 - float(numpy.corrcoef(*symbols)[0, 1])
+
+
+def t_rings(r, n):
+    """2026-12-27: with Interactive Activators VR the rings of a claw door that one player turned did not turn for the other player.
+    Reachwater Rock: the first player turns each ring once, and the second game's picture of the door must change by more than its torches do.
+    Each ring must then stand still on a symbol: after two more turns the door must look as it did at first.
+    Then a ring is left between two positions in the second game, as a hand can leave it: it must still come to where the first player turns it."""
+    for g in (r.a, r.b):
+        g.tough()
+    script = 'HallofStoriesDiskScript'
+
+    def rings(g):
+        return [script_state(g, script, x) for x in REACHWATER_RINGS]
+    bring_both_to(r, REACHWATER_LOCKS[0], -150.0)
+    # The rings are found and set straight within ten seconds after the door has loaded.
+    time.sleep(12)
+    door = [r.b.papyrus('ObjectReference', 'GetPosition' + axis, REACHWATER_LOCKS[0]) for axis in 'XYZ']
+    door[2] -= 60.0
+
+    def picture(name):
+        # A capture is refused now and then; the door stands still, so it is simply taken again.
+        return r.picture(r.b, name, door) or r.picture(r.b, name, door)
+    before = [picture('rings-before-%d' % i) for i in (1, 2)]
+    start = rings(r.a)
+
+    def turn_all(states):
+        for ring, state in zip(REACHWATER_RINGS, states):
+            turn_to(r.a, script, ring, int(state) % 3 + 1)
+        return [str(int(s) % 3 + 1) for s in states]
+    turned = turn_all(start)
+    states, took = when_same(r, rings, lambda s: s == turned, 20)
+    n.append('%s: the second game\'s rings follow the first player\'s (from %s; first %s, second %s; after %d s)' % ('PASS' if states == [turned, turned] else 'FAIL', start, states[0], states[1], took))
+    # A ring takes a while to get there: pictures until two in a row look the same.
+    start_at, after, still = time.time(), picture('rings-after-0'), False
+    while after and not still and time.time() - start_at < 40:
+        time.sleep(3)
+        last, after = after, picture('rings-after-%d' % (time.time() - start_at))
+        still = bool(after) and door_change(last, after) < 0.02
+    if all(before) and after:
+        torches, change = door_change(*before), door_change(before[1], after)
+        n.append('%s: the second game shows the rings turned (its picture changed by %.2f, and by %.2f with nothing turned; %s %d s after the turn)' % (
+            'PASS' if still and change > 2 * torches + 0.05 else 'FAIL', change, torches, 'they stood still' if still else 'they still moved', time.time() - start_at))
+    else:
+        n.append('FAIL: no pictures of the door')
+
+    for _ in (2, 3):
+        turned = turn_all(turned)
+        when_same(r, rings, lambda s: s == turned, 20)
+        # A ring takes two seconds, and the service looks four times a second.
+        time.sleep(5)
+    again = picture('rings-again')
+    if all(before) and again:
+        change = door_change(before[1], again)
+        n.append('%s: after three turns of each ring the door looks as at first in the second game (changed by %.2f)' % ('PASS' if turned == start and change < 0.15 else 'FAIL', change))
+    else:
+        n.append('FAIL: no picture of the door after three turns')
+
+    ring = next(iter(REACHWATER_RINGS))
+    r.b.papyrus(script, 'GotoState', ring, ['busy'])
+    time.sleep(1)
+    goal = str(int(turned[0]) % 3 + 1)
+    turn_to(r.a, script, ring, int(goal))
+    states, took = when_same(r, lambda g: script_state(g, script, ring), lambda s: s == goal, 40)
+    n.append('%s: a ring left between two positions in the second game came to where the first player turned it (%s wanted; first %s, second %s; after %d s)' % (
+        'PASS' if states == [goal, goal] else 'FAIL', goal, states[0], states[1], took))
+
+
+# Inns with laid tables, by a marker or a person's bed in them.
+INNS = ('WhiterunBanneredMare', 'RiverwoodSleepingGiantInn', 'SolitudeWinkingSkeever')
+LOOSE_TYPES = ('MISC', 'ALCH', 'INGR', 'BOOK')
+# The objects of one table lie within this distance of each other.
+TABLE = 90
+# Where a player may stand by it, x and y from its middle, the first spot that holds them.
+NEXT_TO_TABLE = ((0, 70), (0, -70), (70, 0), (-70, 0))
+FAR_FROM_TABLE = ((0, 300), (0, -300), (300, 0), (-300, 0))
+# Two players on different sides of it, both near enough to watch its things (400 units) and neither within 150 of them.
+ACROSS_TABLE = (((200, 0), (0, 200), (140, 140), (140, -140)), ((0, -200), (-200, 0), (-140, -140), (-140, 140)))
+# An explosion that pushes what lies around it and hurts nobody (dunCGfakeForceBallTowerA). KnockAreaEffect moves nothing that lies still.
+PUSH = '0x000E490C'
+
+
+def loose_things(game, radius):
+    """The placed loose things near that game's player that are not switched off: where each is, by form id."""
+    refs = game.p.tool('inspect', {'kind': 'refs', 'radius': radius, 'limit': 20000}).get('refs', [])
+    return {x['formId']: x['position'] for x in refs if not x['formId'].startswith('0xFF') and (x.get('base') or {}).get('formType') in LOOSE_TYPES}
+
+
+def stand_by(game, form, spots):
+    """That game's player to the first of these spots (x, y from the object) that holds them; None when none does.
+    A spot inside a wall does not: the game puts the player back at the room's entrance."""
+    for x, y in spots:
+        bring_to(game, form, y, x)
+        time.sleep(4)
+        wanted = [game.papyrus('ObjectReference', 'GetPosition' + axis, form) + off for axis, off in (('X', x), ('Y', y))]
+        stands = [game.papyrus('ObjectReference', 'GetPosition' + axis, '0x14') for axis in 'XY']
+        if math.dist(wanted, stands) < 60:
+            return x, y
+    return None
+
+
+def moved_at_once(log):
+    """The lines of this part of a game's log that say many objects began to move at once."""
+    return re.findall(r'WorldObject: \d+ objects began moving at once.*', log)
+
+
+def go_to_laid_table(r, n, first_spots, second_spots):
+    """Both players to the table of an inn with the most loose things on it, each at the first of these spots that holds them, and the wait until what lies there counts as settled.
+    The inn and the thing in the middle of the table; None when no inn has such a table that both players can stand by, which the note says."""
+    for g in (r.a, r.b):
+        g.tough()
+    for inn in INNS:
+        for g in (r.a, r.b):
+            g.p.console('coc ' + inn)
+        r.wait_for_load()
+        things = loose_things(r.a, 3000)
+        tables = {form: [x for x, at in things.items() if math.dist(at, middle) < TABLE] for form, middle in things.items()}
+        middle = max(tables, key=lambda form: len(tables[form]), default=None)
+        if not middle or len(tables[middle]) < 8:
+            continue
+        stands = [stand_by(g, middle, spots) for g, spots in ((r.a, first_spots), (r.b, second_spots))]
+        n.append('   %s: from the middle of the table the first player stands at %s, the second at %s' % (inn, *stands))
+        if all(stands):
+            break
+    else:
+        n.append('FAIL: no table with eight loose things found that both players can stand by')
+        return None
+    # Longer than an object is watched before it counts as settled.
+    time.sleep(8)
+    return inn, middle
+
+
+def t_swept_table(r, n):
+    """2026-12-27: what one player swept off a table stayed on it in the other player's game, as many objects moving at once were not sent.
+    Both players stand by a laid table; a push that only the first game gets throws the things off.
+    Each thing that moved there must lie within 30 units of the same place in the second game 15 s later."""
+    # The second player further off: what moves next to another player's copy is left to that player's own game.
+    laid = go_to_laid_table(r, n, NEXT_TO_TABLE, FAR_FROM_TABLE)
+    if not laid:
+        return
+    inn, middle = laid
+    before = [loose_things(g, 3000) for g in (r.a, r.b)]
+    told = [len(g.session_log()) for g in (r.a, r.b)]
+    r.a.papyrus('ObjectReference', 'PlaceAtMe', middle, [{'form': PUSH}, 1, False, False])
+    time.sleep(15)
+    after = [loose_things(g, 3000) for g in (r.a, r.b)]
+    # Only what lay on or by the table: the inn's people kick what lies elsewhere.
+    table = before[0][middle]
+    moved = [form for form, at in before[0].items() if math.dist(at, table) < 200 and form in after[0] and math.dist(at, after[0][form]) > 30]
+    apart = {form: round(math.dist(after[0][form], after[1][form])) if form in after[1] else 'gone' for form in moved}
+    wrong = {form: far for form, far in apart.items() if far == 'gone' or far > 30}
+    n.append('%s: %s, what the first player\'s game threw off the table lies the same in the second game (%d moved more than 30 units; wrong: %s)' % (
+        'PASS' if len(moved) >= 5 and not wrong else 'FAIL', inn, len(moved), wrong or 'none'))
+    if wrong:
+        # Whether they still come together.
+        time.sleep(5)
+    later = [loose_things(g, 3000) for g in (r.a, r.b)] if wrong else None
+    for form in wrong:
+        places = [[round(x) for x in seen[form]] if form in seen else None for seen in (before[0], after[0], later[0], before[1], after[1], later[1])]
+        n.append('   %s: first game from %s to %s, now %s; second game from %s to %s, now %s' % (form, *places))
+    for g, start in zip((r.a, r.b), told):
+        for line in moved_at_once(g.session_log()[start:]):
+            n.append('   %s game: %s' % (g.label, line))
+
+
+def t_table_load(r, n):
+    """2026-12-27, from a review: a save loaded in the room of a swept table has its things on the table again, which this game took for a sweep and sent.
+    The first game saves by a laid table, throws the things off and loads that save. In the second game none may jump back to where it lay before, and the first game must send none.
+    Things that move on by themselves meanwhile are only named: a round one goes on rolling, and the inn's people kick some.
+    The save is put aside by headless.ps1, as any save a test game makes."""
+    laid = go_to_laid_table(r, n, NEXT_TO_TABLE, FAR_FROM_TABLE)
+    if not laid:
+        return
+    inn, middle = laid
+    r.a.p.console('save STSweptTable')
+    time.sleep(10)
+    before = [loose_things(g, 3000) for g in (r.a, r.b)]
+    r.a.papyrus('ObjectReference', 'PlaceAtMe', middle, [{'form': PUSH}, 1, False, False])
+    time.sleep(15)
+    swept = loose_things(r.b, 3000)
+    table = before[0][middle]
+    moved = [form for form, at in before[1].items() if math.dist(at, table) < 200 and form in swept and math.dist(at, swept[form]) > 30]
+    told = len(r.a.session_log())
+    r.a.p.tool('game', {'action': 'load', 'name': 'STSweptTable'}, 60)
+    time.sleep(5)
+    r.wait_for_load()
+    time.sleep(20)
+    now = [loose_things(g, 3000) for g in (r.a, r.b)]
+    back = [form for form in moved if form in now[1] and math.dist(now[1][form], before[1][form]) < 30]
+    new_log = r.a.session_log()[told:]
+    loaded = 'Finished loading, triggering visit cell' in new_log
+    sent = [line for line in moved_at_once(new_log) if '; 0 of them are sent' not in line]
+    n.append('%s: %s, after the first game loaded its save from before the sweep, nothing jumped back onto the table in the second game (%d swept there; back: %s; the save was loaded: %s)' % (
+        'PASS' if len(moved) >= 5 and loaded and not back and not sent else 'FAIL', inn, len(moved), back or 'none', loaded))
+    moved_on = {form: round(math.dist(swept[form], now[1][form])) for form in moved if form in now[1] and form not in back and math.dist(swept[form], now[1][form]) > 30}
+    n.append('   moved on by themselves in the second game (units): %s' % (moved_on or 'none'))
+    apart = [form for form in moved if form in now[0] and form in now[1] and math.dist(now[0][form], now[1][form]) > 30]
+    n.append('   the first game has %d of them elsewhere than the second after its load' % len(apart))
+    for line in re.findall(r'(?:WorldObject: \d+ objects began moving at once|WorldObject: .* is being moved here).*', new_log)[:6]:
+        n.append('   first game after the load: %s' % line)
+
+
+def t_blast_in_both(r, n):
+    """2026-12-27, from a review: a fireball flies in both games, so both throw the same table and both send where its things come to rest.
+    Both players stand about 200 units from a laid table, on different sides: nearer, only the game of the nearer player sends a thing. Both games get the push at once.
+    Both games must have sent things of it, and each thing must lie within 30 units of the same place in both games 15 s later.
+    The note says too how many moved again over 30 units after they had come to rest, which a player sees as a jump."""
+    laid = go_to_laid_table(r, n, *ACROSS_TABLE)
+    if not laid:
+        return
+    inn, middle = laid
+    games = (r.a, r.b)
+    before = [loose_things(g, 3000) for g in games]
+    table = before[0][middle]
+    seen = ([], [])
+    told = [len(g.session_log()) for g in games]
+
+    def push_and_watch(g, samples):
+        g.papyrus('ObjectReference', 'PlaceAtMe', middle, [{'form': PUSH}, 1, False, False])
+        end = time.time() + 15
+        while time.time() < end:
+            samples.append((time.time(), loose_things(g, 600)))
+            time.sleep(0.1)
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        list(pool.map(push_and_watch, games, seen))
+    after = [loose_things(g, 3000) for g in games]
+    near = [form for form, at in before[0].items() if math.dist(at, table) < 200 and form in after[0] and form in after[1]]
+    moved = [form for form in near if any(math.dist(before[i][form], after[i][form]) > 30 for i in (0, 1) if form in before[i])]
+    apart = {form: round(math.dist(after[0][form], after[1][form])) for form in moved}
+    wrong = {form: far for form, far in apart.items() if far > 30}
+    # Only what this blast made each game log.
+    lines = [moved_at_once(g.session_log()[start:]) for g, start in zip(games, told)]
+    silent = [g.label for g, own in zip(games, lines) if not any('; 0 of them are sent' not in line for line in own)]
+    n.append('%s: %s, what a blast in both games threw off the table lies the same in both (%d moved more than 30 units; wrong: %s; games that sent none of it: %s)' % (
+        'PASS' if len(moved) >= 5 and not wrong and not silent else 'FAIL', inn, len(moved), wrong or 'none', ', '.join(silent) or 'none'))
+    for g, samples, own in zip(games, seen, lines):
+        jumps = {}
+        for (_, one), (at_rest, two), (_, three) in zip(samples, samples[1:], samples[2:]):
+            # At rest where the blast threw it, not where it lay before.
+            for form in (x for x in moved if x in one and x in two and x in three and x in before[0] and math.dist(two[x], before[0][x]) > 30):
+                if math.dist(one[form], two[form]) < 1 and math.dist(two[form], three[form]) > 30:
+                    jumps[form] = (round(math.dist(two[form], three[form])), round(at_rest - samples[0][0], 1))
+        n.append('   %s game: %d of %d moved again after they had come to rest (how far, and how many seconds after the push: %s); looked %.1f times a second' % (
+            g.label, len(jumps), len(moved), jumps or 'none', len(samples) / 15))
+        for line in own:
+            n.append('   %s game: %s' % (g.label, line))
 
 
 # Mistwatch's wooden door into the fort, by the rig's start: console travel does not move a connected player.
@@ -2332,7 +2590,7 @@ def t_sword_pause(r, n):
     call(drawer, 'SheatheWeapon')
 
 
-TESTS = {'walk-away': t_walk_away, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'audit': t_audit, 'audit-npcs': t_audit_npcs, 'audit-fights': t_audit_fights, 'audit-quests': t_audit_quests, 'audit-impacts': t_audit_impacts, 'audit-world': t_audit_world, 'audit-bodies': t_audit_bodies, 'dead-bodies': t_dead_bodies, 'cleared-room': t_cleared_room, 'puzzles': t_puzzles, 'npc-draw': t_npc_draw, 'npc-sheathe': t_npc_sheathe, 'dead-gear': t_dead_gear, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
+TESTS = {'walk-away': t_walk_away, 'rings': t_rings, 'swept-table': t_swept_table, 'blast-in-both': t_blast_in_both, 'table-load': t_table_load, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'audit': t_audit, 'audit-npcs': t_audit_npcs, 'audit-fights': t_audit_fights, 'audit-quests': t_audit_quests, 'audit-impacts': t_audit_impacts, 'audit-world': t_audit_world, 'audit-bodies': t_audit_bodies, 'dead-bodies': t_dead_bodies, 'cleared-room': t_cleared_room, 'puzzles': t_puzzles, 'npc-draw': t_npc_draw, 'npc-sheathe': t_npc_sheathe, 'dead-gear': t_dead_gear, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
 
 
 def game_ids():

@@ -38,7 +38,7 @@ struct VRPanel final
     TP_NOCOPYMOVE(VRPanel);
 
     /**
-     * Keep the panel going: open or close it on both stick clicks, show it while the menu is on it, keep it in front of the player, follow the laser, and send it new pictures of the page.
+     * Keep the panel going: open or close it on both stick clicks, tell the player about them once, show it while the menu is on it, keep it in front of the player, follow the laser, and send it new pictures of the page.
      * The game's update thread, every frame, before the page's own update.
      *
      * @param aOverlay The overlay service, which owns the page's browser.
@@ -52,6 +52,14 @@ private:
      * One hold does it once: both thumbs must come up before the next hold counts.
      */
     void ToggleOnStickChord() noexcept;
+
+    /**
+     * Tell the player on the HUD how to open the menu, once per game start, after they have been playing for kTellAfter.
+     * A player who has ever opened it with both stick clicks on this PC is not told (RememberOpened).
+     *
+     * @param aCanPlay True while the menu could open and no loading screen or pausing menu hides the HUD; otherwise the wait starts over.
+     */
+    void TellHowToOpen(bool aCanPlay) noexcept;
 
     /**
      * Start or stop showing the panel, as the menu opens on it or leaves it.
@@ -145,6 +153,11 @@ private:
     // Since when both stick clicks are held, and whether this hold has already opened or closed the panel.
     std::chrono::steady_clock::time_point m_chordSince{};
     bool m_chordDone{false};
+    // Since when the player has been playing without a break, and whether this game is done telling them how to open the menu.
+    std::chrono::steady_clock::time_point m_playingSince{std::chrono::steady_clock::now()};
+    bool m_doneTelling{false};
+    // Loading screens the game had queued by the last update (UI::LoadingScreensQueued).
+    uint32_t m_loadingScreensSeen{0};
 };
 
 #endif

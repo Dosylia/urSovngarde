@@ -90,6 +90,37 @@ TEST_CASE("A pillar another player used here follows that player's game, but not
     REQUIRE(Decide({Kind::Pillar, kNoPiece, 1, std::nullopt, true, false, true}) == Step::Nothing);
 }
 
+TEST_CASE("A pillar or ring a hand left between two positions goes back, once another game says where it stands", "[turning-pieces]")
+{
+    REQUIRE(IsLeftBetween(Kind::Ring, 2, true, 10s));
+    REQUIRE(IsLeftBetween(Kind::Pillar, 1, true, 12s));
+
+    // It may still be turning, or the player here still holds it and no other game wants it elsewhere.
+    REQUIRE_FALSE(IsLeftBetween(Kind::Ring, 2, true, 9s));
+    REQUIRE_FALSE(IsLeftBetween(Kind::Ring, 2, false, 60s));
+    // Nobody knows for which position its script counts.
+    REQUIRE_FALSE(IsLeftBetween(Kind::Ring, kNoPiece, true, 60s));
+    // A lock waits for its door to open, and a gate for its own 3D.
+    REQUIRE_FALSE(IsLeftBetween(Kind::ClawLock, kShut, true, 60s));
+    REQUIRE_FALSE(IsLeftBetween(Kind::Gate, kShut, true, 60s));
+
+    // The state it is put back into is read as that position again.
+    for (const uint8_t cPosition : {1, 2, 3})
+        REQUIRE(Read(Kind::Ring, StateOf(cPosition)) == cPosition);
+}
+
+TEST_CASE("A ring's wheel turns to its position by the shorter way, and stops on it", "[turning-pieces]")
+{
+    const float cSecond = RingAngle(2, true);
+    const float cThird = RingAngle(3, false);
+    REQUIRE(TurnTowards(0.f, cSecond, 10.f) == 10.f);
+    REQUIRE(TurnTowards(cSecond - 5.f, cSecond, 10.f) == cSecond);
+    // From the first position to the third it is shorter backwards, past zero.
+    REQUIRE(TurnTowards(0.f, cThird, 10.f) == -10.f);
+    REQUIRE(TurnTowards(cThird - 365.f, cThird, 10.f) == cThird);
+    REQUIRE(TurnTowards(cThird, RingAngle(1, false), 200.f) == 0.f);
+}
+
 TEST_CASE("A gate is told by the game whose lever moved it, and moves only on another game's word", "[turning-pieces]")
 {
     // The puzzle was used here, and the gate shut.

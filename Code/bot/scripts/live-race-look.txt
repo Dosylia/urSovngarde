@@ -1,0 +1,26 @@
+# A player who becomes a vampire, or is cured, must look so in the other games.
+#
+#   python Tools\VR\live-check.py live-race-look
+#
+# The others rebuild a player's copy only from the look its game sends; a race change the game makes without beast form sent none.
+# The player here changes race twice, as becoming a vampire and the cure do; each change must reach the server as a new look.
+# The beast form changes, which were already sent, are left to live-race-rebuild.
+log live race look
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- becoming a vampire: the game sets a vampire race
+log DO logmark
+log DO console player.setrace NordRaceVampire
+wait 4
+log CHECK server logged Respawn: player \d+'s character [0-9A-F]+ sent a new look
+log -- the cure: the game sets the race back
+log DO logmark
+log DO console player.setrace NordRace
+wait 4
+log CHECK server logged Respawn: player \d+'s character [0-9A-F]+ sent a new look
+log CHECK game alive
+log done
+stop

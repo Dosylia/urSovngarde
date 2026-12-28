@@ -210,6 +210,41 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
   Not covered: the second chain of pillars in Kolbjorn Barrow, the trapdoor in Folgunthur and one outdoor gate (they are doors, not activators), and an outdoor puzzle over two cells, which is noticed only when used.
   Not tried: the other puzzle dungeons, three players, and the flat game.
   Play check: the puzzle and the door look the same to both players; `TurningPiece:` lines in the client log say what was used here and what was moved to match.
+- [ ] **A pillar in Saarthal turned twice from one use (rig, two games, dev, FUS, 2026-12-28, once in seven runs). Cause unknown, not seen in play.**
+  Both games agreed (the third pillar at 2 instead of 1). The first game logged a use of that pillar by its own player (`TurningPiece: 725B7 used by 14 of this game`) at the moment the first pillar's use reached it; nobody touched it, and no line says this mod moved it.
+  50 uses in one game, 25 connected and 25 offline, were all right, so it may need two games. Interactive Activators VR uses rings in the player's name; whether it did so here is not proven.
+  Next: 25 uses with two games, with the caller of that use logged.
+- [ ] **A claw door's rings did not turn for the other player (play 2026-12-27 09:14 on MGO). Fixed, rig-tested with two games on FUS and MGO, not in play. Client only, no protocol change; every player needs the new client to see it.**
+  The rings' scripts were already in step. Interactive Activators VR, in both modlists, draws a wheel of its own that only a hand turns, and keeps the script's animations from it.
+  Now a game turns that wheel itself, in about two seconds, once its script stands where the other games have the ring (`TurningPieceService::ShowWhereItStands`, `VRBodySync::TurnPart`). The angles are those of the ring models: 0, 119 and 242 degrees on the outer ring, 0, 112 and 235 on the others.
+  That mod must not be told by its own event (`StartState01` to `03`): for 20 seconds after one it copies a leftover spin onto the wheel, which jumps every frame and stops anywhere. It does so by itself as a door loads, so a ring just found is put straight too.
+  A ring or pillar left between two symbols has a script that takes no use any more; once another game says where it stands it goes back to its last position after 10 seconds and follows from there.
+  Rig (`two-games-bugs.py rings`, Reachwater Rock): the turned rings stop on their symbols, and after three turns each the door looks exactly as at first. On 98c6d708 the picture did not change, and a ring left between two symbols never followed.
+  Again on dev after main came in (v1.9.84-9-g4eb6a970-dirty.2a3209a, FUS, 2026-12-28): `rings` 4 of 4.
+  Not on the rig: a ring turned by a real hand, and two players on one ring at once.
+  Known: a ring whose script is already between two positions as its door is first seen stays so until a hand turns it.
+  Since a review: a wheel still being turned as a save is loaded or the connection ends is put straight to its symbol, so that mod does not take a half-turned one for a turn by the player.
+  Play check: each player turns a ring by hand and the other watches it; the log says `TurningPiece: ring ... its wheel is turned there`.
+  Play check: grab a ring while it is turning by itself, and hold one still for more than 10 seconds while the other player turns it. Nobody knows yet what the hand and the turning do to each other; the ring should end on a symbol, the same for both.
+- [ ] **What one player swept off a table stayed on it for the other (play 2026-12-27 09:30 on MGO). Fixed, rig-tested with two games on FUS and MGO, not in play. Client only, no protocol change.**
+  Five or more objects that began to move at once were taken for a cell settling or a blast and not sent (`27 objects began moving at once ... not sent`), so they stayed where they were in the other game.
+  Now those that lay still before are sent once each, where they come to rest; a cell that is still settling is left out as before (`DroppedItemService::UpdateWorldObjects`).
+  Rig (`two-games-bugs.py swept-table`, the Bannered Mare): the 11 to 24 things thrown off a table all lay within 30 units of the same place in both games in four runs of the test as it is now, three on FUS and one on MGO; before the fix 11 of 19 did not.
+  Not all of it follows when the other player stands right at the table: in two of the first runs 1 of 22 and 5 of 21 things ended elsewhere. The log explains one of them (`moved next to another player's copy; not sent`, left to that player's own game on purpose); the cause of the others is unknown.
+  The test now keeps the second player further off and counts only what lay on or by the table.
+  Since a review: loading a save or losing the connection starts the watch over, so things the save puts back on the table are not taken for a sweep; and a thing this game was not watching yet when another player moved it counts as watched from then on, so it needs the same 4 seconds of rest as any other. One it was watching already keeps its older time; no log shows harm from that.
+  Rig on dev, FUS, 2026-12-28: `swept-table` ok (28 things), `table-load` ok and red on the same build without that call (34 things of the loaded save sent as a sweep; none jumped in that run).
+  Open: a blast that both games play. `blast-in-both` is red on dev (one run on FUS, 2026-12-28, both games sending): of 19 things 18 lay the same in both games, and 9 of them jumped 213 to 692 units in the second game, 2.5 to 5 seconds after the blast.
+  Each game throws the things its own way and sends where they come to rest, and the later word counts. The 19th lay 312 units apart: the first game left it to the other (`590EE moved next to another player's copy; not sent`), and the second did not send it either.
+  Letting one game decide would end the second case, not the jumps: the other game has still thrown the things its own way. To decide by player 2.
+- [ ] **T-310: new players are told how to open the in-game menu. Built, rig-tested on FUS, not in play. Client only, no protocol change.**
+  15 seconds after the last loading screen a message says "press and hold both thumbsticks to open the menu" (`VRPanel.cpp`), once per game start.
+  It stops for good once the menu was opened that way: `%LOCALAPPDATA%\SkyrimTogetherVR\menu-opened-once` remembers it for this Windows user, on every modlist. Deleting that file brings the message back.
+  Rig, on dev after the merge of main: shown at the first start, `live-menu-chord.py` 5 of 5 wrote the file, no message at the next start.
+  Play check: a player who never opened the menu can read the message in the headset, and it is gone at the next start after opening it.
+- [ ] **A thing that keeps rolling can not be taken by the other player (play 2026-12-27 09:30 on MGO). Open.**
+  A slowly rolling egg and some carrots were sent as moving for 55 to 75 seconds by player 2's game, and player 1's game held them in place meanwhile. HIGGS most likely cannot take a held object; that part is not proven.
+  Idea: stop sending one that only creeps, or let go of it here when this player's hand comes near.
 - [ ] **Play 2026-12-25 on MGO (5ef3764, both players, 43 minutes): the sync audit's first real session.** Every fault the players noted was in the logs; the entries below say what is fixed since.
   No fault in: who is alive, deaths, quest stages, doors, the war, the time of day, the weather. Locks and chests differed once each.
   Of 246 attacks, blocks and staggers the other game should have shown, 6 were refused; 4 more were missed, all after player 1's crash. The QuickLoot VR crash was not tested: MGO does not have that mod.
@@ -595,6 +630,21 @@ his scene never finishes. Use an alternate start, or connect after the intro.
   `Actor::Kill` (0x14060C340) knocks the dead rider's mount with force 0 so the rider falls off, and calls its process's `KnockExplosion` (0x140686920) without checking for one; the process was null.
   The rider was most likely the Thalmor FF001BF0 that player 1's game had taken over from player 2's, the hand-over the entry above stops. Which horse it was, and why it had no process, is not in the log.
 
+- **NPCs thrown when many are gained at once (T-73; a temporary measurement, client only).** Not seen in play with it.
+  Look: after a loading screen into a busy town, when many `Gained ownership of actor` lines land in one second, say whether any NPC flew.
+  Then read the `TakeoverDiag: NPC <id> went at most <n> units from where it was gained in the 3 s after` lines of that second: over 1000 units means it was thrown.
+  Rig: `live-takeover-crowd` passed on 2026-12-07; it judges nothing without the measurement.
+- **Passing vampirism or lycanthropy, and a new vampire's look (T-268; a protocol change: every player and the server need the build with all T-268 commits, `TPProcess.exe` and the menu page too).** Not seen in play.
+  Look: one player becomes a vampire (`player.setrace NordRaceVampire` in the console, or the three days of Sanguinare Vampiris), then is cured; the other player sees the vampire's face, then the old one, with no reload.
+  In the changing player's log: `PlayerService: the player's race changed from ... to ...; sending their look so the others rebuild their copy`; in the server log `Respawn: player N's character ... sent a new look`.
+  Gift: stand next to each other (about 7 m at most); the asker opens the menu's player list and presses an ask on the other player's row.
+  A row offers only the asks that can work: `Ask for a bite` from a vampire to a player with no curse, `Ask for a Lord's bite` from a Vampire Lord to a vampire, `Ask for beast blood` from a werewolf to a player with no curse; none while either player is dead or the host's switch is off.
+  The giver sees a line in the headset and, in the same row, `Give your ...` and `Refuse`; after `Give`, the asker's game shows the game's own notice of the new disease or power.
+  Watch the rows change within about two seconds when a player becomes a werewolf or a vampire, or is cured; too far apart, or a second ask while one waits, is still refused after pressing, with a line saying why.
+  In the server log every ask and answer is one `CurseGift:` line, and `CurseGift: player N '...' can pass on: ...` when a player's curses change; in each game's log `CurseGift: player N gave ...; spell ... added` or why not.
+  Rig: `live-race-look` red on the build without the fix, ok with it; `live-curse-gift` ok (the giver's game answers by itself); `live-curse-buttons` ok 20/20 on build 467f85f (the rows, an ask and a Give pressed in the menu page), red on b4d1bba (without the two menu fixes below).
+  The first T-268 commit (69889fbb) alone has dead ask and answer buttons (the page could not call the game, and an ask that came before the list was first opened never showed): play only with the later T-268 commits too.
+  Off switch for the host: `bEnableCurseGifts` under `[Gameplay]` in the server's ini (on by default).
 - **NPC presence report, step 1 (a protocol change: every player and the server need the same new build).** Nothing to do in play: fight NPCs as usual, ideally three or four players at a bandit camp.
   Each game tells the server every 2 s which NPCs it has loaded, as its own, a copy or a stand-in; nothing about ownership changes yet. Afterwards read the server log:
   `Presence: removing actor X after ... while another game still has it loaded` is a drop that step 2 (server only: never remove an NPC a game still has, hand it only to a game that has it) would have prevented;

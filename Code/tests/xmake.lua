@@ -31,6 +31,10 @@ target("TPTests")
     add_files("../server/TradeBook.cpp")
     -- This game's escrow of a trade's exchange.
     add_files("../client/Services/Generic/TradeEscrow.cpp")
+    -- Who may ask whom for a curse, and the asks that wait for an answer (CurseGiftRules): plain values in and out.
+    add_files("../server/CurseGiftRules.cpp")
+    -- Which curses this game's player may give or take (CurseState): plain values in and out.
+    add_files("../client/Services/Generic/CurseState.cpp")
     -- The shared clock, for the hours a sleep adds.
     add_files("../common/DateTime.cpp")
     -- Where a Steam friend's server is reached from: plain values in and out.

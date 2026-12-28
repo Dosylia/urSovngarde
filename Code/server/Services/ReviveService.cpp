@@ -1,6 +1,7 @@
 #include <Services/ReviveService.h>
 
 #include <ReviveRules.h>
+#include <Game/PlayerPlace.h>
 #include <GameServer.h>
 #include <World.h>
 #include <Components.h>
@@ -19,21 +20,6 @@ Console::Setting uDownedSeconds{"Gameplay:uDownedSeconds", "How long a downed pl
 
 // A second of grace after the time runs out: a hold can complete just as it does.
 constexpr auto cGrace = std::chrono::seconds(1);
-
-// Where a player's character stands, as this server last heard: false when it has no character or no position yet.
-bool GetPlace(World& aWorld, const Player* apPlayer, CellIdComponent& aCell, glm::vec3& aPosition) noexcept
-{
-    const auto cCharacter = apPlayer->GetCharacter();
-    if (!cCharacter || !aWorld.valid(*cCharacter))
-        return false;
-    const auto* pCell = aWorld.try_get<CellIdComponent>(*cCharacter);
-    const auto* pMovement = aWorld.try_get<MovementComponent>(*cCharacter);
-    if (!pCell || !pMovement)
-        return false;
-    aCell = *pCell;
-    aPosition = pMovement->Position;
-    return true;
-}
 
 const char* DescribePoint(const ReviveRules::RespawnPoint aPoint) noexcept
 {
@@ -180,9 +166,9 @@ void ReviveService::OnRevive(const PacketEvent<ReviveRequest>& acMessage) noexce
     CellIdComponent targetCell{};
     glm::vec3 reviverAt{};
     glm::vec3 targetAt{};
-    if (GetPlace(m_world, pReviver, reviverCell, reviverAt) && GetPlace(m_world, pTarget, targetCell, targetAt))
+    if (GetPlayerPlace(m_world, pReviver, reviverCell, reviverAt) && GetPlayerPlace(m_world, pTarget, targetCell, targetAt))
     {
-        check.SamePlace = reviverCell.IsInInteriorCell() ? reviverCell.Cell == targetCell.Cell : reviverCell.WorldSpaceId == targetCell.WorldSpaceId;
+        check.SamePlace = IsSamePlace(reviverCell, targetCell);
         check.Distance = glm::distance(reviverAt, targetAt);
     }
 
@@ -357,7 +343,7 @@ bool ReviveService::NobodyCanCome(Player* apDowned) const noexcept
 {
     CellIdComponent downedCell{};
     glm::vec3 downedAt{};
-    const bool cDownedKnown = GetPlace(m_world, apDowned, downedCell, downedAt);
+    const bool cDownedKnown = GetPlayerPlace(m_world, apDowned, downedCell, downedAt);
 
     std::vector<ReviveRules::Helper> standing;
     for (const Player* pMember : PartyOf(apDowned))
@@ -367,10 +353,10 @@ bool ReviveService::NobodyCanCome(Player* apDowned) const noexcept
         ReviveRules::Helper helper{};
         CellIdComponent memberCell{};
         glm::vec3 memberAt{};
-        if (cDownedKnown && GetPlace(m_world, pMember, memberCell, memberAt))
+        if (cDownedKnown && GetPlayerPlace(m_world, pMember, memberCell, memberAt))
         {
             helper.Known = true;
-            helper.SamePlace = downedCell.IsInInteriorCell() ? downedCell.Cell == memberCell.Cell : downedCell.WorldSpaceId == memberCell.WorldSpaceId;
+            helper.SamePlace = IsSamePlace(downedCell, memberCell);
             helper.Distance = glm::distance(downedAt, memberAt);
         }
         standing.push_back(helper);

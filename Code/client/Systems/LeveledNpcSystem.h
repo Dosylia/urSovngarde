@@ -13,6 +13,10 @@ struct LeveledNpcSystem
     // A resolved actor retains it in ExtraLeveledCreature::originalBase.
     static TESNPC* GetOriginalBase(const Actor* apActor) noexcept;
 
+    // Builds the base the game makes for a leveled NPC: a temporary copy of its original NPC with the pick applied by its template flags.
+    // Returns null when the game builds none.
+    static TESNPC* BuildBase(TESNPC* apOriginalBase, TESNPC* apPick) noexcept;
+
     // Rebuilds the actor's base from its original NPC and the selected template.
     // Also updates the leveled-creature metadata and disposes of the old temporary base.
     // Requires an actor that has finished disabling and has no 3D.

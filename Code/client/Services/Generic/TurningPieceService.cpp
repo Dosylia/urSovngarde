@@ -11,10 +11,12 @@
 #include <ExtraData/ExtraActivateRef.h>
 #include <Forms/TESObjectCELL.h>
 #include <Games/ActorExtension.h>
+#include <Games/Skyrim/VR/VRBodySync.h>
 #include <Misc/ScriptStates.h>
 #include <PlayerCharacter.h>
 
 using std::chrono::steady_clock;
+using TurningPieceRules::IsTurning;
 using TurningPieceRules::Kind;
 
 namespace
@@ -34,17 +36,14 @@ constexpr std::chrono::seconds kNextTurnAfter{1};
 constexpr uint32_t kMostTurns = 6;
 // How many objects a use is followed through, from one to the next that hangs on it; the longest chain of the game's puzzles has four.
 constexpr uint32_t kLongestChain = 8;
-
-/**
- * Check if a piece is one that uses turn round its three positions.
- *
- * @param aKind What kind it is.
- * @return True for a pillar and a ring.
- */
-constexpr bool IsTurning(const Kind aKind) noexcept
-{
-    return aKind == Kind::Pillar || aKind == Kind::Ring;
-}
+// The part of a pillar's and a ring's 3D that a hand turns, in the 3D that Interactive Activators VR brings; the game's own has neither.
+constexpr const char* kPillarInHand = "MyPillar";
+constexpr const char* kRingInHand = "MyWheel";
+// The empty part beside it that the game's own animations still turn; its name tells the ring's size.
+constexpr const char* kLargestRing = "LargeWheel";
+constexpr const char* kOtherRings[]{"MediumWheel", "SmallWheel"};
+// How fast a ring's wheel is turned, in degrees a second; from one position to the next takes about two seconds.
+constexpr float kWheelSpeed = 60.f;
 
 /**
  * An object as a piece: what kind it is and where it stands here.
@@ -218,6 +217,7 @@ std::vector<TurningPieceService::Standing> TurningPieceService::PiecesStandingHe
  */
 void TurningPieceService::OnGameLoaded() noexcept
 {
+    FinishWheels();
     m_pieces.clear();
 }
 
@@ -226,6 +226,7 @@ void TurningPieceService::OnGameLoaded() noexcept
  */
 void TurningPieceService::OnDisconnected(const DisconnectedEvent&) noexcept
 {
+    FinishWheels();
     m_pieces.clear();
     m_lookAtCellAt.reset();
 }
@@ -311,6 +312,8 @@ void TurningPieceService::OnNotifyTurningPiece(const NotifyTurningPiece& acMessa
     piece.TurnsLeft = kMostTurns;
     piece.Heard = true;
     piece.FollowAt.reset();
+    // Its script has turned already or follows soon, but neither shows on a ring that a hand turns.
+    piece.ToShow = piece.ToShow || (!cOwnWord && piece.Kind == Kind::Ring);
 }
 
 /**
@@ -319,6 +322,8 @@ void TurningPieceService::OnNotifyTurningPiece(const NotifyTurningPiece& acMessa
 void TurningPieceService::OnUpdate(const UpdateEvent&) noexcept
 {
     const auto cNow = steady_clock::now();
+    TurnWheels(std::chrono::duration<float>(cNow - m_lastFrameAt).count());
+    m_lastFrameAt = cNow;
     if (cNow < m_nextUpdateAt || !m_transport.IsConnected())
         return;
     m_nextUpdateAt = cNow + kUpdateEvery;
@@ -378,8 +383,11 @@ void TurningPieceService::FindPiecesOfCell() noexcept
     }
     for (const auto& [pObject, cSeen] : found)
     {
-        if (puzzle && TurningPiecePosition::IsValid(cSeen.Position) && AddPiece(pObject->formID, cSeen.PieceKind, cSeen.Position))
-            SendPosition(*pObject, cSeen.Position, cSeen.PieceKind == Kind::Gate ? RequestTurningPiece::Reason::Asked : RequestTurningPiece::Reason::Found);
+        if (!puzzle || !TurningPiecePosition::IsValid(cSeen.Position) || !AddPiece(pObject->formID, cSeen.PieceKind, cSeen.Position))
+            continue;
+        SendPosition(*pObject, cSeen.Position, cSeen.PieceKind == Kind::Gate ? RequestTurningPiece::Reason::Asked : RequestTurningPiece::Reason::Found);
+        // As its door loads, that mod can leave a ring's wheel between two symbols (ShowWhereItStands).
+        m_pieces.find(pObject->formID).value().ToShow = cSeen.PieceKind == Kind::Ring;
     }
 }
 
@@ -395,9 +403,15 @@ void TurningPieceService::Settle(TESObjectREFR& aObject, Piece& aPiece, const ui
     const auto cNow = steady_clock::now();
     aPiece.SeenAt(aHere);
     if (aHere == TurningPieceRules::kMoving)
+    {
+        PutBackIfLeftBetween(aObject, aPiece);
         return;
+    }
+    aPiece.MovingSince.reset();
     if (aHere == aPiece.Shared)
     {
+        if (aPiece.ToShow)
+            ShowWhereItStands(aObject, aPiece);
         aPiece.Heard = false;
         aPiece.FollowAt.reset();
         aPiece.TurnsLeft = kMostTurns;
@@ -430,6 +444,102 @@ void TurningPieceService::Settle(TESObjectREFR& aObject, Piece& aPiece, const ui
         SendPosition(aObject, aPiece.Shared, RequestTurningPiece::Reason::Forgotten);
         aPiece.Shared = TurningPieceRules::kNoPiece;
     }
+}
+
+/**
+ * Make a pillar or ring that a hand turns (Interactive Activators VR) look as its script stands now.
+ * That mod keeps a ring's own animations from its wheel, so without this only the player who turned a ring would see it turn.
+ * Only once the script stands there: a wheel that comes to stand on another symbol than its script is a turn by this player to that mod, and it uses the ring.
+ *
+ * @param aObject The pillar or ring.
+ * @param aPiece What is known of it.
+ */
+void TurningPieceService::ShowWhereItStands(TESObjectREFR& aObject, Piece& aPiece) noexcept
+{
+    aPiece.ToShow = false;
+    if (aPiece.Kind == Kind::Pillar)
+    {
+        constexpr const char* cTurns[]{"Trigger01", "Trigger02", "Trigger03"};
+        // That mod turns a pillar itself on this event.
+        BSFixedString event(cTurns[aPiece.LastStood - 1]);
+        if (aObject.FindPart(kPillarInHand))
+            aObject.SendAnimationEvent(&event);
+        return;
+    }
+
+    const auto cAngle = VRBodySync::PartAngle(aObject.FindPart(kRingInHand));
+    if (!cAngle)
+        return;
+    NiAVObject* const pLargest = aObject.FindPart(kLargestRing);
+    aPiece.Wheel = Piece::WheelTurn{*cAngle, TurningPieceRules::RingAngle(aPiece.LastStood, pLargest != nullptr)};
+    // For 20 seconds after its door loads, that mod turns the wheel by the speed the empty part was put in place with, which that part keeps.
+    // Turned to where it is, it has none.
+    NiAVObject* pEmpty = pLargest;
+    for (const char* pName : kOtherRings)
+        pEmpty = pEmpty ? pEmpty : aObject.FindPart(pName);
+    if (const auto cEmptyAngle = VRBodySync::PartAngle(pEmpty))
+        VRBodySync::TurnPart(pEmpty, *cEmptyAngle);
+    spdlog::info("TurningPiece: ring {:X} stands at {}; its wheel is turned there, from {:.0f} to {:.0f} degrees", aObject.formID, aPiece.LastStood, aPiece.Wheel->Angle, aPiece.Wheel->To);
+}
+
+/**
+ * Every frame, turn the wheels of the rings that ShowWhereItStands started a little further.
+ *
+ * @param aSeconds How long the last frame took.
+ */
+void TurningPieceService::TurnWheels(const float aSeconds) noexcept
+{
+    for (auto it = m_pieces.begin(); it != m_pieces.end(); ++it)
+    {
+        auto& wheel = it.value().Wheel;
+        if (!wheel)
+            continue;
+        // A long frame turns it no further than a slow one.
+        wheel->Angle = TurningPieceRules::TurnTowards(wheel->Angle, wheel->To, kWheelSpeed * std::min(aSeconds, 0.1f));
+        TESObjectREFR* pRing = Cast<TESObjectREFR>(TESForm::GetById(it->first));
+        const bool cTurned = pRing && VRBodySync::TurnPart(pRing->FindPart(kRingInHand), wheel->Angle);
+        // One that could not be turned now is tried again, so it never stays between two symbols.
+        if (cTurned && wheel->Angle == wheel->To)
+            wheel.reset();
+    }
+}
+
+/**
+ * Put each wheel that TurnWheels still turns straight to where its ring's script stands.
+ * Interactive Activators VR takes a ring whose wheel stops between two symbols for one being turned, and then no other game turns it any more.
+ */
+void TurningPieceService::FinishWheels() const noexcept
+{
+    for (const auto& [cFormId, cPiece] : m_pieces)
+    {
+        TESObjectREFR* pRing = cPiece.Wheel ? Cast<TESObjectREFR>(TESForm::GetById(cFormId)) : nullptr;
+        const uint8_t cHere = Look(pRing).Position;
+        if (TurningPiecePosition::IsValid(cHere))
+            VRBodySync::TurnPart(pRing->FindPart(kRingInHand), TurningPieceRules::RingAngle(cHere, pRing->FindPart(kLargestRing) != nullptr));
+    }
+}
+
+/**
+ * Put a pillar or ring that was left between two positions here back to the one it last stood in, once the other games have it elsewhere.
+ * What its script counts as solved is still for that position, so it follows the other games from there.
+ *
+ * @param aObject The piece, seen moving now.
+ * @param aPiece What is known of it.
+ */
+void TurningPieceService::PutBackIfLeftBetween(TESObjectREFR& aObject, Piece& aPiece) const noexcept
+{
+    const auto cNow = steady_clock::now();
+    if (!aPiece.MovingSince)
+        aPiece.MovingSince = cNow;
+    const auto cMovingFor = std::chrono::duration_cast<std::chrono::milliseconds>(cNow - *aPiece.MovingSince);
+    if (!TurningPieceRules::IsLeftBetween(aPiece.Kind, aPiece.LastStood, aPiece.Heard, cMovingFor))
+        return;
+
+    aPiece.MovingSince.reset();
+    ScriptStates::Change(&aObject, TurningPieceRules::kMovingState, TurningPieceRules::StateOf(aPiece.LastStood));
+    // One that is to stay there is not turned by its script any more.
+    aPiece.ToShow = aPiece.ToShow || aPiece.LastStood == aPiece.Shared;
+    spdlog::info("TurningPiece: {:X} was left between two positions here; back to {}, and at {} in the other games", aObject.formID, aPiece.LastStood, aPiece.Shared);
 }
 
 /**

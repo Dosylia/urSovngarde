@@ -73,6 +73,18 @@ private:
         std::optional<TimePoint> UsedAt{}; // when the use of this game's own actor reaches it (Facts::SinceUse), until that was told
         std::optional<TimePoint> FollowAt{}; // when it is moved next, while it stands elsewhere here
         uint8_t Here{}; // where it was last seen here
+        uint8_t LastStood{}; // the last position it was seen standing in here
+        std::optional<TimePoint> MovingSince{}; // since when it is seen moving here
+        bool ToShow{}; // it is yet to be shown where it stands (ShowWhereItStands), once its script stands there
+        /**
+         * A ring's wheel on its way to a position.
+         */
+        struct WheelTurn
+        {
+            float Angle{}; // how far it is turned now, in degrees
+            float To{};    // how far it is turned at that position
+        };
+        std::optional<WheelTurn> Wheel{}; // while TurnWheels turns it
 
         /**
          * Take in where it is seen now: it moved when it is moving, or stands elsewhere than when last seen, as a pillar turns quicker than it is looked at.
@@ -83,6 +95,8 @@ private:
         {
             Moved = Moved || aHere == TurningPieceRules::kMoving || aHere != Here;
             Here = aHere;
+            if (TurningPiecePosition::IsValid(aHere))
+                LastStood = aHere;
         }
     };
 
@@ -136,6 +150,34 @@ private:
      */
     void Settle(TESObjectREFR& aObject, Piece& aPiece, uint8_t aHere) noexcept;
     /**
+     * Make a pillar or ring that a hand turns (Interactive Activators VR) look as its script stands now.
+     * That mod keeps a ring's own animations from its wheel, so without this only the player who turned a ring would see it turn.
+     * Only once the script stands there: a wheel that comes to stand on another symbol than its script is a turn by this player to that mod, and it uses the ring.
+     *
+     * @param aObject The pillar or ring.
+     * @param aPiece What is known of it.
+     */
+    static void ShowWhereItStands(TESObjectREFR& aObject, Piece& aPiece) noexcept;
+    /**
+     * Every frame, turn the wheels of the rings that ShowWhereItStands started a little further.
+     *
+     * @param aSeconds How long the last frame took.
+     */
+    void TurnWheels(float aSeconds) noexcept;
+    /**
+     * Put each wheel that TurnWheels still turns straight to where its ring's script stands.
+     * Interactive Activators VR takes a ring whose wheel stops between two symbols for one being turned, and then no other game turns it any more.
+     */
+    void FinishWheels() const noexcept;
+    /**
+     * Put a pillar or ring that was left between two positions here back to the one it last stood in, once the other games have it elsewhere.
+     * What its script counts as solved is still for that position, so it follows the other games from there.
+     *
+     * @param aObject The piece, seen moving now.
+     * @param aPiece What is known of it.
+     */
+    void PutBackIfLeftBetween(TESObjectREFR& aObject, Piece& aPiece) const noexcept;
+    /**
      * Tell where a piece stands for everyone from now on, as this game decided it.
      *
      * @param acObject The piece.
@@ -178,6 +220,7 @@ private:
     // When the cell this player is in is looked at next; unset until one is entered.
     std::optional<TimePoint> m_lookAtCellAt;
     TimePoint m_nextUpdateAt{};
+    TimePoint m_lastFrameAt{};
     // When the next pillar or ring may be turned to follow the other games, one at a time.
     TimePoint m_nextTurnAt{};
 

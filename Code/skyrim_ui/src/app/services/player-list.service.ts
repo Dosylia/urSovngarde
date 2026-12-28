@@ -9,6 +9,9 @@ import { UiRepository } from '../store/ui.repository';
 import { ClientService } from './client.service';
 import { PopupNotificationService } from './popup-notification.service';
 
+/** How long the server keeps a party invite before dropping it (PartyService::OnPartyInvite on the server). */
+const cPartyInviteLifetimeMs = 60_000;
+
 @Injectable({
   providedIn: 'root',
 })
@@ -24,6 +27,9 @@ export class PlayerListService implements OnDestroy {
   private partyInviteReceivedSubscription: Subscription;
 
   private isConnect = false;
+
+  /** One timer per invited player id, firing when the server drops that invite. */
+  private inviteExpiryTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly clientService: ClientService,
@@ -101,11 +107,11 @@ export class PlayerListService implements OnDestroy {
   private onMemberKicked() {
     this.memberKickedSubscription =
       this.clientService.memberKickedChange.subscribe((playerId: number) => {
-        const playerList = this.getPlayerList();
-        const players = playerList.players.find(
-          player => player.id !== playerId,
-        );
-        players.hasBeenInvited = false;
+        const kickedPlayer = this.getPlayerById(playerId);
+        if (kickedPlayer) {
+          kickedPlayer.hasBeenInvited = false;
+          this.updatePlayerList();
+        }
       });
   }
 
@@ -177,6 +183,26 @@ export class PlayerListService implements OnDestroy {
       this.updatePlayerList();
 
       this.clientService.createPartyInvite(inviteeId);
+      this.restartInviteExpiry(inviteeId);
+    }
+  }
+
+  /** Re-enables the invitee's Invite button once the server has dropped the invite, so a declined or missed invite can be sent again. */
+  private restartInviteExpiry(inviteeId: number) {
+    clearTimeout(this.inviteExpiryTimers.get(inviteeId));
+    this.inviteExpiryTimers.set(
+      inviteeId,
+      setTimeout(() => this.endInvite(inviteeId), cPartyInviteLifetimeMs),
+    );
+  }
+
+  /** Marks the invitee as no longer invited, if they are still on the server. */
+  private endInvite(inviteeId: number) {
+    this.inviteExpiryTimers.delete(inviteeId);
+    const invitee = this.getPlayerById(inviteeId);
+    if (invitee) {
+      invitee.hasBeenInvited = false;
+      this.updatePlayerList();
     }
   }
 

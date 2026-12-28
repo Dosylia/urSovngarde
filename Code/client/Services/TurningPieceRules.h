@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -31,6 +32,9 @@ enum class Kind : uint8_t
 constexpr uint8_t kNoPiece = 0;
 constexpr uint8_t kMoving = 0xFF;
 
+/** The state a piece's script is in while it moves. */
+constexpr const char* kMovingState = "busy";
+
 /** The two positions of a lock and of a gate. */
 constexpr uint8_t kShut = 1;
 constexpr uint8_t kOpened = 2;
@@ -42,6 +46,8 @@ constexpr std::chrono::milliseconds kGateMovesWithin{4000};
 constexpr std::chrono::milliseconds kPieceMovesWithin{1500};
 /** A piece still not at rest somewhere new this long after a use was not moved by it. */
 constexpr std::chrono::milliseconds kUseOver{15000};
+/** No turn takes this long: a pillar or ring that still moves then was left between two positions. */
+constexpr std::chrono::milliseconds kTurnOver{10000};
 
 /** What a game does about a piece. */
 enum class Step : uint8_t
@@ -116,7 +122,7 @@ struct Facts
     const std::string state = LowerCase(aState);
     if (aKind == Kind::None)
         return kNoPiece;
-    if (state == "busy")
+    if (state == kMovingState)
         return kMoving;
     if (aKind == Kind::ClawLock)
         return state == "done" ? kOpened : kShut;
@@ -124,6 +130,73 @@ struct Facts
         return kNoPiece;
     const uint8_t cNumber = static_cast<uint8_t>(state.back() - '0');
     return TurningPiecePosition::IsValid(cNumber) ? cNumber : kNoPiece;
+}
+
+/**
+ * Name the state a pillar's or a ring's script is in while it stands in a position, as Read reads it.
+ *
+ * @param aPosition The position, 1 to 3.
+ * @return The state's name.
+ */
+[[nodiscard]] constexpr const char* StateOf(const uint8_t aPosition) noexcept
+{
+    constexpr const char* cStates[]{"position01", "position02", "position03"};
+    return cStates[aPosition - 1];
+}
+
+/**
+ * Tell how far a ring is turned when it shows a position's symbol, as its animations turn it.
+ *
+ * @param aPosition The position, 1 to 3.
+ * @param aLargest Whether it is the outermost ring, whose symbols are spaced a little wider.
+ * @return The angle in degrees.
+ */
+[[nodiscard]] constexpr float RingAngle(const uint8_t aPosition, const bool aLargest) noexcept
+{
+    constexpr float cLargest[]{0.f, 119.f, 242.f};
+    constexpr float cOthers[]{0.f, 112.f, 235.f};
+    return (aLargest ? cLargest : cOthers)[aPosition - 1];
+}
+
+/**
+ * Turn a step towards an angle, by the shorter way round.
+ *
+ * @param aFrom The angle now, in degrees.
+ * @param aTo The angle to turn to.
+ * @param aMost How far it turns at most.
+ * @return The next angle: the one it turns to once that is near enough.
+ */
+[[nodiscard]] inline float TurnTowards(const float aFrom, const float aTo, const float aMost) noexcept
+{
+    const float cLeft = std::remainder(aTo - aFrom, 360.f);
+    return std::abs(cLeft) <= aMost ? aTo : aFrom + std::copysign(aMost, cLeft);
+}
+
+/**
+ * Check if a piece is one that uses turn round its three positions.
+ *
+ * @param aKind What kind it is.
+ * @return True for a pillar and a ring.
+ */
+[[nodiscard]] constexpr bool IsTurning(const Kind aKind) noexcept
+{
+    return aKind == Kind::Pillar || aKind == Kind::Ring;
+}
+
+/**
+ * Check if a pillar or ring was left between two positions, and is to go back to the last one so that it can follow the other games.
+ * With Interactive Activators VR a hand turns these, and can let go of one anywhere; its script then stays busy and takes no use.
+ * Until another game says where it stands it is left alone, as the player here may still be turning it.
+ *
+ * @param aKind What kind it is.
+ * @param aLastStood The position it last stood in here; none when it was not seen in one.
+ * @param aHeard Whether the other games said where it stands, and it has not stood there here since.
+ * @param aMovingFor How long it has been moving.
+ * @return True when it is to go back.
+ */
+[[nodiscard]] constexpr bool IsLeftBetween(const Kind aKind, const uint8_t aLastStood, const bool aHeard, const std::chrono::milliseconds aMovingFor) noexcept
+{
+    return IsTurning(aKind) && TurningPiecePosition::IsValid(aLastStood) && aHeard && aMovingFor >= kTurnOver;
 }
 
 /**

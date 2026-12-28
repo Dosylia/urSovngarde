@@ -19,6 +19,7 @@ import { fadeInOutActiveAnimation } from '../../animations/fade-in-out-active.an
 import { PlayerManagerTab } from '../../models/player-manager-tab.enum';
 import { View } from '../../models/view.enum';
 import { ClientService } from '../../services/client.service';
+import { CurseGiftService } from '../../services/curse-gift.service';
 import { DestroyService } from '../../services/destroy.service';
 import { ErrorService } from '../../services/error.service';
 import { GroupService } from '../../services/group.service';
@@ -147,6 +148,7 @@ export class RootComponent implements OnInit {
     private readonly voiceService: VoiceService, // sends the voice settings to the game from the start
     private readonly joinService: JoinService,
     private readonly tradeService: TradeService,
+    private readonly curseGiftService: CurseGiftService, // keeps the asks and what each player can pass on from the start, before the player list first opens
   ) {
     this.translocoService.setActiveLang(
       this.settingService.settings.language.getValue(),

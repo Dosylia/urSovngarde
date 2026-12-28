@@ -469,12 +469,9 @@ std::string HeldName(const void* apNode) noexcept
 
 void* FindByName(void* apRoot, const std::string& acName) noexcept
 {
-    using TGetObjectByName = void*(void*, const char* const*, char);
-    POINTER_SKYRIMSE(TGetObjectByName, GetObjectByName, 76207, 76207);
     if (!apRoot || acName.empty())
         return nullptr;
-    const BSFixedString cName(acName.c_str());
-    return GetObjectByName(apRoot, &cName.data, 1);
+    return static_cast<NiAVObject*>(apRoot)->FindByName(BSFixedString(acName.c_str()));
 }
 
 /**
@@ -792,9 +789,6 @@ std::string ClassOf(const void* apVTable) noexcept
  */
 void HookFromALoadedActor(const BSFixedString& acName) noexcept
 {
-    using TGetObjectByName = void*(void*, const char* const*, char);
-    POINTER_SKYRIMSE(TGetObjectByName, GetObjectByName, 76207, 76207);
-
     ProcessLists* pProcessLists = ProcessLists::Get();
     if (!pProcessLists)
         return;
@@ -802,7 +796,7 @@ void HookFromALoadedActor(const BSFixedString& acName) noexcept
     {
         TESObjectREFR* pRefr = TESObjectREFR::GetByHandle(pProcessLists->highActorHandleArray[i]);
         NiNode* pRoot = pRefr ? pRefr->GetNiNode() : nullptr;
-        void* pBone = pRoot ? GetObjectByName(pRoot, &acName.data, 1) : nullptr;
+        void* pBone = pRoot ? pRoot->FindByName(acName) : nullptr;
         void** pVTable = nullptr;
         if (!pBone || !GuardedRead::Value(pBone, pVTable) || !pVTable)
             continue;

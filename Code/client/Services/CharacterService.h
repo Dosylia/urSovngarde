@@ -219,6 +219,10 @@ private:
 
     void RequestServerAssignment(entt::entity aEntity) const noexcept;
     void RunNotAnnounced() const noexcept;
+    //! Remember this game's own temporary actors with a server character as the connection ends, to take them back after the next connect.
+    void RememberOwnActorsAtDisconnect() const noexcept;
+    //! Announce this game's own actors whose characters the server has not sent back since the connect.
+    void RunHandedAwayAfterConnect() const noexcept;
     /**
      * Release a tracked actor's server character: handed on to another player, or as deleted when this game did away with it.
      *

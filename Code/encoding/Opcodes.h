@@ -87,6 +87,8 @@ enum ClientOpcode : unsigned char
     kRequestSetOwnInventory,
     kRequestAuditReport,
     kRequestTurningPiece,
+    kCurseGiftRequest,
+    kCursesToGiveRequest,
     kClientOpcodeMax
 };
 
@@ -171,5 +173,7 @@ enum ServerOpcode : unsigned char
     kNotifySceneActionDone,
     kNotifyAuditAsk,
     kNotifyTurningPiece,
+    kNotifyCurseGift,
+    kNotifyCursesToGive,
     kServerOpcodeMax
 };

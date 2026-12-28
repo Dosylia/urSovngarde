@@ -21,9 +21,6 @@
 
 __declspec(noinline) NiTriBasedGeom* GetHeadTriBasedGeom(Actor* apActor, uint32_t aPartType)
 {
-    using TGetObjectByName = NiAVObject*(BSFaceGenNiNode*, const char**, char);
-    POINTER_SKYRIMSE(TGetObjectByName, GetObjectByName, 76207, 76207);
-
     BSFaceGenNiNode* pFaceNode = apActor->GetFaceGenNiNode();
     TESNPC* pActorBase = Cast<TESNPC>(apActor->baseForm);
 
@@ -33,7 +30,7 @@ __declspec(noinline) NiTriBasedGeom* GetHeadTriBasedGeom(Actor* apActor, uint32_
 
         if (pFacePart)
         {
-            NiAVObject* pHeadNode = GetObjectByName(pFaceNode, &pFacePart->name.data, 1);
+            NiAVObject* pHeadNode = pFaceNode->FindByName(pFacePart->name);
 
             if (pHeadNode)
             {

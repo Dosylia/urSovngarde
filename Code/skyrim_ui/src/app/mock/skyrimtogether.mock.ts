@@ -84,6 +84,8 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
           this.emit('triggerError', JSON.stringify(error));
         } else {
           this.emit('setLocalPlayerId', (this.localPlayerId = nextPlayerId++));
+          // A player with no curse may take a vampire's bite or a werewolf's blood (bits 0 and 2).
+          this.emit('cursesToTake', 0b101);
         }
         for (const player of playerStore.query(getAllEntities())) {
           this.emit(
@@ -94,6 +96,8 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
             player.cellName,
           );
           this.emit('setPlayer3dLoaded', player.id, player.health);
+          // Every other player can pass on every curse, so the rows show the asks this player may make.
+          this.emit('cursesToGive', player.id, 0b111);
         }
       }, host === 't-slow' ? 8000 : 250);
     }
@@ -242,6 +246,16 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
 
   createPartyInvite(playerId: number): void {
     playerStore.update(updateEntities(playerId, { invited: true }));
+  }
+
+  /** Shows the ask as if the other player had asked this one, so the row's answer buttons can be seen. */
+  askCurseGift(giverId: number, kind: number): void {
+    this.emit('curseGiftAsked', giverId, kind);
+  }
+
+  /** Takes the ask away, as the game does once it is answered. */
+  answerCurseGift(askerId: number, kind: number, accept: boolean): void {
+    this.emit('curseGiftEnded', askerId);
   }
 
   acceptPartyInvite(inviterId: number): void {

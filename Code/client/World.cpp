@@ -40,6 +40,7 @@
 #include <Services/VoiceService.h>
 #include <Services/PlayerMarkerService.h>
 #include <Services/ReviveService.h>
+#include <Services/CurseGiftService.h>
 #include <Services/SleepVoteService.h>
 
 #include <Events/PreUpdateEvent.h>
@@ -83,6 +84,7 @@ World::World()
     ctx().emplace<VoiceService>(*this, m_dispatcher);
     ctx().emplace<PlayerMarkerService>(*this, m_dispatcher);
     ctx().emplace<ReviveService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<CurseGiftService>(*this, m_dispatcher, m_transport);
     ctx().emplace<SleepVoteService>(m_dispatcher, m_transport, ctx().at<CalendarService>());
     ctx().emplace<VRConnectService>(*this, m_dispatcher, m_transport);
     ctx().emplace<LauncherLinkService>(*this, m_dispatcher);

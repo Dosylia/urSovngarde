@@ -1,0 +1,46 @@
+# A creature this game made, given to the other player while this game was offline, and the game going back in.
+#
+#   python Tools\VR\live-check.py live-temp-rejoin
+#   python Tools\VR\live-check.py --expect-fail live-temp-rejoin     on a build without the fix: must be RED
+#
+# In play a player's game made an NPC, went offline, and the server gave the NPC to the other player.
+# Back online, the game announced its own NPC again as a new character and was sent the other player's as a copy.
+# Each game then had two of it, one the other game's copy.
+#
+#   1. the game spawns a creature of its own and announces it;
+#   2. the game goes offline (F6); this bot stays and is given the creature;
+#   3. the game goes back in: its own creature must become the bot's again, not a second character.
+#
+# live-copy-abandon covers the same creature given away while the game stays online; live-temp-reconnect covers a server restart.
+log live temp rejoin
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+
+# Keep what the server hands over, and do not follow the player.
+ownership accept
+stay
+
+# Combat AI is off for the whole run (live-check.py sees to it), so the Seeker stands there.
+log -- 1. a creature the game spawns itself, next to the player
+log DO console player.placeatme 0201EEC9 1
+wait 10
+
+log -- 2. the game goes offline; this bot is given the creature
+log DO f6
+waitfor owned >= 1 60
+wait 5
+log REQUIRE bot logged Actor \w+ is now player \d+'s at epoch
+
+log -- 3. the game goes back in
+log DO logmark
+log DO f6
+wait 12
+log CHECK game alive
+# Its own Seeker is the bot's character again, and is not announced as a new one.
+log CHECK logged HandedAway: server character \w+ is this game's own actor \w+ come back
+log CHECK absent Entity: local actor FF[0-9A-F]+ has server id
+log done
+stop
