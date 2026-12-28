@@ -2557,6 +2557,24 @@ private:
     BSReadWriteLock* m_pWorldLock = nullptr; // the bhkWorld's lock this holds, or null
 };
 
+/**
+ * Put a physics body somewhere, awake and with no speed.
+ * The caller holds its world's lock and has checked that HavokCalls::SetPositionAndRotation is there.
+ * Havok reads both arrays as vectors with aligned loads (movaps), so they must be 16-byte aligned.
+ *
+ * @param apBody The body, in a world.
+ * @param apPosition Where to, four floats in Havok units.
+ * @param apRotation How it is turned there, a quaternion.
+ */
+void PlaceAtRest(uint8_t* apBody, const float* apPosition, const float* apRotation) noexcept
+{
+    HavokCalls::SetPositionAndRotation()(apBody, apPosition, apRotation);
+    std::memset(apBody + kAngularVelocityOffset - 0x10, 0, 16); // linear velocity
+    std::memset(apBody + kAngularVelocityOffset, 0, 16);
+    if (HavokCalls::TActivate* pActivate = HavokCalls::Activate())
+        pActivate(apBody);
+}
+
 // Where the body must be for the weapon to sit where it is drawn, in Havok units.
 // That is the node's world transform, times the body's own offset for a bhkRigidBodyT (as in HIGGS's GetRigidBodyTLocalTransform).
 void WeaponBodyTarget(const WeaponBody& acBody, const float aHavokScale, float* apPosition, float* apRotation) noexcept
@@ -6328,11 +6346,9 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
         return false;
     placed.NextAt = cNow + std::chrono::milliseconds(500);
 
-    HavokCalls::TSetPositionAndRotation* pSetPositionAndRotation = HavokCalls::SetPositionAndRotation();
-    HavokCalls::TActivate* pActivate = HavokCalls::Activate();
     const float cScale = HavokCalls::WorldScale();
     void* pRoot = apActor->GetNiNode();
-    if (!(cScale > 0.f) || !pRoot || !pSetPositionAndRotation)
+    if (!(cScale > 0.f) || !pRoot || !HavokCalls::SetPositionAndRotation())
         return false;
 
     // The ragdoll's bodies: a live tree, so only null checks, no IsReadable (it costs milliseconds per call here).
@@ -6453,15 +6469,10 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
         if (At<void*>(pBody, kHkWorldOffset) != pHkpWorld)
             continue;
         const float* pAt = reinterpret_cast<const float*>(pBody + kBodyTranslationOffset);
-        // Havok reads them as vectors with aligned loads (movaps), so both arrays are 16-byte aligned.
         alignas(16) const float position[4] = {pAt[0] + cHavokOffset.x, pAt[1] + cHavokOffset.y, pAt[2] + cHavokOffset.z, 0.f};
         alignas(16) float rotation[4];
         std::memcpy(rotation, pBody + kBodyQuaternionOffset, sizeof(rotation));
-        pSetPositionAndRotation(pBody, position, rotation);
-        std::memset(pBody + kAngularVelocityOffset - 0x10, 0, 16); // linear velocity
-        std::memset(pBody + kAngularVelocityOffset, 0, 16);
-        if (pActivate)
-            pActivate(pBody);
+        PlaceAtRest(pBody, position, rotation);
         ++moved;
     }
     placed.ApartBeforeMove = cApart;
@@ -6474,6 +6485,50 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept
                  apActor->formID, cApart, moved, cRagdollRoot, acWanted,
                  apActor->parentCell ? apActor->parentCell->formID : 0, apActor->parentCell && apActor->parentCell->IsAttached());
     return moved > 0;
+}
+
+/**
+ * Read how far a part of an object's 3D is turned about its own x axis against the part it hangs on, as a claw door's ring turns.
+ *
+ * @param apPart The part, of a loaded object.
+ * @return The angle in degrees, -180 to 180; none when it hangs on nothing.
+ */
+std::optional<float> PartAngle(NiAVObject* apPart) noexcept
+{
+    void* pParent = apPart ? At<void*>(apPart, kParentOffset) : nullptr;
+    if (!pParent)
+        return std::nullopt;
+    const glm::mat3 cLocal = glm::transpose(ToGlm(At<NiTransform>(pParent, kWorldOffset).rotate)) * ToGlm(At<NiTransform>(apPart, kWorldOffset).rotate);
+    return glm::degrees(std::atan2(cLocal[1][2], cLocal[1][1]));
+}
+
+/**
+ * Turn a part of an object's 3D to an angle as PartAngle reads it, by turning its physics body where it is, with no speed left.
+ * A part that hangs on nothing but its joint is drawn where its body is, so it is seen turned too.
+ *
+ * @param apPart The part, of a loaded object.
+ * @param aAngle The angle in degrees.
+ * @return False when it has no body in a Havok world, or this game's Havok functions were not found.
+ */
+bool TurnPart(NiAVObject* apPart, const float aAngle) noexcept
+{
+    void* pParent = apPart ? At<void*>(apPart, kParentOffset) : nullptr;
+    uint8_t* pBody = HavokBodyOfLive(apPart);
+    void* pHkpWorld = pBody ? At<void*>(pBody, kHkWorldOffset) : nullptr;
+    if (!HavokCalls::SetPositionAndRotation() || !HavokCalls::Activate() || !pParent || !pHkpWorld)
+        return false;
+
+    const glm::mat3 cParentTurn = ToGlm(At<NiTransform>(pParent, kWorldOffset).rotate);
+    const glm::quat cTurn = glm::normalize(glm::quat_cast(cParentTurn) * glm::angleAxis(glm::radians(aAngle), glm::vec3{1.f, 0.f, 0.f}));
+    WorldWriteLock lock(BhkWorldOf(pHkpWorld));
+    // Still in that world now that it is locked.
+    if (!lock.Held() || At<void*>(pBody, kHkWorldOffset) != pHkpWorld)
+        return false;
+    alignas(16) float position[4];
+    std::memcpy(position, pBody + kBodyTranslationOffset, sizeof(position));
+    alignas(16) const float rotation[4] = {cTurn.x, cTurn.y, cTurn.z, cTurn.w};
+    PlaceAtRest(pBody, position, rotation);
+    return true;
 }
 
 // The VR nodes (bow aim, arrow snap and hold) hang below PlayerWorldNode, found up from the headset node.

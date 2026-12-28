@@ -32,6 +32,29 @@ struct StateReader final : BSScript::IScriptVisitor
 };
 
 /**
+ * Puts each script that is in one state into another.
+ */
+struct StateChanger final : BSScript::IScriptVisitor
+{
+    StateChanger(const char* acpFrom, const char* acpTo)
+        : pFrom(acpFrom)
+        , pTo(acpTo)
+    {
+    }
+
+    uint32_t Visit(BSScript::Object* apScript, bool) override
+    {
+        const char* pState = apScript ? apScript->currentState.AsAscii() : nullptr;
+        if (pState && _stricmp(pState, pFrom) == 0)
+            apScript->currentState.Set(pTo);
+        return kContinue;
+    }
+
+    const char* pFrom;
+    const char* pTo;
+};
+
+/**
  * The values of a call to a function that takes none.
  */
 struct NoArguments final : BSScript::IFunctionArguments
@@ -70,5 +93,21 @@ void Run(const TESObjectREFR* apObject, const char* acpFunction) noexcept
         return;
     NoArguments nothing;
     GameVM::Get()->virtualMachine->SendEvent(pPolicy->GetHandleForObject(kReferenceType, apObject), BSFixedString(acpFunction), &nothing);
+}
+
+/**
+ * Put the scripts on an object that are in one state into another; the events of leaving and entering a state are not run.
+ *
+ * @param apObject The object; its cell must be loaded.
+ * @param acpFrom The state's name, in any case; scripts in another state are left alone.
+ * @param acpTo The name of the state they are put into.
+ */
+void Change(const TESObjectREFR* apObject, const char* acpFrom, const char* acpTo) noexcept
+{
+    auto* pPolicy = BSScript::IObjectHandlePolicy::Get();
+    if (!apObject || !pPolicy)
+        return;
+    StateChanger changer(acpFrom, acpTo);
+    GameVM::Get()->virtualMachine->ForEachBoundObject(pPolicy->GetHandleForObject(kReferenceType, apObject), &changer);
 }
 } // namespace ScriptStates

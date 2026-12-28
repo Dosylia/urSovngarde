@@ -14,6 +14,14 @@ struct NiAVObject : NiObjectNET
     virtual void sub_29();
     virtual NiAVObject* GetByName(BSFixedString& aName);
 
+    /**
+     * Find the part of this name in the 3D below this node, this node included, as the game looks a part up.
+     *
+     * @param acName The part's name.
+     * @return The part; null when there is none.
+     */
+    [[nodiscard]] NiAVObject* FindByName(const BSFixedString& acName) noexcept;
+
     uint8_t pad30[0x110 - 0x30];
 };
 

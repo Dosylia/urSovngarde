@@ -1952,6 +1952,18 @@ bool TESObjectREFR::SendAnimationEvent(BSFixedString* apEventName) noexcept
     return animationGraphHolder.SendAnimationEvent(apEventName);
 }
 
+/**
+ * Find a part of this object's 3D by its name.
+ *
+ * @param acpName The part's name.
+ * @return The part; null when there is none, or its 3D is not loaded.
+ */
+NiAVObject* TESObjectREFR::FindPart(const char* acpName) noexcept
+{
+    NiNode* p3D = GetNiNode();
+    return p3D ? p3D->FindByName(BSFixedString(acpName)) : nullptr;
+}
+
 bool TP_MAKE_THISCALL(HookPlayAnimation, void, uint32_t auiStackID, TESObjectREFR* apSelf, BSFixedString* apEventName)
 {
     spdlog::debug("EventName: {}", apEventName->AsAscii());

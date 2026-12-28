@@ -3,8 +3,10 @@
 #include <Structs/VRPose.h>
 
 #include <chrono>
+#include <optional>
 
 struct Actor;
+struct NiAVObject;
 struct PlayerCharacter;
 
 //! Syncs the pose of VR players: spine, head, arms and hands always.
@@ -65,6 +67,22 @@ bool PlaceCorpse(Actor* apActor, const glm::vec3& acWanted) noexcept;
  * @param aFormId The copy.
  */
 void ForgetCorpse(uint32_t aFormId) noexcept;
+/**
+ * Read how far a part of an object's 3D is turned about its own x axis against the part it hangs on, as a claw door's ring turns.
+ *
+ * @param apPart The part, of a loaded object.
+ * @return The angle in degrees, -180 to 180; none when it hangs on nothing.
+ */
+std::optional<float> PartAngle(NiAVObject* apPart) noexcept;
+/**
+ * Turn a part of an object's 3D to an angle as PartAngle reads it, by turning its physics body where it is, with no speed left.
+ * A part that hangs on nothing but its joint is drawn where its body is, so it is seen turned too.
+ *
+ * @param apPart The part, of a loaded object.
+ * @param aAngle The angle in degrees.
+ * @return False when it has no body in a Havok world, or this game's Havok functions were not found.
+ */
+bool TurnPart(NiAVObject* apPart, float aAngle) noexcept;
 //! Measurement: the heading sent for this player against the headset's yaw and the VRIK body's facing (from the thighs).
 //! Sampled ten times a second, one `HeadingDiag:` line every 30 s.
 void NoteHeading(PlayerCharacter* apPlayer) noexcept;

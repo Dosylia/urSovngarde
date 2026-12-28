@@ -38,6 +38,11 @@ public:
      */
     [[nodiscard]] bool IsShared(uint32_t aFormId) const noexcept { return m_idByRef.contains(aFormId); }
 
+    /**
+     * A save was loaded: its objects lie where that save has them, so the ones watched before are forgotten.
+     */
+    void OnGameLoaded() noexcept;
+
 private:
     void OnConnected(const ConnectedEvent&) noexcept;
     void OnDisconnected(const DisconnectedEvent&) noexcept;
@@ -49,6 +54,10 @@ private:
     void OnNotifyDroppedItemMove(const NotifyDroppedItemMove&) noexcept;
     void OnNotifyWorldObjectMove(const NotifyWorldObjectMove&) noexcept;
     void UpdateWorldObjects(std::chrono::steady_clock::time_point aNow) noexcept;
+    /**
+     * Forget every placed object watched here, and let go of those held for the other players.
+     */
+    void ForgetWorldObjects() noexcept;
     void OnUpdate(const UpdateEvent&) noexcept;
 
     //! Send a reference that lies on the floor to the server. False when its place cannot be named to the server.
@@ -102,6 +111,10 @@ private:
         bool Loaded{};
         //! A 3D load in a fresh drop's first two seconds is part of the throw, not a cell reload.
         std::chrono::steady_clock::time_point FreshDropUntil{};
+        //! Since when a world object is watched: one that starts moving soon after may only be settling, as its cell just loaded.
+        std::chrono::steady_clock::time_point WatchedSince{};
+        //! When a world object was knocked away together with many others, until it is sent: its moves are not sent, only where it comes to rest.
+        std::optional<std::chrono::steady_clock::time_point> KnockedAt{};
     };
     std::unordered_map<uint32_t, Motion> m_motion;
 

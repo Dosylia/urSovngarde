@@ -302,6 +302,13 @@ struct TESObjectREFR : TESForm
     void PayGold(int32_t aAmount) noexcept;
     void PayGoldToContainer(TESObjectREFR* pContainer, int32_t aAmount) noexcept;
     bool SendAnimationEvent(BSFixedString* apEventName) noexcept;
+    /**
+     * Find a part of this object's 3D by its name.
+     *
+     * @param acpName The part's name.
+     * @return The part; null when there is none, or its 3D is not loaded.
+     */
+    [[nodiscard]] NiAVObject* FindPart(const char* acpName) noexcept;
 
     bool Activate(TESObjectREFR* apActivator, uint8_t aUnk1, TESBoundObject* apObjectToGet, int32_t aCount, char aDefaultProcessing) noexcept;
 

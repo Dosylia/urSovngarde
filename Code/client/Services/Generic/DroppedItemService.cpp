@@ -100,6 +100,12 @@ constexpr float kMovedAngle = 0.05f;
 //! Physics settling and a still hand stay under this, and each restart holds the object in the other games again.
 constexpr float kRestartDistance = 8.f;
 constexpr float kRestartAngle = 0.3f;
+//! This many objects that start moving at once are not in a hand: a cell settles, a blast hit them, or a table was swept clear.
+constexpr size_t kManyAtOnce = 5;
+//! Objects watched for less than this may still be settling, as their cell just loaded.
+constexpr std::chrono::seconds kSettlesWithin{4};
+//! An object knocked away that still moves after this long rolls on or was caught, and its moves are sent like any other's.
+constexpr std::chrono::seconds kKnockedFor{5};
 // A move from the other side further than this is a jump (a load, a teleport), made with MoveTo; nearer ones move the 3D in place.
 constexpr float kMoveInPlaceDistance = 1000.f;
 
@@ -235,8 +241,7 @@ void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
     for (const auto& [id, refFormId] : m_refById)
         if (const auto cMotion = m_motion.find(id); cMotion != m_motion.end())
             LetGoIfHeld(refFormId, cMotion->second);
-    for (const auto& [formId, motion] : m_objectMotion)
-        LetGoIfHeld(formId, motion);
+    ForgetWorldObjects();
 
     // Ids belong to one server session's view; a reconnect gets them again with the next cell entry.
     m_refById.clear();
@@ -245,6 +250,23 @@ void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
     m_announced.clear();
     m_reportedOldDrops = false;
     m_motion.clear();
+}
+
+/**
+ * A save was loaded: its objects lie where that save has them, so the ones watched before are forgotten.
+ */
+void DroppedItemService::OnGameLoaded() noexcept
+{
+    ForgetWorldObjects();
+}
+
+/**
+ * Forget every placed object watched here, and let go of those held for the other players.
+ */
+void DroppedItemService::ForgetWorldObjects() noexcept
+{
+    for (const auto& [formId, motion] : m_objectMotion)
+        LetGoIfHeld(formId, motion);
     m_objectMotion.clear();
     m_objectCandidates.clear();
 }
@@ -821,6 +843,7 @@ void DroppedItemService::UpdateWorldObjects(const std::chrono::steady_clock::tim
             motion.LastRotation = rotation;
             motion.LastTurn = turn;
             motion.QuietUntil = aNow + std::chrono::seconds(1);
+            motion.WatchedSince = aNow;
             m_objectMotion.emplace(cFormId, motion);
             continue;
         }
@@ -868,13 +891,17 @@ void DroppedItemService::UpdateWorldObjects(const std::chrono::steady_clock::tim
             motion.LastRotation = rotation;
             motion.LastTurn = turn;
             motion.LastLocalMove = aNow;
-            send(pRef, cFormId, position, rotation, false);
+            if (motion.KnockedAt && aNow - *motion.KnockedAt > kKnockedFor)
+                motion.KnockedAt.reset();
+            if (!motion.KnockedAt)
+                send(pRef, cFormId, position, rotation, false);
         }
         // A second of stillness: a hand pausing mid-carry is not a put-down, which the other side lets go of at once.
         else if (aNow - motion.LastLocalMove >= std::chrono::milliseconds(1000))
         {
             // A restart is measured from where it rests.
             motion.Moving = false;
+            motion.KnockedAt.reset();
             motion.LastPosition = position;
             motion.LastRotation = rotation;
             motion.LastTurn = turn;
@@ -883,18 +910,44 @@ void DroppedItemService::UpdateWorldObjects(const std::chrono::steady_clock::tim
         }
     }
 
-    // Many objects starting at once is a cell settling or a blast, not a hand: nothing is sent.
-    if (starts.size() >= 5)
+    // Nearer another player's copy than this player: their body bumped it here.
+    // Their own game does not push clutter with a VR body, so it is not sent.
+    // Unless this player moved it a moment ago: then it is a carry going on next to them, a hand-over say.
+    const auto cIsTheirs = [&](const Start& acStart, const Motion& acMotion)
     {
+        if (aNow - acMotion.LastLocalMove < std::chrono::seconds(3))
+            return false;
+        const float cMine = glm::distance(acStart.Position, playerAt);
+        return std::any_of(others.begin(), others.end(),
+                           [&](const glm::vec3& acOther)
+                           {
+                               const float cTheirsAt = glm::distance(acStart.Position, acOther);
+                               return cTheirsAt < 150.f && cTheirsAt < cMine;
+                           });
+    };
+
+    // Many objects starting at once are in no hand, and their moves are not sent.
+    // Where each comes to rest is, or a table swept clear here would stay laid in the other games.
+    if (starts.size() >= kManyAtOnce)
+    {
+        size_t knocked = 0;
         for (const Start& start : starts)
         {
             Motion& motion = m_objectMotion[start.FormId];
+            if (aNow - motion.WatchedSince >= kSettlesWithin && !cIsTheirs(start, motion))
+            {
+                motion.Moving = true;
+                motion.KnockedAt = aNow;
+                motion.LastLocalMove = aNow;
+                ++knocked;
+            }
+            else
+                motion.QuietUntil = aNow + std::chrono::seconds(2);
             motion.LastPosition = start.Position;
             motion.LastRotation = start.Rotation;
             motion.LastTurn = start.Turn;
-            motion.QuietUntil = aNow + std::chrono::seconds(2);
         }
-        spdlog::info("WorldObject: {} objects began moving at once (a cell settling or a blast, not a hand); not sent", starts.size());
+        spdlog::info("WorldObject: {} objects began moving at once (a blast, a table swept clear, or a cell settling); {} of them are sent where they come to rest", starts.size(), knocked);
         return;
     }
 
@@ -902,16 +955,7 @@ void DroppedItemService::UpdateWorldObjects(const std::chrono::steady_clock::tim
     {
         Motion& motion = m_objectMotion[start.FormId];
 
-        // Nearer another player's copy than this player: their body bumped it here.
-        // Their own game does not push clutter with a VR body, so it is not sent.
-        // Unless this player moved it a moment ago: then it is a carry going on next to them, a hand-over say.
-        const float cMine = glm::distance(start.Position, playerAt);
-        const bool cCarriedHere = aNow - motion.LastLocalMove < std::chrono::seconds(3);
-        bool cTheirs = false;
-        for (const glm::vec3& other : others)
-            if (const float cTheirsAt = glm::distance(start.Position, other); !cCarriedHere && cTheirsAt < 150.f && cTheirsAt < cMine)
-                cTheirs = true;
-        if (cTheirs)
+        if (cIsTheirs(start, motion))
         {
             motion.LastPosition = start.Position;
             motion.LastRotation = start.Rotation;
@@ -956,7 +1000,10 @@ void DroppedItemService::OnNotifyWorldObjectMove(const NotifyWorldObjectMove& ac
         return;
 
     const auto now = std::chrono::steady_clock::now();
-    Motion& motion = m_objectMotion[cFormId];
+    const auto [found, isNew] = m_objectMotion.try_emplace(cFormId);
+    Motion& motion = found->second;
+    if (isNew)
+        motion.WatchedSince = now;
     if (!motion.Held)
     {
         pRef->SetMotionType(TESObjectREFR::kMotionKeyframed);
@@ -980,6 +1027,7 @@ void DroppedItemService::OnNotifyWorldObjectMove(const NotifyWorldObjectMove& ac
     motion.RemoteTarget = position;
     motion.LastRotation = acMessage.Rotation;
     motion.Moving = false;
+    motion.KnockedAt.reset();
     motion.RemoteAtRest = acMessage.AtRest;
 
     if (std::find(m_objectCandidates.begin(), m_objectCandidates.end(), cFormId) == m_objectCandidates.end())
