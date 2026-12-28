@@ -15,7 +15,7 @@ struct PlayerLeaveEvent;
  * Every game reports each character it has loaded every 2 s, with its place, health and life (PresenceService).
  * For each character, each other game's copy is compared with the owner's game at the same report.
  * Each of the three is counted on its own watch in the sync audit's book (AuditService), which logs the differences that open and end, and each minute's totals.
- * It only measures: nothing is sent and nothing is put right.
+ * It only measures: nothing is sent and nothing is put right, and only while the sync audit is on (AuditService::IsEnabled).
  */
 struct DriftService
 {
@@ -39,7 +39,7 @@ private:
     };
 
     /**
-     * Four times a second, compare each character's copies with its owner's game, for reports not compared yet.
+     * Four times a second, while the sync audit is on, compare each character's copies with its owner's game, for reports not compared yet.
      *
      * @param acEvent The server's update.
      */

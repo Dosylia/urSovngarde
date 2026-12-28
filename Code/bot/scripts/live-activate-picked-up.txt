@@ -12,10 +12,14 @@ waitfor connected 45
 expect known me
 waitfor known other 40
 wait 5
+# A second run in the same game still has the swords of the first: they go, so the count at the end holds.
+log DO console player.removeitem 12EB7 99
+wait 1
 log DO console player.additem 12EB7 3
 wait 2
 
 log -- the player drops a sword and picks it up again, three times
+# "drops" counts the items lying in the world now, so it is 1 at each drop and 0 after each pickup.
 log DO papyrus ObjectReference DropObject 14 12EB7 n:1
 waitfor drops >= 1 20
 wait 2
@@ -23,13 +27,13 @@ log DO pickup own
 waitfor dropremovals >= 1 20
 wait 2
 log DO papyrus ObjectReference DropObject 14 12EB7 n:1
-waitfor drops >= 2 20
+waitfor drops >= 1 20
 wait 2
 log DO pickup own
 waitfor dropremovals >= 2 20
 wait 2
 log DO papyrus ObjectReference DropObject 14 12EB7 n:1
-waitfor drops >= 3 20
+waitfor drops >= 1 20
 wait 2
 log DO pickup own
 waitfor dropremovals >= 3 20

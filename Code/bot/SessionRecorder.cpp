@@ -1,6 +1,6 @@
 #include "SessionRecorder.h"
 
-#include <format>
+#include <spdlog/fmt/fmt.h>
 
 /**
  * Start recording, forgetting any earlier recording.
@@ -87,7 +87,7 @@ size_t SessionRecorder::Save(const std::string& acPrefix) const noexcept
 {
     size_t written = 0;
     for (const auto& [cServerId, cStream] : m_streams)
-        if (CaptureFile::Save(std::format("{}-{:X}.cap", acPrefix, cServerId), cStream))
+        if (CaptureFile::Save(fmt::format("{}-{:X}.cap", acPrefix, cServerId), cStream))
             ++written;
     return written;
 }

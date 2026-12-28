@@ -107,6 +107,7 @@ void* EquipManager::Equip(Actor* apActor, TESForm* apItem, ExtraDataList* apExtr
     POINTER_SKYRIMSE(TEquipInternal, s_equipFunc, 38894, 37938);
 
     ScopedEquipOverride equipOverride;
+    ScopedOwnEquipOverride ownEquip;
     RecentModelChanges::Note(apActor, RecentModelChanges::Kind::Equip);
 
     spdlog::debug("Call Actor[{:X}]::Equip(), item id: {:X}, extra data? {}, count: {}", apActor->formID, apItem->formID, (bool)apExtraDataList, aCount);
@@ -185,6 +186,10 @@ void EquipManager::UnequipAll(Actor* apActor)
 void* TP_MAKE_THISCALL(EquipHook, EquipManager, Actor* apActor, TESForm* apItem, EquipData* apData)
 {
     if (!apActor)
+        return nullptr;
+
+    // At each weapon removed from an actor the game equips the best one left, now or a frame later, which would take the one in hand off.
+    if (ScopedOwnerInventoryOverride::IsOverriden() && !ScopedOwnEquipOverride::IsOverriden())
         return nullptr;
 
     const auto pExtension = apActor->GetExtension();

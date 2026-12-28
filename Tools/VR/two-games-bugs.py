@@ -1134,6 +1134,18 @@ def t_copy_health(r, n):
 RIG_SERVER_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'build', 'windows', 'x64', 'release', 'logs', 'STServerOut.log')
 
 
+RIG_SERVER_INI = os.path.join(os.path.dirname(RIG_SERVER_LOG), '..', 'config', 'STServer.ini')
+
+
+def server_compares():
+    """Whether the rig's server compares the two games (bEnableSyncAudit, set by headless.ps1): when off it logs no difference, and a check that wants none would pass without looking."""
+    try:
+        with open(RIG_SERVER_INI, encoding='utf-8-sig', errors='replace') as f:
+            return bool(re.search(r'(?mi)^bEnableSyncAudit\s*=\s*(true|1)\b', f.read()))
+    except OSError:
+        return False
+
+
 def server_log_from(offset):
     """The rig server's log written since a byte offset, and the offset of its end; empty when it cannot be read."""
     try:
@@ -1463,7 +1475,7 @@ def watch_fight(r, n, form, known, seconds, before, label):
     # A copy made while its owner fights draws its weapon for its first two seconds, and refuses the blows that come meanwhile (3 measured, 1.0 to 2.1 s after it was made).
     allowed = 4 if label.endswith('out') else 2
     n.append('%s: %s: the second game refused %d of the bandit\'s attacks and staggers in %d s (at most %d)' % ('PASS' if len(refused) <= allowed else 'FAIL', label, len(refused), seconds, allowed))
-    n.append('%s: %s: the bandit\'s weapon was held alike in both games (%d difference line(s))' % ('PASS' if not held else 'FAIL', label, len(held)))
+    n.append('%s: %s: the bandit\'s weapon was held alike in both games (%d difference line(s))' % ('PASS' if server_compares() and not held else 'FAIL', label, len(held)))
     for line in held[:4] + [x[-230:] for x in r.b.lines_since(0, 'Weapon of copy %s|NpcHitDiag: .*%s' % (copy_id, copy_id))[-5:]]:
         n.append('   ' + line)
     n.append('   seconds, its owner\'s game, the copy:')
@@ -1545,7 +1557,7 @@ def t_dead_gear(r, n):
         owner, copy = worn_by(r.a, form), worn_by(r.b, there)
         time.sleep(6)
         shown = [line.split('Audit: ', 1)[1][:260] for line in server_log_from(dressed)[0].splitlines() if re.search(r'Audit: (differs|agrees again|still differed) kind=npc-dressed .*actor %s\b' % sid, line)]
-        n.append('%s: %s: the models on its body are the same in both games (%d difference line(s))' % ('PASS' if not shown else 'FAIL', label, len(shown)))
+        n.append('%s: %s: the models on its body are the same in both games (%d difference line(s))' % ('PASS' if server_compares() and not shown else 'FAIL', label, len(shown)))
         for line in shown[:4]:
             n.append('   ' + line)
         n.append('%s: %s: both games say it wears the same after three pieces were put on it' % ('PASS' if owner == copy and owner else 'FAIL', label))

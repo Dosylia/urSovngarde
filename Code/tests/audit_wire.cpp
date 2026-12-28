@@ -9,6 +9,7 @@
 
 #include <Messages/NotifyAuditAsk.h>
 #include <Messages/RequestAuditReport.h>
+#include <Structs/ServerSettings.h>
 
 #include "MessageRoundTrip.h"
 
@@ -38,6 +39,27 @@ TEST_CASE("the server's asks keep what they ask about", "[audit]")
     NotifyAuditAsk ask{};
     ask.Asks = {AuditRecord{6, 0x10001A, 0, 0, {}}};
     REQUIRE(RoundTrip(ask) == ask);
+}
+
+TEST_CASE("the games are told whether the server compares them, and by default it does not", "[audit]")
+{
+    REQUIRE_FALSE(ServerSettings{}.SyncAuditEnabled);
+    for (const bool cEnabled : {false, true})
+    {
+        ServerSettings settings{};
+        settings.SyncAuditEnabled = cEnabled;
+        TiltedPhoques::Buffer buffer(32);
+        TiltedPhoques::Buffer::Writer writer(&buffer);
+        settings.Serialize(writer);
+        TiltedPhoques::Buffer::Reader reader(&buffer);
+        ServerSettings back{};
+        back.Deserialize(reader);
+        REQUIRE(back.SyncAuditEnabled == cEnabled);
+        REQUIRE(back == settings);
+    }
+    ServerSettings on{};
+    on.SyncAuditEnabled = true;
+    REQUIRE(on != ServerSettings{});
 }
 
 TEST_CASE("a count past its limit fails the message", "[audit]")

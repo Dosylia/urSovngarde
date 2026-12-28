@@ -583,7 +583,7 @@ def last_decisive(rows, script, before, modlist):
 
 
 def why_not_ok(row):
-    """What made a result not ok, in a line: why it is invalid, or its first failed checks.
+    """What made a result not ok, in a line: why it is invalid, its first failed checks, or why it did not run.
 
     @param row The history row.
     @return The reason, or '' for a result that is ok.
@@ -591,7 +591,7 @@ def why_not_ok(row):
     if row.get('verdict') == 'ok':
         return ''
     reasons = list(row.get('invalid') or []) + ['%s: %s' % (c.get('check', ''), c.get('detail', '')) for c in row.get('checks') or [] if c.get('result') == 'fail']
-    return '; '.join(r.strip() for r in reasons[:2])[:220]
+    return '; '.join(r.strip() for r in reasons[:2] or [row.get('note') or ''])[:220]
 
 
 def write_report(out):

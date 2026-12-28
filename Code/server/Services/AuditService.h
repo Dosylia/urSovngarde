@@ -28,6 +28,7 @@ struct CellIdComponent;
  * Events are matched across the games that should have seen them (AuditEvents).
  * Every minute, and when the last player leaves, each kind's totals are logged as "Audit: minute" and "Audit: session" lines a tool reads.
  * It only measures: nothing is sent to put anything right.
+ * Only while Gameplay:bEnableSyncAudit is on, and it is off by default: with it off the games report nothing and nothing is compared.
  */
 struct AuditService
 {
@@ -64,6 +65,13 @@ struct AuditService
      * @return "actor 1A (form 1000A2C8E)", or "actor 1A" when it is gone.
      */
     std::string NameCharacter(uint32_t aCharacter) const noexcept;
+
+    /**
+     * Tell whether the players' games are to be compared (Gameplay:bEnableSyncAudit).
+     *
+     * @return True when the setting is on.
+     */
+    static bool IsEnabled() noexcept;
 
     /**
      * Read the server's clock, which the book counts in.
@@ -104,7 +112,7 @@ protected:
     void OnAuditReport(const PacketEvent<RequestAuditReport>& acMessage) noexcept;
 
     /**
-     * Four times a second: compare the reports whose partners are in, run the server's own checks, count due events, and log the minute when it ends.
+     * Four times a second, while the setting is on: compare the reports whose partners are in, run the server's own checks, count due events, and log the minute when it ends.
      *
      * @param acEvent The server's update.
      */
@@ -118,6 +126,14 @@ protected:
     void OnPlayerLeave(const PlayerLeaveEvent& acEvent) noexcept;
 
 private:
+    /**
+     * Start or stop comparing, when the setting changed since the last update.
+     * Stopping logs what was counted so far and forgets it, so no event seen by one game only is judged when it starts again.
+     *
+     * @param aNowMs Now.
+     */
+    void FollowSetting(uint64_t aNowMs) noexcept;
+
     //! One report of a game: its states by kind and subject, and when it took and sent them.
     struct Report
     {
@@ -554,6 +570,8 @@ private:
     std::array<uint32_t, AuditKinds::kCount> m_linesHeldBack{};
     //! Events dropped this minute: too far from now, too many in one report, or too many waiting.
     uint32_t m_eventsDropped{};
+    //! Whether the games are being compared: the setting, as of the last update.
+    bool m_isComparing{};
     uint64_t m_nextPassMs{};
     uint64_t m_nextWorldCheckMs{};
     uint64_t m_minuteEndsMs{};

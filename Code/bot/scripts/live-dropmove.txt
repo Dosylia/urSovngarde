@@ -1,7 +1,7 @@
 # Another player drops an item, carries it the way a hand does and puts it down in mid-air: this game shows it carried
 # and held where it was let go, then hands it back to physics, and the place it comes to rest reaches the other player.
 # Then a move in one go from there, and the pick-up. At each CHECK Tools\VR\live-check.py reads the item's position out of the game.
-# The second mark is taken where this game left the item: the bot moves it from the place this game sent, so the move
+# Each mark is taken where this game left the item: the bot moves it from the place this game sent, so the move
 # lands where it should only when both games agree where the item lies.
 #
 #   python Tools\VR\live-check.py live-dropmove
@@ -14,11 +14,15 @@ wait 5
 log -- dropping an iron dagger next to the player
 dropitem 12EB7
 waitfor mydrop 15
-# The game places it and lets it fall. At Mistwatch it then rolls down the hillside for some seconds, and the game
-# sends that roll here, so this bot's idea of where the item lies ends up where it came to rest.
-wait 14
+# The game places it and lets it fall, and does not send that first fall.
+# Put down once from a little higher, it falls again, and the game sends where it came to rest.
+wait 5
 log CHECK drop exists
+moveitem 0 0 30 rest
+wait 14
+log REQUIRE logged DroppedItem: \S+ came to rest at
 log CHECK drop mark
+log DO logmark
 wait 3
 
 log -- lifting it and carrying it 150 units, five steps a second

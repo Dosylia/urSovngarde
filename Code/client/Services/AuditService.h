@@ -18,6 +18,7 @@ struct NotifyAuditAsk;
  * Events are noted when they happen, from any thread, and sent with the next report with their moment on the server's clock.
  * Each reading is the game's own, never a value received from another game, so the server's comparison means something.
  * The game is read between frames on its main thread: in a frame its jobs change bodies, inventories and cells.
+ * On a server that does not compare its players' games (ServerSettings::SyncAuditEnabled), no game state is read for it, no event is kept and nothing is sent.
  */
 struct AuditService
 {
@@ -59,6 +60,14 @@ struct AuditService
                               std::optional<size_t> aFormIdNumberAt = std::nullopt) noexcept;
 
     /**
+     * Tell whether this game reports to the sync audit, as of this frame: online, on a server that compares its players' games (Gameplay:bEnableSyncAudit).
+     * For what costs something to read only for the audit; callable from any thread.
+     *
+     * @return True when it does.
+     */
+    static bool IsReporting() noexcept;
+
+    /**
      * Sample the NPCs, and send the report when the server's clock passes a new mark.
      * Only between frames on the main thread, from the main loop, while the client's update does not run.
      */
@@ -90,7 +99,7 @@ protected:
 
 private:
     /**
-     * Forget what belongs to the session that ended.
+     * Forget what belongs to the session that ended, and the events noted while this game does not report.
      */
     void ForgetSession() noexcept;
 

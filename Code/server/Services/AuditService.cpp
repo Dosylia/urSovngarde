@@ -14,7 +14,11 @@
 
 #include "Game/Player.h"
 
+#include <Setting.h>
+
 #include <limits>
+
+extern Console::Setting<bool> bEnableSyncAudit;
 
 namespace
 {
@@ -151,6 +155,16 @@ AuditService::AuditService(World& aWorld, entt::dispatcher& aDispatcher) noexcep
 }
 
 /**
+ * Tell whether the players' games are to be compared (Gameplay:bEnableSyncAudit).
+ *
+ * @return True when the setting is on.
+ */
+bool AuditService::IsEnabled() noexcept
+{
+    return bEnableSyncAudit;
+}
+
+/**
  * Read the server's clock, which the book counts in.
  *
  * @return The server's tick in milliseconds.
@@ -167,6 +181,9 @@ uint64_t AuditService::NowMs() noexcept
  */
 void AuditService::OnAuditReport(const PacketEvent<RequestAuditReport>& acMessage) noexcept
 {
+    // A game reports a moment longer after the setting is turned off, until it is told.
+    if (!IsEnabled())
+        return;
     const uint32_t cPlayerId = acMessage.pPlayer->GetId();
     const uint64_t cNowMs = NowMs();
     if (!m_firstReportMs.contains(cPlayerId))
@@ -252,7 +269,28 @@ void AuditService::TakeEvents(const uint32_t aPlayerId, const TiltedPhoques::Vec
 }
 
 /**
- * Four times a second: compare the reports whose partners are in, run the server's own checks, count due events, and log the minute when it ends.
+ * Start or stop comparing, when the setting changed since the last update.
+ * Stopping logs what was counted so far and forgets it, so no event seen by one game only is judged when it starts again.
+ *
+ * @param aNowMs Now.
+ */
+void AuditService::FollowSetting(const uint64_t aNowMs) noexcept
+{
+    if (m_isComparing == IsEnabled())
+        return;
+    m_isComparing = IsEnabled();
+    spdlog::info("Audit: {} (Gameplay:bEnableSyncAudit)", m_isComparing ? "on" : "off");
+    if (m_isComparing)
+    {
+        m_minuteEndsMs = 0;
+        return;
+    }
+    LogMinute(aNowMs);
+    LogSession(aNowMs);
+}
+
+/**
+ * Four times a second, while the setting is on: compare the reports whose partners are in, run the server's own checks, count due events, and log the minute when it ends.
  *
  * @param acEvent The server's update.
  */
@@ -262,6 +300,9 @@ void AuditService::OnUpdate(const UpdateEvent&) noexcept
     if (cNowMs < m_nextPassMs)
         return;
     m_nextPassMs = cNowMs + cPassEveryMs;
+    FollowSetting(cNowMs);
+    if (!m_isComparing)
+        return;
     if (m_minuteEndsMs == 0)
         m_minuteEndsMs = cNowMs + 60000;
 

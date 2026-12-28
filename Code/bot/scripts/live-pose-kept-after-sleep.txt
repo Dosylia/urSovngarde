@@ -38,6 +38,7 @@ log DO menu open Sleep/Wait Menu
 log DO sleep 2
 log DO key e 200
 wait 15
+log REQUIRE absent SleepVote: this server does not share the time
 log CHECK logged SleepVote: everyone confirmed, skipping [\d.]+ h
 
 log -- phase 2: the same copy after the wait
@@ -80,7 +81,12 @@ log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
 wait 3
 log DO logmark
 replay me 4
-wait 35
+wait 2
+# The loading screen leaves the headset facing another way, and a copy out of its view is never posed.
+log DO look at copy 300 hold 32000
+wait 33
+log -- a copy that is never posed proves nothing here either
+log REQUIRE logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends
 log CHECK logged PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at [0-2] \(
 log CHECK absent PoseKeepDiag: copy [0-9A-F]+, 10 s: [3-9]\d\d frame ends; its bones were where the last frame end put them at \d+, moved by something else at (?:[3-9]|\d\d+) \(
 log CHECK game alive

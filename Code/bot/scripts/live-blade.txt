@@ -56,7 +56,7 @@ wait 3
 log CHECK logged Clash: our right
 log CHECK logged BladeStop: our right blade met \w+'s (left|right) blade
 log SHOT held
-wait 4
+wait until 15 logged BladeStop: our right blade let go
 log CHECK logged BladeStop: our right blade let go
 # All the way through, 45 cm past: held, then let go once the hand has gone too far.
 log DO swing right through copy 1500

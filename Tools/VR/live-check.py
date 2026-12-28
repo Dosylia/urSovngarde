@@ -80,7 +80,7 @@ form id the game loaded it under, as modlists load the same plugin at different 
 A line `log DO console <command>` runs that console command in the game at that point of the script, and
 `log DO f6` presses F6, which connects or disconnects the game. `log DO key <name> <ms>` holds a key down in the game for that long (DevBench's keyboard input; `w` walks the player
 forward even in VR), `log DO look <degrees> <ms> [hold <ms>] [back]` turns the virtual headset that far over that time
-while both hands rest still at the sides (positive turns left; `back` returns it), and `log DO load last` loads the most recent save (while connected, which is the point of asking); `log DO load save <name>` loads that save. `log DO combat on` and
+while both hands rest still at the sides (positive turns left; `back` returns it), and `log DO load last` loads the save the session started from (while connected, which is the point of asking), from the journal as a player does and with a yes to the question about missing mods; `log DO load save <name>` loads that save. `log DO combat on` and
 `log DO combat off` switch combat AI (off is the run's default, so a creature a test spawns just stands there; on makes
 it come for the player, which is how it is made to move). `log DO god on` and
 `log DO god off` set god mode for a script that sends the player somewhere dangerous: the away tests go to wherever
@@ -181,7 +181,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import menupage  # noqa: E402
 from pcfolders import client_dir, fus_root  # noqa: E402
 from plugin_call import call, game_pid  # noqa: E402
-from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, wait_for_save_load_end  # noqa: E402
+from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, load_save, wait_for_menu, wait_for_save_load_end  # noqa: E402
 from journey_steps import Steps  # noqa: E402
 from referee_lines import breaks_in, nothing_judged, read_allowed_rules, read_proving_rules, watched_in  # noqa: E402
 from script_gate import GATE_FILE, add_gates  # noqa: E402
@@ -343,12 +343,30 @@ def wait_until_in_world(limit):
     return None
 
 
+def why_no_game():
+    """
+    Check that a script can start: the game answers and is not at its main menu.
+    From the main menu, moving the player to the rig's start would begin a new character, and every later check would judge that one.
+
+    @return Why no script can start, or an empty text when one can.
+    """
+    try:
+        urllib.request.urlopen(HEALTH, timeout=6).read()
+    except Exception:
+        return 'the game is gone'
+    return 'the game is at the main menu' if wait_for_menu(tool, ('Main Menu',), 0) else ''
+
+
 # What papyrus() answers for a reference the game does not have (DevBench: "self form '...' not found").
 NOT_FOUND = 'ERR not found'
 # What it answers when DevBench gave up waiting for the game (HTTP 504): the game is up but did not answer in time.
 TIMED_OUT = 'ERR timed out (504)'
+# What papyrus() answers when DevBench itself did not answer within our own limit.
+NO_ANSWER = 'ERR TimeoutError'
 # A check that met TIMED_OUT proves nothing: its run is INVALID rather than failed, passed or red.
 UNASKED = 'could not ask the game: DevBench timed out (504)'
+# Said beside a load the game asked its question about.
+LOAD_QUESTION_NOTE = ', with a yes to the question about missing mods'
 # The start of a result row for a check failed because the game stayed inside a save load: a build failure, never RED evidence.
 STUCK_IN_SAVE_LOAD = 'stuck in a save load: '
 
@@ -441,6 +459,15 @@ def plugin_forms(text):
         local = int(m.group(2), 16)
         return '%08X' % ((0xFE000000 | (index << 12) | (local & 0xFFF)) if kind == 'light' else ((index << 24) | (local & 0xFFFFFF)))
     return PLUGIN_FORM.sub(form_id, text)
+
+
+def missing_plugin(text):
+    """The plugin an "equipped" or "unequipped" check names that this game did not load, or None.
+    A modlist without that mod cannot show whether its item is worn, so such a check is invalid rather than failed."""
+    if ' equipped ' not in text and ' unequipped ' not in text:
+        return None
+    places = plugin_places()
+    return next((m.group(1) for m in PLUGIN_FORM.finditer(text) if places and m.group(1).lower() not in places), None)
 
 
 def node_xy(form, name):
@@ -2469,6 +2496,10 @@ class Run:
                     why = 'it needs the VR rig (headset, controllers, HIGGS or its start save); --flat runs the flat game'
                     self.invalid.append('%s (%s)' % (text.strip(), why))
                     print('   INVALID  %s: %s' % (text.strip(), why), flush=True)
+                elif text.startswith(('CHECK ', 'REQUIRE ')) and missing_plugin(text):
+                    why = 'this modlist has no %s' % missing_plugin(text)
+                    self.invalid.append('%s (%s)' % (text.strip(), why))
+                    print('   INVALID  %s: %s' % (text.strip(), why), flush=True)
                 elif text.startswith('CHECK '):
                     self.check(text[6:].strip())
                 elif text.startswith('REQUIRE '):
@@ -2664,9 +2695,9 @@ class Run:
                     if keep_as_placed:
                         self.placed = result.get('formId', '').replace('0x', '') if isinstance(result, dict) else None
                         print('   (placed is now %s)' % self.placed, flush=True)
-                    # The player's own MoveTo, and a fast travel, hold DevBench's answer for the whole load, so a long load reads as a 504.
+                    # The player's own MoveTo, and a fast travel, hold DevBench's answer for the whole load, so a long load reads as a 504, or as no answer in time.
                     # The trip is not lost: the script's next checks say whether it happened.
-                    travelling = result == TIMED_OUT and ((words[3] == 'MoveTo' and target == '14') or words[3] == 'FastTravel')
+                    travelling = result in (TIMED_OUT, NO_ANSWER) and ((words[3] == 'MoveTo' and target == '14') or words[3] == 'FastTravel')
                     if isinstance(result, str) and result.startswith('ERR') and not travelling:
                         self.results.append((False, text.strip(), result))
                 elif text.startswith('DO face'):
@@ -2864,8 +2895,9 @@ class Run:
                     while not ok and time.time() - t0 < 5.0:
                         time.sleep(0.25)
                         held = papyrus_global('HiggsVR', 'GetGrabbedObject', [is_left])
-                        held_id = held.get('formId', '') if isinstance(held, dict) else str(held)
-                        ok = bool(ref) and isinstance(held, dict) and int(held_id, 16) & 0xFFFFFFFF == int(ref, 16) & 0xFFFFFFFF
+                        # An empty hand may answer with no form at all, or with an empty one.
+                        held_id = held.get('formId') if isinstance(held, dict) else None
+                        ok = bool(ref) and bool(held_id) and int(held_id, 16) & 0xFFFFFFFF == int(ref, 16) & 0xFFFFFFFF
                     print('   (HIGGS: can grab %s, grab %s, after %.1f s holds %s)' % (can, grab, time.time() - t0, held), flush=True)
                     # A hand that did not close says nothing about what the script guards: the run is INVALID, not failed.
                     if not pull_only and ok:
@@ -3098,20 +3130,18 @@ class Run:
                                 started_from = json.load(f).get('save') or ''
                         except Exception:
                             pass
-                        r = tool('game', {'action': 'load', 'name': started_from}) if started_from else tool('game', {'action': 'loadLast'})
-                        print('   (load: %s)' % r.get('name'), flush=True)
+                        loaded, asked = load_save(tool, HEALTH, started_from)
+                        print('   (load: %s%s)' % (loaded, LOAD_QUESTION_NOTE if asked else ''), flush=True)
                     except Exception as e:
-                        print('   FAIL  load last: %s' % type(e).__name__, flush=True)
-                        self.results.append((False, 'load last', type(e).__name__))
+                        self.fail_load('load last', e, proc)
                 elif text.startswith('DO load save '):
                     # "DO load save <name>": that save of the profile (another character's, say), while connected.
                     name = text[len('DO load save '):].strip()
                     try:
-                        r = tool('game', {'action': 'load', 'name': name})
-                        print('   (load: %s)' % r.get('name'), flush=True)
+                        loaded, asked = load_save(tool, HEALTH, name)
+                        print('   (load: %s%s)' % (loaded, LOAD_QUESTION_NOTE if asked else ''), flush=True)
                     except Exception as e:
-                        print('   FAIL  load save %s: %s' % (name, type(e).__name__), flush=True)
-                        self.results.append((False, 'load save ' + name, type(e).__name__))
+                        self.fail_load('load save ' + name, e, proc)
                 elif text.startswith('DO console '):
                     # Something only the game can do, at a moment only the script knows: move the player, say.
                     command = text[len('DO console '):].strip()
@@ -3205,6 +3235,22 @@ class Run:
             if changed:
                 print("   (the player's hands: %s)" % changed, flush=True)
         return self.results
+
+    def fail_load(self, what, error, bot):
+        """
+        Fail a load that did not take place, and end the script when it left the game at its main menu.
+        There the script's next move of the player would begin a new character, and every later check would judge that one.
+
+        @param what The load as the results name it, such as "load last".
+        @param error What went wrong.
+        @param bot The bot's process, which runs the script.
+        """
+        self.results.append((False, what, str(error) or type(error).__name__))
+        print('   FAIL  %s: %s' % (what, error), flush=True)
+        no_game = why_no_game()
+        if no_game:
+            print('   (the script ends here: %s)' % no_game, flush=True)
+            bot.terminate()
 
     def open_gate(self, seconds, check):
         """Wait until a check would pass, or the time is over, then let the bot go on (script_gate).
@@ -3478,6 +3524,11 @@ def main():
     if not ensure('tgm', 'disabled'):
         print('Could not confirm god mode is off; the damage checks may read zero.')
 
+    def record_not_run(name, why):
+        """Note in the history that a script did not run in this game, so that a sweep runs it again in a fresh one."""
+        record(dict({'time': now(), 'script': name, 'script_hash': script_hashes[name], 'verdict': 'not run', 'note': why, 'expect_fail': expect_fail},
+                    **script_proves[name]))
+
     failed = 0
     total = 0
     table = []
@@ -3496,19 +3547,22 @@ def main():
     if startup:
         failed += 1
     for name in scripts:
-        # A game that went down takes every later script with it; say so once instead of failing each in turn.
-        try:
-            urllib.request.urlopen(HEALTH, timeout=6).read()
-        except Exception:
-            table.append((name, 0, 0, 'NOT RUN: the game is gone'))
+        # A game that went down, or back to the main menu, takes every later script with it; say so once instead of failing each in turn.
+        no_game = why_no_game()
+        if no_game:
+            table.append((name, 0, 0, 'NOT RUN: ' + no_game))
             failed += 1
-            record(dict({'time': now(), 'script': name, 'script_hash': script_hashes[name], 'verdict': 'not run', 'note': 'the game is gone', 'expect_fail': expect_fail},
-                        **script_proves[name]))
+            record_not_run(name, no_game)
             continue
         facts = dict(script_proves[name], script_hash=script_hashes[name])
         known_red = script_proves[name]['knownRed']
         run, results, kind, note = run_script(name, expect_fail, facts)
-        if rig_batches.needs_second_run(kind, expect_fail, bool(known_red), bool(getattr(run, 'crash', None))):
+        run_again = rig_batches.needs_second_run(kind, expect_fail, bool(known_red), bool(getattr(run, 'crash', None)))
+        no_game = why_no_game() if run_again else ''
+        if no_game:
+            note += ' (its second run waits for a fresh game: %s)' % no_game
+            record_not_run(name, no_game)
+        elif run_again:
             print('   -- not a pass: run once more, to tell a real result from a chance one', flush=True)
             first_note = note
             run, results, second_kind, second_note = run_script(name, expect_fail, dict(facts, rerun=True))

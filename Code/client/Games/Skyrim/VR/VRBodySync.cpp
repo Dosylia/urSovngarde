@@ -30,6 +30,7 @@
 #include <Actor.h>
 #include <Games/ActorExtension.h>
 #include <PlayerCharacter.h>
+#include <Services/AuditService.h>
 #include <BSAnimationGraphManager.h>
 #include <Components/BGSBipedObjectForm.h>
 #include <Forms/TESObjectCELL.h>
@@ -5259,7 +5260,7 @@ void OnFrameEnd() noexcept
         const bool cStillWhereLeft = cPosedJustBefore && glm::distance(OnRoot(pRoot, keptPelvis.World().translate), rig.PelvisLeft) < cLeftAloneWithin;
 
         // The bones hold what the last frame drew of the pose the last frame end wrote, until this one writes the next.
-        if (pCount && !isBody && rig.PosedAt != 0 && rig.PosedAt + 1 == s_frameEndNumber)
+        if (pCount && !isBody && rig.PosedAt != 0 && rig.PosedAt + 1 == s_frameEndNumber && AuditService::IsReporting())
             TellAuditOfDrawnCopy(formId, rig);
 
         // TEMPORARY (LegLocalDiag): whether the walk animation still moves the legs underneath the replay, read before the pose is written.

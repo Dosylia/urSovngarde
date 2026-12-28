@@ -14,7 +14,10 @@ waitfor known other 40
 wait 5
 log DO logmark
 
-log -- a safe point here
+log -- a safe point here; the game records none in a fight, and one left over from an earlier test ends first
+log DO console player.stopcombat
+wait 2
+log REQUIRE papyrus Actor IsInCombat 14 is false
 log DO menu 2 Sleep/Wait Menu
 wait 6
 log REQUIRE logged PlayerService: safe point in cell

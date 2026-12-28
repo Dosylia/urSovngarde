@@ -1,4 +1,4 @@
-"""Tests for the save-load wait (save_load_watch.py) and how live-check.py settles a check that met a DevBench timeout.
+"""Tests for loading a save and waiting for its end (save_load_watch.py), and how live-check.py settles a check that met a DevBench timeout.
 
 A fake DevBench on a local port answers the health with a chosen lifecycle event and every tool with a timeout (504).
 Run: python Tools/VR/test_save_load_watch.py
@@ -94,6 +94,79 @@ class SaveLoadWaitTest(unittest.TestCase):
     def test_a_game_that_does_not_answer_is_not_inside_a_load(self):
         self.assertIsNone(save_load_watch.last_lifecycle('http://127.0.0.1:9/api/health'))
         self.assertFalse(save_load_watch.is_in_save_load('http://127.0.0.1:9/api/health'))
+
+
+class FakeGameMenus:
+    """
+    The menus of a game a save is loaded in, as DevBench's tools see them.
+    As in the game, a save with missing mods brings the question only with the journal or the main menu open, and the main menu without.
+    """
+
+    def __init__(self, open_menus, mods_missing, after_load=('Loading Menu',)):
+        self.open_menus = list(open_menus)
+        self.mods_missing = mods_missing
+        self.after_load = list(after_load)
+        self.calls = []
+
+    def tool(self, name, body):
+        """Answer one DevBench call and note it."""
+        action = body['action']
+        if action != 'list':
+            self.calls.append((name, action))
+        if (name, action) == ('menu', 'open'):
+            self.open_menus.append(body['name'])
+        elif (name, action) == ('menu', 'accept'):
+            self.open_menus = ['Loading Menu']
+        elif name == 'game':
+            can_ask = 'Journal Menu' in self.open_menus or 'Main Menu' in self.open_menus
+            self.open_menus = (['MessageBoxMenu'] if can_ask else ['Main Menu']) if self.mods_missing else self.after_load
+            return {'name': body.get('name', 'newest')}
+        return {'openMenus': self.open_menus}
+
+
+class LoadSaveTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fake = FakeDevBench()
+        save_load_watch.QUESTION_LIMIT = TEST_LIMIT
+        save_load_watch.GIVEN_UP_LIMIT = TEST_POLL
+        save_load_watch.MENU_POLL = TEST_POLL
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fake.close()
+
+    def load(self, game, name):
+        """Load a save in a fake game whose health says it is in the world."""
+        self.fake.answer('postLoadGame')
+        return save_load_watch.load_save(game.tool, self.fake.health, name)
+
+    def test_a_save_with_missing_mods_is_loaded_from_the_journal_with_a_yes(self):
+        game = FakeGameMenus(['HUD Menu'], mods_missing=True)
+        self.assertEqual(self.load(game, 'Save1'), ('Save1', True))
+        self.assertEqual(game.calls, [('menu', 'open'), ('game', 'load'), ('menu', 'accept')])
+        self.assertEqual(game.open_menus, ['Loading Menu'])
+
+    def test_a_save_with_all_its_mods_is_loaded_without_a_question(self):
+        game = FakeGameMenus(['HUD Menu'], mods_missing=False)
+        self.assertEqual(self.load(game, ''), ('newest', False))
+        self.assertEqual(game.calls, [('menu', 'open'), ('game', 'loadLast')])
+
+    def test_the_journal_is_not_opened_again_when_a_script_has_it_open(self):
+        game = FakeGameMenus(['HUD Menu', 'Journal Menu'], mods_missing=False)
+        self.load(game, 'Save1')
+        self.assertEqual(game.calls, [('game', 'load')])
+
+    def test_a_load_that_does_not_begin_is_an_error_and_closes_the_journal(self):
+        game = FakeGameMenus(['HUD Menu'], mods_missing=False, after_load=['HUD Menu', 'Journal Menu'])
+        with self.assertRaisesRegex(RuntimeError, 'did not begin'):
+            self.load(game, 'Save1')
+        self.assertEqual(game.calls[-1], ('menu', 'close'))
+
+    def test_a_load_that_ends_at_the_main_menu_is_an_error(self):
+        game = FakeGameMenus(['HUD Menu'], mods_missing=False, after_load=['Loading Menu', 'Main Menu'])
+        with self.assertRaisesRegex(RuntimeError, 'main menu'):
+            self.load(game, 'Save1')
 
 
 class SettleCheckTest(unittest.TestCase):
