@@ -14,13 +14,18 @@ wait 5
 
 log -- away and back twice: the actors near the start unload, and load again
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
-wait 25
+wait until 60 ref 35E6E near player 1500
+wait 10
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 25
+wait until 60 ref 4AFD9 near player 1500
+wait 10
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
-wait 25
+wait until 60 ref 35E6E near player 1500
+wait 10
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 25
+wait until 60 ref 4AFD9 near player 1500
+# A write into freed memory can crash late: one forced on the rig did so 24 s after its cause.
+wait 30
 log CHECK absent EyeBoneWatch: node
 log CHECK game alive
 log done

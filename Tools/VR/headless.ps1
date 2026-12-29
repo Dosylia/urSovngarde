@@ -932,7 +932,7 @@ if ($WithPlayer -and -not $Save) {
     Write-Host "The rig's game loads the newest save of profile '$profileName', $Save (pass -Save to load another)."
 }
 try {
-    @{ startedServer = $false; save = $Save; profileDir = $profileDir; withPlayer = [bool]$WithPlayer; rehearsal = [bool]$Rehearsal } | ConvertTo-Json | Set-Content $stateFile
+    @{ startedServer = $false; save = $Save; startCell = $StartCell; profileDir = $profileDir; withPlayer = [bool]$WithPlayer; rehearsal = [bool]$Rehearsal } | ConvertTo-Json | Set-Content $stateFile
     Copy-SavesAside
     if ($LeftHanded) { Set-LeftHandedMode }
     if ($ownRigSave) {

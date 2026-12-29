@@ -24,7 +24,8 @@ wait 3
 
 log -- the player goes to Nilheim, where the game loads its own Orc
 log DO papyrus ObjectReference MoveTo 14 72A8D f:150 f:0 f:0 b:false
-wait 25
+wait until 60 logged Completed leveled NPC reconciliation for actor 72A8D
+wait 5
 
 log REQUIRE logged Queued leveled NPC reconciliation for actor 72A8D
 log CHECK logged Completed leveled NPC reconciliation for actor 72A8D
@@ -36,7 +37,8 @@ log CHECK game alive
 wait 2
 log -- back to the rig's start, for the scripts after this one
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait 5
 log DO god off
 wait 2
 log done

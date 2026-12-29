@@ -17,12 +17,14 @@ log DO god on
 
 log -- to the Arcanaeum; Urag is this game's
 log DO console coc WinterholdCollegeArcanaeum
-wait 40
+wait until 60 ref 1C1B4 near player 6000
+wait 10
 log REQUIRE ref 1C1B4 near player 6000
 log DO papyrus Scene Start 2726E
 wait 3
 log REQUIRE scene 2726E playing
-wait 60
+wait until 60 scene 2726E over
+wait 5
 log CHECK logged SceneSync: package action 1 of scene 2726E is complete for 1C1B4, run here; told the party
 log CHECK logged SceneSync: package action 2 of scene 2726E is complete for 1C1B4, run here; told the party
 log CHECK bot logged info\] Scene package relayed to this bot: scene 0:2726E, action 1
@@ -31,7 +33,8 @@ log CHECK scene 2726E over
 
 log -- back to the rig's start in Tamriel
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait 10
 log CHECK game alive
 log DO god off
 wait 2

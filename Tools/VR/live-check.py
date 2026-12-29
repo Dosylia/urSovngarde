@@ -14,8 +14,10 @@ build, the rig's frame rate, the bot's fake network and when the bot started, wa
 precondition did not hold, or the bot warned that a line could not do its part, such as "nobody to hit": the run
 proves nothing either way); INCONCLUSIVE (nothing failed, but a check found nothing to judge and said SKIPPED);
 NOT RUN. With --expect-fail: RED (a check failed, so the test catches the bug) or NOT RED (it passed without the fix).
-A run that is not a pass is run once more at once; both are kept in the history. ok the second time is shown as UNRELIABLE, never as a pass.
-Red runs, known reds and crashed games are run once.
+A run that failed is run once more at once; both are kept in the history. ok the second time is shown as UNRELIABLE, never as a pass.
+INVALID runs, red runs, known reds and crashed games are run once; a script whose moment comes by chance asks for a second run in its header (`# second run when INVALID: why`).
+A script ends at the first `log REQUIRE` that does not hold, unless its later lines undo something it did (rig_batches.can_end_at_require) or the game does not answer.
+Before each script the player is put back at the rig's start when far from it; a rig brought up with another -StartCell leaves the player there.
 A test counts once it has been RED on a build without its fix and ok with it.
 Every new script names the ticket it proves in its header (`# ticket: T-n`); one that fails on purpose until a ticket is
 fixed says `# known red: T-n`, and its failure shows as KNOWN RED, never counted as a failure (script_tickets.py).
@@ -341,6 +343,48 @@ def wait_until_in_world(limit):
             pass
         time.sleep(1)
     return None
+
+
+# The start cell of headless.ps1 up, and its move there: this far from the marker 4AFD9 by Mistwatch. The fractions keep the offsets floats in JSON.
+START_CELL = 'Tamriel 34 -9'
+START_MOVE = [{'form': '0x4AFD9'}, -32.5, -911.5, 262.5, False]
+START_PLACE = (140687, -32896)
+# How far from it still counts as there, about one cell: the scripts walk and move the player about within it.
+START_REACH = 4096
+# How long the trip back may load, and the pause after it for the area to settle, both in seconds, as headless.ps1 up gives them.
+START_LOAD_LIMIT = 90
+START_SETTLE = 8
+
+
+def rig_state():
+    """
+    Read what headless.ps1 up noted about the rig it brought up.
+
+    @return Its fields ("save", "startCell" and more); empty when no rig is up.
+    """
+    try:
+        with io.open(os.path.join(os.environ.get('TEMP', ''), 'st-headless-state.json'), encoding='utf-8-sig') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def put_player_at_start():
+    """
+    Put the player back at the rig's start when a script before left them far away: the scripts expect them there, and a bot finds nobody indoors.
+    A rig brought up with another start cell is left as it is, and so is the flat game.
+    """
+    if FLAT or rig_state().get('startCell') != START_CELL:
+        return
+    at = position('14')
+    if not at or math.dist(at[:2], START_PLACE) <= START_REACH:
+        return
+    print("   (the player is at (%.0f, %.0f, %.0f): put back at the rig's start)" % tuple(at), flush=True)
+    papyrus('ObjectReference', 'MoveTo', '14', START_MOVE)
+    # The loading screen does not open at once.
+    time.sleep(3)
+    wait_until_in_world(START_LOAD_LIMIT)
+    time.sleep(START_SETTLE)
 
 
 def why_no_game():
@@ -874,6 +918,12 @@ HISTORY = os.environ.get('LIVE_CHECK_HISTORY') or os.path.join(ROOT, 'build', 'l
 
 # The pause after a script, for the server to take its bot out before the next one joins; the game has dropped the copy within 0.1 s.
 BOT_GONE_PAUSE = 2
+# The same after a bot that was ended: it says no goodbye, so the server notices only when its connection times out.
+BOT_ENDED_PAUSE = 12
+# How long a bot may look for the player before its script is given up, in seconds: it needs about one, and never finds a player who is indoors.
+BOT_JOIN_LIMIT = 60
+# What the bot says when it has joined the player.
+BOT_JOINED = 'In the world: our character is'
 
 
 def now():
@@ -1244,6 +1294,8 @@ class Run:
         self.steps = Steps()
         # Whether the bot reached the script's "log done".
         self.done_seen = False
+        # Whether the script was ended before its last line, at a REQUIRE that did not hold or because the bot found no player.
+        self.ended_early = False
         # True while the game stays inside the save load that outlasted SAVE_LOAD_LIMIT: further checks then fail without waiting again.
         # Cleared once the game answers a check or its health no longer names a save load.
         self.stuck_in_save_load = False
@@ -2464,12 +2516,23 @@ class Run:
         # the pipe meanwhile stops dead, mid-replay. The server then gives its NPCs away (live-copy-knockdown, 2026-10-31).
         output = queue.Queue()
 
+        joined = threading.Event()
+
         def read_bot():
             for line in proc.stdout:
+                if BOT_JOINED in line:
+                    joined.set()
                 output.put(line)
             output.put(None)
 
+        def end_a_bot_that_does_not_join():
+            if not joined.wait(BOT_JOIN_LIMIT) and proc.poll() is None:
+                self.invalid.append('the bot found no player to join within %d s' % BOT_JOIN_LIMIT)
+                self.end_early(proc)
+
         threading.Thread(target=read_bot, daemon=True).start()
+        if not re.search(r'^unseen\b', self.script_text(), re.MULTILINE):
+            threading.Thread(target=end_a_bot_that_does_not_join, daemon=True).start()
         for line in iter(output.get, None):
             log.write(line)
             # As it comes, so a driver beside the script can read it (live-pvp-hand.py).
@@ -2500,10 +2563,17 @@ class Run:
                     why = 'this modlist has no %s' % missing_plugin(text)
                     self.invalid.append('%s (%s)' % (text.strip(), why))
                     print('   INVALID  %s: %s' % (text.strip(), why), flush=True)
+                    if text.startswith('REQUIRE ') and self.can_end_here():
+                        self.end_early(proc)
+                        break
                 elif text.startswith('CHECK '):
                     self.check(text[6:].strip())
                 elif text.startswith('REQUIRE '):
+                    reasons = len(self.invalid)
                     self.check(text[8:].strip(), require=True)
+                    if len(self.invalid) > reasons and self.can_end_here():
+                        self.end_early(proc)
+                        break
                 elif text.strip() in ('DO combat on', 'DO combat off'):
                     on = text.strip().endswith('on')
                     if ensure('tcai', 'is On' if on else 'is Off'):
@@ -3124,12 +3194,7 @@ class Run:
                     try:
                         # The save the session started from (headless.ps1 keeps its name), not the most recent one:
                         # that is wherever the player last played.
-                        started_from = ''
-                        try:
-                            with io.open(os.path.join(os.environ.get('TEMP', ''), 'st-headless-state.json'), encoding='utf-8-sig') as f:
-                                started_from = json.load(f).get('save') or ''
-                        except Exception:
-                            pass
+                        started_from = rig_state().get('save') or ''
                         loaded, asked = load_save(tool, HEALTH, started_from)
                         print('   (load: %s%s)' % (loaded, LOAD_QUESTION_NOTE if asked else ''), flush=True)
                     except Exception as e:
@@ -3190,7 +3255,7 @@ class Run:
         self.results = self.steps.named_results(self.results)
         self.invalid = self.steps.named_invalid(self.invalid)
         # A bot that stops early leaves the checks after it unasked, which must not read as a pass.
-        if not self.done_seen and self.has_done_line():
+        if not self.done_seen and not self.ended_early and self.has_done_line():
             self.invalid.append('the bot stopped before the script\'s end (exit code %s)' % proc.returncode)
         # A crash while this script ran fails it, and the lines after it that could not reach the game add nothing.
         self.crash = crash_in(session_lines()[self.log_start:])
@@ -3234,7 +3299,51 @@ class Run:
                 changed = 'could not be put back (%s)' % type(e).__name__
             if changed:
                 print("   (the player's hands: %s)" % changed, flush=True)
+            if self.ended_early:
+                self.undo_what_ended_early()
         return self.results
+
+    def can_end_here(self):
+        """
+        Whether the script can end at the REQUIRE line just asked, which did not hold: the run is INVALID whatever comes after it.
+        A game that does not answer may be crashing, which its next lines still show, so the script then runs on.
+
+        @return True when it can.
+        """
+        if COULD_NOT_ASK in self.invalid[-1] or not position('14'):
+            return False
+        asked = sum('[script] REQUIRE ' in line for line in self.bot_lines)
+        return rig_batches.can_end_at_require(self.script_text(), asked)
+
+    def end_early(self, bot):
+        """
+        End the script before its last line.
+
+        @param bot The bot's process, which runs the script.
+        """
+        self.ended_early = True
+        print('   (the script ends here: the run is INVALID whatever comes after)', flush=True)
+        bot.terminate()
+
+    def undo_what_ended_early(self):
+        """Undo what the lines a script did not reach would have undone: god mode, combat AI and the actor it placed."""
+        ensure('tcai', 'is Off')
+        ensure('tgm', 'disabled')
+        placed = getattr(self, 'placed', None)
+        if placed:
+            papyrus('ObjectReference', 'Disable', placed, [False])
+
+    def script_text(self):
+        """
+        Read the script as the bot runs it.
+
+        @return Its text, empty when it cannot be read.
+        """
+        try:
+            with io.open(os.path.join(RELEASE, 'scripts', self.script + '.txt'), encoding='utf-8') as f:
+                return f.read()
+        except OSError:
+            return ''
 
     def fail_load(self, what, error, bot):
         """
@@ -3274,26 +3383,19 @@ class Run:
 
     def has_done_line(self):
         """Whether the script marks its end with "log done"."""
-        try:
-            with io.open(os.path.join(RELEASE, 'scripts', self.script + '.txt'), encoding='utf-8') as f:
-                return any(line.strip() == 'log done' for line in f)
-        except OSError:
-            return False
+        return any(line.strip() == 'log done' for line in self.script_text().splitlines())
 
     def judge_referee(self, lines):
         """Fail this run for each rule the client's referee reported broken on a copy, unless the script's header allows it.
 
         @param lines The client log lines written while the script ran.
         """
-        try:
-            with io.open(os.path.join(RELEASE, 'scripts', self.script + '.txt'), encoding='utf-8') as f:
-                text = f.read()
-        except OSError:
-            text = ''
+        text = self.script_text()
         allowed = read_allowed_rules(text)
         self.proves = read_proving_rules(text)
         # The flat game has no VR pose, so its referee judges nothing.
-        if not FLAT and nothing_judged(text, lines):
+        # Nor does a script that ended before the copy was played back.
+        if not FLAT and not self.ended_early and nothing_judged(text, lines):
             self.invalid.append('referee: the copy the bot played the player back to was never posed, so nothing of it was judged')
         broken = breaks_in(lines)
         for rule, (copy, detail) in broken.items():
@@ -3471,7 +3573,7 @@ def run_script(name, expect_fail, facts):
                  'times': dict(run.times, checked=now()), 'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
                  'checks': [{'result': 'skip' if ok is None else ('pass' if ok else 'fail'), 'check': text, 'detail': str(detail)[:300]}
                             for ok, text, detail in results]}, **facts))
-    time.sleep(BOT_GONE_PAUSE)
+    time.sleep(BOT_ENDED_PAUSE if run.ended_early else BOT_GONE_PAUSE)
     return run, results, kind, note
 
 
@@ -3509,6 +3611,8 @@ def main():
     script_hashes = {}
     # What each run proves, for the hub: the tickets its header names (or --ticket gives), and a hash of its commands alone.
     script_proves = {}
+    # The scripts that ask for a second run after an INVALID one.
+    by_chance = set()
     for name in scripts:
         with io.open(os.path.join(src, name + '.txt'), 'rb') as f:
             data = f.read()
@@ -3516,6 +3620,8 @@ def main():
         header_tickets, known_red = read_ticket_header(data.decode('utf-8', errors='replace'))
         tickets, source = merge_tickets(header_tickets, flag_tickets)
         script_proves[name] = {'code_hash': code_hash(data), 'tickets': tickets, 'knownRed': known_red, 'ticketsFrom': source}
+        if rig_batches.comes_by_chance(data.decode('utf-8', errors='replace')):
+            by_chance.add(name)
         with io.open(os.path.join(RELEASE, 'scripts', name + '.txt'), 'wb') as f:
             f.write(add_gates(data.decode('utf-8')).encode('utf-8'))
 
@@ -3554,19 +3660,21 @@ def main():
             failed += 1
             record_not_run(name, no_game)
             continue
+        put_player_at_start()
         facts = dict(script_proves[name], script_hash=script_hashes[name])
         known_red = script_proves[name]['knownRed']
         run, results, kind, note = run_script(name, expect_fail, facts)
-        run_again = rig_batches.needs_second_run(kind, expect_fail, bool(known_red), bool(getattr(run, 'crash', None)))
+        run_again = rig_batches.needs_second_run(kind, expect_fail, bool(known_red), bool(getattr(run, 'crash', None)), name in by_chance)
         no_game = why_no_game() if run_again else ''
         if no_game:
             note += ' (its second run waits for a fresh game: %s)' % no_game
             record_not_run(name, no_game)
         elif run_again:
             print('   -- not a pass: run once more, to tell a real result from a chance one', flush=True)
-            first_note = note
+            put_player_at_start()
+            first_kind, first_note = kind, note
             run, results, second_kind, second_note = run_script(name, expect_fail, dict(facts, rerun=True))
-            kind, note = rig_batches.after_second_run(first_note, second_kind, second_note)
+            kind, note = rig_batches.after_second_run(first_kind, first_note, second_kind, second_note)
         bad = [text for ok, text, _ in results if ok is False]
         total += len(results)
         # A script known red for an open ticket fails on purpose: shown, never counted as a failure.

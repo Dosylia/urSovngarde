@@ -26,7 +26,8 @@ stay
 cell 133C6
 wait 4
 log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
-wait 20
+wait until 60 player cell 133C6
+wait 10
 log REQUIRE player cell 133C6
 log CHECK game alive
 wait 3
@@ -34,7 +35,8 @@ log -- both back out, the bot first: the second loading screen
 cell back
 wait 4
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 40
+wait until 60 ref 4AFD9 near player 1500
+wait 15
 log REQUIRE player cell BAE9
 infront 60
 wait 3

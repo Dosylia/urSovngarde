@@ -34,13 +34,17 @@ wait 2
 
 log -- the player leaves, so the game lets the copy go and the bot is given the character
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
-wait 40
+wait until 60 ref 35E6E near player 1500
+wait until 30 logged Transferring ownership of local actor, server id
+wait 5
 log REQUIRE logged Transferring ownership of local actor, server id
 log DO logmark
 
 log -- the player comes back
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 45
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 logged Stand-in: reference D86A8 is not loaded here
+wait 15
 log CHECK absent Entity: local actor FF[0-9A-F]+ has server id
 log CHECK logged Stand-in: reference D86A8 is not loaded here
 log CHECK game alive

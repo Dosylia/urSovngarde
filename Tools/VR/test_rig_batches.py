@@ -1,4 +1,4 @@
-"""Tests for rig_batches.py: the game sessions of a run, and the second run of a script.
+"""Tests for rig_batches.py: the game sessions of a run, the early end of a script, and its second run.
 
 Run: python Tools/VR/test_rig_batches.py
 """
@@ -92,11 +92,38 @@ class LeavesThePlayerAway(unittest.TestCase):
         self.assertTrue(rig_batches.leaves_the_player_away("log DO papyrus ObjectReference MoveTo 14 9B0A5 f:60 f:0 f:0 b:false\n"))
 
 
+class CanEndAtRequire(unittest.TestCase):
+    def test_a_script_that_only_watched_may_end(self):
+        """Moves of the player, god mode and a placed actor are put back by live-check, so the script may end."""
+        script = ('# header\nlog live x\nwaitfor connected 45\nexpect known me\nlog DO god on\nlog DO place 13BB9\nlog DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false\r\n'
+                  'wait 5\nlog REQUIRE copy 3d\nlog CHECK copy alive\nlog DO god off\n')
+        self.assertTrue(rig_batches.can_end_at_require(script, 1))
+
+    def test_what_only_the_script_undoes_keeps_it_running(self):
+        """An action the script itself undoes later, by the game or the bot, keeps it running to its end."""
+        for line in ('log DO papyrus ActorBase SetEssential A2C8E b:true', 'log DO grab npc right', 'log DO load save Save1', 'log DO console tdetect', 'log DO key w 6000',
+                     'log DO papyrus ObjectReference MoveTo A2C94 14', 'log DO papyrus Actor GetEquippedWeapon 14 b:false as placed', 'log DO place A2C8E essential', 'weather 10A23E', 'activate 1C2D'):
+            self.assertFalse(rig_batches.can_end_at_require(line + '\nlog REQUIRE copy 3d\n', 1), line)
+
+    def test_only_what_ran_before_that_line_counts(self):
+        """The lines after the REQUIRE do not count, and a later REQUIRE is judged on its own."""
+        script = 'log REQUIRE copy 3d\nlog DO grab npc right\nlog REQUIRE held right npc\n'
+        self.assertTrue(rig_batches.can_end_at_require(script, 1))
+        self.assertFalse(rig_batches.can_end_at_require(script, 2))
+        self.assertFalse(rig_batches.can_end_at_require(script, 3))
+
+    def test_the_game_must_be_connected(self):
+        """After one F6 the game is offline; after two it is back."""
+        script = 'log DO f6\nlog REQUIRE logged Disconnected\nlog DO f6\nlog REQUIRE copy 3d\n'
+        self.assertFalse(rig_batches.can_end_at_require(script, 1))
+        self.assertTrue(rig_batches.can_end_at_require(script, 2))
+
+
 class SecondRun(unittest.TestCase):
-    def test_only_a_run_that_did_not_pass_is_repeated(self):
-        """Only a run that did not pass is repeated."""
+    def test_only_a_run_that_failed_is_repeated(self):
+        """Only a run that failed is repeated, not one that passed or proved nothing."""
         self.assertTrue(rig_batches.needs_second_run('failed', False, False, False))
-        self.assertTrue(rig_batches.needs_second_run('invalid', False, False, False))
+        self.assertFalse(rig_batches.needs_second_run('invalid', False, False, False))
         self.assertFalse(rig_batches.needs_second_run('ok', False, False, False))
 
     def test_red_runs_known_reds_and_crashes_are_not_repeated(self):
@@ -105,15 +132,27 @@ class SecondRun(unittest.TestCase):
         self.assertFalse(rig_batches.needs_second_run('failed', False, True, False))
         self.assertFalse(rig_batches.needs_second_run('failed', False, False, True))
 
-    def test_passing_the_second_time_is_not_a_pass(self):
-        """Passing the second time is not a pass."""
-        kind, note = rig_batches.after_second_run('FAILED: copy 3d', 'ok', 'ok')
+    def test_a_script_whose_moment_comes_by_chance_is_tried_again(self):
+        """A script that asks for it is run again after an INVALID run, but not on a red run, and its pass then counts."""
+        self.assertTrue(rig_batches.comes_by_chance('# ticket: T-1\n# second run when INVALID: its moment is short.\nlog live x\n'))
+        self.assertFalse(rig_batches.comes_by_chance('log -- a second run when INVALID\n'))
+        self.assertTrue(rig_batches.needs_second_run('invalid', False, False, False, True))
+        self.assertFalse(rig_batches.needs_second_run('invalid', True, False, False, True))
+        self.assertFalse(rig_batches.needs_second_run('ok', False, False, False, True))
+        kind, note = rig_batches.after_second_run('invalid', 'INVALID: missed', 'ok', 'ok')
+        self.assertEqual(kind, 'ok')
+        self.assertIn('INVALID: missed', note)
+        self.assertEqual(rig_batches.after_second_run('invalid', 'INVALID: missed', 'invalid', 'INVALID: again')[0], 'invalid')
+
+    def test_passing_after_a_failure_is_not_a_pass(self):
+        """Passing the second time after a failure is not a pass."""
+        kind, note = rig_batches.after_second_run('failed', 'FAILED: copy 3d', 'ok', 'ok')
         self.assertEqual(kind, 'unreliable')
         self.assertIn('FAILED: copy 3d', note)
 
     def test_failing_twice_keeps_the_second_verdict(self):
         """Failing twice keeps the second verdict."""
-        self.assertEqual(rig_batches.after_second_run('FAILED: a', 'failed', 'FAILED: b'), ('failed', 'FAILED: b (the first run too: FAILED: a)'))
+        self.assertEqual(rig_batches.after_second_run('failed', 'FAILED: a', 'failed', 'FAILED: b'), ('failed', 'FAILED: b (the first run too: FAILED: a)'))
 
 
 if __name__ == '__main__':

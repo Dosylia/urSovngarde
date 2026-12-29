@@ -37,7 +37,8 @@ log DO console save STFollowerGuard
 wait 10
 log CHECK logged SaveGuard: reference A2C94, hidden here, written to the save as enabled
 log DO load save STFollowerGuard
-wait 60
+wait until 90 atleast 1 Finished loading, triggering visit cell
+wait 15
 log CHECK game alive
 log CHECK ref A2C94 disabled
 
@@ -45,7 +46,8 @@ log -- then loaded with no connection
 log DO f6
 wait 8
 log DO load save STFollowerGuard
-wait 60
+wait until 90 atleast 2 Finished loading, triggering visit cell
+wait 15
 log CHECK ref A2C94 enabled
 
 log -- the control: a plain disable stays in a save
@@ -57,7 +59,8 @@ wait 10
 log DO papyrus ObjectReference EnableNoWait A2C94 b:false
 wait 3
 log DO load save STFollowerControl
-wait 60
+wait until 90 atleast 3 Finished loading, triggering visit cell
+wait 15
 log CHECK ref A2C94 disabled
 log DO papyrus ObjectReference EnableNoWait A2C94 b:false
 wait 3

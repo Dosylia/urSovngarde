@@ -37,6 +37,12 @@ class Words(unittest.TestCase):
         self.assertEqual(regress.verdict_now(['ok']), 'ok')
         self.assertEqual(regress.verdict_now([]), 'not run')
 
+    def test_an_invalid_run_does_not_spoil_a_pass(self):
+        """An INVALID run proves nothing either way, so the other runs decide."""
+        self.assertEqual(regress.verdict_now(['invalid', 'ok']), 'ok')
+        self.assertEqual(regress.verdict_now(['invalid', 'failed']), 'failed')
+        self.assertEqual(regress.verdict_now(['invalid', 'invalid']), 'invalid')
+
     def test_commit_is_read_from_the_build(self):
         """The commit in a build's version, dirty or not."""
         self.assertEqual(regress.commit_of('main@v1.9.83-65-g347e056a-dirty.526ef46'), '347e056a')

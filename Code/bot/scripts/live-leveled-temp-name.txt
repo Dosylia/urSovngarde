@@ -35,13 +35,16 @@ wait 3
 log -- 1. the player leaves; this bot stays and is given the dremora
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
 waitfor owned >= 1 60
-wait 25
+wait until 60 ref 35E6E near player 1500
+wait 10
 log CHECK game alive
 wait 3
 
 log -- 2. the player comes back and is sent the dremora, which is this bot's now
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 45
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 logged HandedAway: server character \w+ came back
+wait 10
 log CHECK game alive
 log REQUIRE logged HandedAway: server character \w+ came back
 log CHECK logged CharacterSpawnRequest, server id: \w+, form id: \w+, local base \w+ \(Unbound Dremora\)

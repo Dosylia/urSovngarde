@@ -21,7 +21,8 @@ log DO god on
 wait 3
 log -- the player and the bot go near the giant
 log DO papyrus ObjectReference MoveTo 14 EA284 f:2500 f:0 f:200 b:false
-wait 30
+wait until 60 ref EA284 near player 3500
+wait 10
 stay
 log REQUIRE papyrus Actor GetEquippedItemType EA284 n:1 is 5
 
@@ -64,7 +65,8 @@ log CHECK papyrus Actor GetEquippedItemType EA284 n:1 is 5
 wait 2
 log -- back to the rig's start, for the scripts after this one
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 20
+wait until 60 ref 4AFD9 near player 1500
+wait 5
 log DO god off
 wait 2
 log done

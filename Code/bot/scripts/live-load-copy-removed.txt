@@ -4,6 +4,7 @@
 #
 # ticket: T-351
 # max runtime: 900
+# second run when INVALID: its moment is a few milliseconds long, and twelve attempts can all miss it.
 #
 # In play a player loaded a save from the Journal Menu while connected, the server removed the other player's copy in the same moment, and the game crashed during the load in its movement code (SkyrimVR.exe+0x714EB2).
 # The journal pauses the game; here this bot leaves the player's range while the journal is open, and the load is asked for at about the same moment.
@@ -36,7 +37,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- the load is asked for and this bot leaves at once
 log DO menu open Journal Menu
@@ -50,7 +53,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- this bot leaves, and the load is asked for 5 ms later
 log DO menu open Journal Menu
@@ -65,7 +70,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- this bot leaves the player's range and the load is asked for at once
 log DO menu open Journal Menu
@@ -79,7 +86,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- the load is asked for and this bot leaves at once
 log DO menu open Journal Menu
@@ -93,7 +102,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- this bot leaves, and the load is asked for 5 ms later
 log DO menu open Journal Menu
@@ -108,7 +119,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- this bot leaves the player's range and the load is asked for at once
 log DO menu open Journal Menu
@@ -122,7 +135,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- the load is asked for and this bot leaves at once
 log DO menu open Journal Menu
@@ -136,7 +151,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- this bot leaves, and the load is asked for 5 ms later
 log DO menu open Journal Menu
@@ -151,7 +168,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- this bot leaves the player's range and the load is asked for at once
 log DO menu open Journal Menu
@@ -165,7 +184,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- the load is asked for and this bot leaves at once
 log DO menu open Journal Menu
@@ -179,7 +200,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log -- this bot leaves, and the load is asked for 5 ms later
 log DO menu open Journal Menu
@@ -194,7 +217,9 @@ log CHECK game alive
 teleport back
 log DO waitfor inworld 60
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 copy 3d
+wait 5
 
 log CHECK game alive
 log REQUIRE logged CopyOff: \w+ left as it is: a save load was asked for, and the load deletes it

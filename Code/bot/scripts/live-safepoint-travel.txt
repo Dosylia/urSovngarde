@@ -15,12 +15,16 @@ wait 3
 
 log -- travel elsewhere: a safe point where the player arrives
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
-wait 40
+wait until 60 ref 35E6E near player 1500
+wait until 30 logged PlayerService: safe point in cell \w+ '.*' at \(1[34]\d{4}, 3\d{4},
+wait 3
 log CHECK logged PlayerService: safe point in cell \w+ '.*' at \(1[34]\d{4}, 3\d{4},
 
 log -- and back
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 40
+wait until 60 ref 4AFD9 near player 1500
+wait until 30 logged PlayerService: safe point in cell \w+ '.*' at \(1[34]\d{4}, -3\d{4},
+wait 3
 log CHECK logged PlayerService: safe point in cell \w+ '.*' at \(1[34]\d{4}, -3\d{4},
 log DO god off
 wait 3

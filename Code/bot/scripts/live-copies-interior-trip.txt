@@ -29,7 +29,8 @@ log DO god on
 wait 3
 log -- the player goes into Riverwood's inn and leaves the bears outside; the bot follows
 log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
-wait 20
+wait until 60 player cell 133C6
+wait 10
 log REQUIRE player cell 133C6
 log CHECK game alive
 log REQUIRE logged CopyGone: \w+ removed as remote
@@ -37,7 +38,8 @@ wait 3
 
 log -- back at the rig's start by Mistwatch
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 40
+wait until 60 ref 4AFD9 near player 1500
+wait 10
 log CHECK game alive
 
 log -- the bot goes into the inn first, and the player follows 4 seconds later
@@ -45,7 +47,8 @@ stay
 cell 133C6
 wait 4
 log DO papyrus ObjectReference MoveTo 14 13486 f:60 f:0 f:0 b:false
-wait 20
+wait until 60 player cell 133C6
+wait 10
 log REQUIRE player cell 133C6
 log CHECK game alive
 wait 3
@@ -54,7 +57,8 @@ log -- both back out, the bot first
 cell out
 wait 4
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 40
+wait until 60 ref 4AFD9 near player 1500
+wait 10
 log CHECK game alive
 log DO god off
 wait 3

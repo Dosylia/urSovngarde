@@ -52,6 +52,17 @@ The full forms are in the docstring at the top of `live-check.py`.
 
 ## What to know
 
+- A script ends at the first `log REQUIRE` that does not hold, as its run is INVALID whatever comes after. So put each
+  one as soon as what it asks is settled, not at the end. A script that changed something its own later lines undo runs
+  on to its end (`can_end_at_require` in `rig_batches.py` lists what counts as that).
+- An INVALID run is not repeated; a failed one is, once. A script whose moment comes by chance asks for a second run in
+  its header: `# second run when INVALID: why`.
+- A test for a crash on freed memory waits 30 s after its last step: one forced on the rig came 24 s after its cause.
+- The player is put back at the rig's start before each script when more than about a cell away, unless the rig came up
+  with another `-StartCell`. Do not end a script with a trip back and a long wait for it.
+- A bot that has not found the player after 60 s is ended, and the run is INVALID.
+- After a trip or a load, wait for what the next lines need, not for the clock: `wait until 60 ref 4AFD9 near player 1500`
+  after a trip to the start, then a few seconds for the area to settle.
 - The bot's script does not wait for the driver's checks. Leave a few seconds (`wait`) after a group of checks before
   the next action, or the action happens while the driver is still asking.
 - A `bot logged` pattern must keep a backslash (`info\] Captured the death of`), or it matches the bot's own echo of

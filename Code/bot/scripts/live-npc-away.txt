@@ -27,7 +27,8 @@ log DO god on
 wait 3
 log -- the player leaves, seventeen cells north
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
-wait 40
+wait until 60 ref 35E6E near player 1500
+wait 10
 
 log -- the bear dies while the player is away
 npclife dead 0
@@ -35,7 +36,8 @@ wait 6
 
 log -- the player comes back
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 45
+wait until 60 ref 4AFD9 near player 1500
+wait 15
 log CHECK npc exists
 log CHECK npc dead
 wait 3

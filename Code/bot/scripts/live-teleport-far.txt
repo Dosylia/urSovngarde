@@ -41,7 +41,8 @@ stay
 log -- the player travels far away; Lydia stays behind, unloaded here
 # To Windhelm's docks (cell 34 8) by Papyrus, 13 cells from where she is let go (cell 21 9): neither is loaded there.
 log DO papyrus ObjectReference MoveTo 14 35E6E f:0 f:0 f:0 b:false
-wait 40
+wait until 60 ref 35E6E near player 1500
+wait 10
 
 log -- the bot lets her go as last seen far from both
 release ref:A2C94 at 90000 40000 0
@@ -54,6 +55,7 @@ log CHECK game inworld
 wait 2
 log -- back to the rig's start, for the scripts after this one
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait 5
 log done
 stop

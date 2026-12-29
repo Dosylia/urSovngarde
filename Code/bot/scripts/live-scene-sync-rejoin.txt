@@ -21,7 +21,8 @@ log DO god on
 
 log -- to the Arcanaeum; Urag is this game's
 log DO console coc WinterholdCollegeArcanaeum
-wait 40
+wait until 60 ref 1C1B4 near player 6000
+wait 10
 log REQUIRE ref 1C1B4 near player 6000
 
 log -- the bot leaves, and the scene begins without it

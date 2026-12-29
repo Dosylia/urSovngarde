@@ -42,7 +42,8 @@ wait 3
 # A load puts the player where the save lies, far from this bot: a party member that far cannot revive, so the server says died, not down.
 log -- back beside this bot, which stands at the rig's start
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait 10
 log REQUIRE game inworld
 
 log -- down in the party (this bot is in it, so the player waits for a revive), then a load two seconds later
@@ -81,7 +82,8 @@ wait 3
 # The last save can lie anywhere, in another worldspace too (FUS Testing's is in Whiterun), where the next script's bot finds no host.
 log -- back to the rig's start
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 30
+wait until 60 ref 4AFD9 near player 1500
+wait 10
 log CHECK game alive
 
 log done

@@ -22,7 +22,8 @@ wait 3
 
 log -- the player leaves
 log DO papyrus ObjectReference MoveTo 14 35E6E f:60 f:0 f:0 b:false
-wait 40
+wait until 60 ref 35E6E near player 1500
+wait 10
 log REQUIRE logged Grid change: reporting centre \(34, 8\)
 
 log -- the other player's game runs a crowd where the player was
@@ -50,7 +51,8 @@ log REQUIRE bot logged info\] \[script\] ok: owned == 12
 log -- the player comes back to all of them at once
 log DO logmark
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 40
+wait until 60 ref 4AFD9 near player 1500
+wait 15
 log REQUIRE game inworld
 log REQUIRE atleast 3 Spawn Actor: \w+, and NPC Chicken
 log CHECK atleast 4 Spawn Actor: \w+, and NPC Aspiring Mage

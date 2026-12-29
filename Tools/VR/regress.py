@@ -546,10 +546,11 @@ def verdict_now(verdicts):
     """One word for a script's runs on the sweep's build.
 
     @param verdicts The verdicts of its runs there, in order.
-    @return 'ok', 'failed', 'unreliable' (ok once, not the other time), or what the last run said.
+    @return 'ok', 'failed', 'unreliable' (ok once, not the other time), or what the last run said; an INVALID run proves nothing, so it does not spoil an ok.
     """
     if not verdicts:
         return 'not run'
+    verdicts = [v for v in verdicts if v != 'invalid'] or verdicts
     if 'ok' in verdicts and any(v != 'ok' for v in verdicts):
         return 'unreliable'
     return verdicts[-1]

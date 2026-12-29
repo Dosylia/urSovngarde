@@ -23,7 +23,8 @@ wait 2
 
 log -- the player leaves
 log DO papyrus ObjectReference MoveTo 14 35E6E f:60 f:0 f:0 b:false
-wait 40
+wait until 60 ref 35E6E near player 1500
+wait 10
 log REQUIRE logged Grid change: reporting centre \(34, 8\)
 
 log -- the bot's Anoriath gets a sword and equips it, out of the player's range
@@ -45,7 +46,8 @@ log REQUIRE bot logged \[script\] NPC \w+ equips 12EB7
 
 log -- the player comes back, and this game makes the copy
 log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
-wait 40
+wait until 60 ref 4AFD9 near player 1500
+wait 15
 log REQUIRE game inworld
 log CHECK npc exists
 log CHECK npc count 12EB7 1
