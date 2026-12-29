@@ -8,6 +8,13 @@ struct Memory
 {
     [[nodiscard]] static void* Allocate(size_t aSize) noexcept;
     static void Free(void* apData) noexcept;
+    /**
+     * Give memory back that the game allocated with an alignment of its own.
+     * The game keeps such memory apart, and Free would hand it to the wrong side.
+     *
+     * @param apData The memory; null does nothing.
+     */
+    static void FreeAligned(void* apData) noexcept;
 
     template <class T> static T* Allocate() noexcept
     {

@@ -2,7 +2,9 @@
 
 #ifdef SKYRIMVR
 // Freed skeleton nodes are held a moment before their memory goes back, and animation bone tables left on them are moved to the new nodes.
-// One that something still writes to is never given back.
+// A node that something still writes to is never given back.
+// A bone tree cut out of a live NPC's skeleton is held with its bones and the NPC's animation is taken off it, instead of writing into freed memory.
+// Writes to a held tree's bones are not looked for: an actor outside the high process list keeps its animation on the tree, and its bones go back after the hold.
 // A skeleton rebuilt for character creation or a race change left the player's animation writing WEAPON and SHIELD into freed memory.
 namespace BoneHold
 {

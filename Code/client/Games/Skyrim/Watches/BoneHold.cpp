@@ -24,7 +24,9 @@
 
 // A skeleton rebuilt for character creation or a race change leaves bones the game still writes to: the player's animation kept WEAPON and SHIELD on the freed nodes and wrote their pose there each frame.
 // The destructor of the plain node class is hooked, and every freed named node is held a while before its memory goes back, so such a write lands in memory nothing else uses.
+// The same goes for the bone tree, the node that keeps most of an NPC's bones in one array: that array is held with it (TakeBones).
 // A node found written while it is held is never given back (BoneHoldRules::MayGoBack), as its writer may write again at any time.
+// A bone tree's array is not looked at for writes: only its animation entries are emptied (RepairGraphs, the player and the high process list).
 // Each frame the animation graphs' bone tables are checked, and an entry on a held node is moved to the node of the same name (RepairGraphsOf).
 // A held node's transforms are compared as it is held, and a held node gets a class table that only records its callers, so whatever still reaches it is told.
 // The first held node found written also gets a hardware write watch, to name the code that writes it.
@@ -48,8 +50,16 @@ constexpr uint32_t kFirstPersonHandOffset = 0x598; // PlayerCharacter's first-pe
 constexpr size_t kMaxPlayerNodes = 4096;
 constexpr uint32_t kLocalPositionOffset = kLocalOffset + 0x24; // after the local rotation
 
+// A bone tree (BSFlattenedBoneTree), read from the game image: its destructor 0x140cafca0 and the pose-to-node loop 0x140b3c260.
+constexpr uint32_t kTreeBoneCountOffset = 0x150;
+constexpr uint32_t kTreeBonesOffset = 0x158; // the bone array: each bone's local transform first, then its world transform at +0x34
+constexpr uint32_t kTreeBoneSize = 0x80;
+constexpr uint32_t kTreeBoneNodeOffset = 0x70; // the bone's own node, null until something asks for it by name
+constexpr uint32_t kTreeBoneNameOffset = 0x78;
+
 using TDestructor = void*(void*, uint32_t);
 std::atomic<TDestructor*> s_pReal{nullptr};
+std::atomic<TDestructor*> s_pRealTree{nullptr};
 std::atomic<void**> s_pVTable{nullptr};
 std::atomic<BoneHold::DestroyObserver> s_observer{nullptr};
 
@@ -57,6 +67,7 @@ std::atomic<BoneHold::DestroyObserver> s_observer{nullptr};
 struct Held
 {
     uint8_t* pMemory;
+    uint8_t* pBones; // a bone tree's bone array; null for a plain node
     char Name[48];
     std::chrono::steady_clock::time_point FreedAt;
     uint64_t Frame;
@@ -74,6 +85,13 @@ struct HeldList
     size_t Count = 0;
 
     Held& At(size_t aIndex) noexcept { return pItems[(First + aIndex) % Max]; }
+};
+
+// The memory of a held node whose hold is over: its own, and a bone tree's bone array.
+struct NodeMemory
+{
+    uint8_t* pNode;
+    uint8_t* pBones;
 };
 
 // Something that reached a held node: a write to its transforms, or a call through its class table.
@@ -130,6 +148,7 @@ constexpr uint32_t kGraphBoneNodesOffset = 0x160; // BSTArray of {NiNode*, int32
 constexpr uint32_t kGraphHolderOffset = 0x210;
 constexpr uint32_t kGraphRootOffset = 0x218;
 constexpr uint32_t kBoneNodeEntrySize = 0x10;
+constexpr uint32_t kBoneNodeIndexOffset = 0x8; // the bone's place in the array of the bone tree the entry holds; negative when it holds the bone's own node
 constexpr uint32_t kFormIdOffset = 0x14;
 size_t s_graphRepairs = 0;
 std::atomic<uint64_t> s_watchAddress{0};
@@ -225,9 +244,9 @@ void MarkPosition(uint8_t* apMemory) noexcept
  *
  * @param aList The list.
  * @param aPlayer Whether it is the long hold, the player's bones'.
- * @return Its memory, to be freed; null when it is kept.
+ * @return Its memory, to be freed; none when it is kept.
  */
-uint8_t* PopOldest(HeldList& aList, bool aPlayer) noexcept
+NodeMemory PopOldest(HeldList& aList, bool aPlayer) noexcept
 {
     Held& oldest = aList.At(0);
     LookAt(oldest, aPlayer);
@@ -238,7 +257,7 @@ uint8_t* PopOldest(HeldList& aList, bool aPlayer) noexcept
         ++s_playerHeld.Count;
         aList.First = (aList.First + 1) % aList.Max;
         --aList.Count;
-        return nullptr;
+        return {};
     }
     if (!cGoesBack)
         s_kept.insert_or_assign(oldest.pMemory, Kept{oldest.Name, oldest.FreedAt});
@@ -256,7 +275,19 @@ uint8_t* PopOldest(HeldList& aList, bool aPlayer) noexcept
     }
     aList.First = (aList.First + 1) % aList.Max;
     --aList.Count;
-    return cGoesBack ? oldest.pMemory : nullptr;
+    return cGoesBack ? NodeMemory{oldest.pMemory, oldest.pBones} : NodeMemory{};
+}
+
+/**
+ * Give a held node's memory back to the game.
+ *
+ * @param acMemory The memory; none does nothing.
+ */
+void GiveBack(const NodeMemory& acMemory) noexcept
+{
+    if (acMemory.pNode)
+        Memory::Free(acMemory.pNode);
+    Memory::FreeAligned(acMemory.pBones);
 }
 
 // Every slot of a held node's class table: records who called, does nothing, answers null.
@@ -291,18 +322,70 @@ void* DeadNodeCall(void* apThis)
     return nullptr;
 }
 
+// TEMPORARY: the code that freed each of the last bone trees, told when an animation is found still bound to one (DescribeTreeFree).
+struct TreeFree
+{
+    const void* pTree;
+    uint32_t Thread;
+    USHORT Depth;
+    void* Frames[24];
+};
+TreeFree s_treeFrees[64]{};
+size_t s_treeFreeCount = 0;
+
 /**
- * The plain node class's destructor, hooked: a named node being freed is destroyed as the game would, but its memory is held (HeldList).
+ * TEMPORARY: keep the stack that frees a bone tree.
+ *
+ * @param apTree The tree being destroyed.
+ */
+void NoteTreeFree(const void* apTree) noexcept
+{
+    TreeFree treeFree{};
+    treeFree.pTree = apTree;
+    treeFree.Thread = GetCurrentThreadId();
+    treeFree.Depth = GameStack::Capture(treeFree.Frames, static_cast<USHORT>(std::size(treeFree.Frames)));
+    std::scoped_lock lock(s_heldLock);
+    s_treeFrees[s_treeFreeCount++ % std::size(s_treeFrees)] = treeFree;
+}
+
+/**
+ * Take the bone array out of a bone tree about to be destroyed, so the game's destructor does not free it.
+ * The tree still points at it: an animation left on the tree writes its poses there, and a skin left on it reads its bones there.
+ * Each bone's name is let go, as the destructor would, and its own node is forgotten, as that node goes with the tree.
+ *
+ * @param apTree The tree.
+ * @return The array; null when the tree has none.
+ */
+uint8_t* TakeBones(uint8_t* apTree) noexcept
+{
+    uint32_t& count = *reinterpret_cast<uint32_t*>(apTree + kTreeBoneCountOffset);
+    uint8_t* pBones = *reinterpret_cast<uint8_t**>(apTree + kTreeBonesOffset);
+    if (!pBones || count == 0)
+        return nullptr;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint8_t* pBone = pBones + static_cast<size_t>(i) * kTreeBoneSize;
+        *reinterpret_cast<void**>(pBone + kTreeBoneNodeOffset) = nullptr;
+        reinterpret_cast<BSFixedString*>(pBone + kTreeBoneNameOffset)->Release();
+    }
+    // The destructor frees the array only of a tree that has bones.
+    count = 0;
+    return pBones;
+}
+
+/**
+ * Destroy a node as the game would, but hold the memory of a named one being freed (HeldList).
  *
  * @param apThis The node.
  * @param aFlags The game's flags; the lowest asks for the memory to be freed too.
+ * @param apReal The game's destructor for the node's class.
+ * @param aIsTree Whether the node is a bone tree.
  * @return The node, as the game's destructor returns it.
  */
-void* HookDestructor(void* apThis, uint32_t aFlags)
+void* DestroyAndHold(void* apThis, uint32_t aFlags, TDestructor* apReal, bool aIsTree)
 {
-    TDestructor* pReal = s_pReal.load(std::memory_order_acquire);
     // Only set before the hook goes in, so this does not happen; the object is then left alive rather than called through nothing.
-    if (!pReal)
+    if (!apReal)
         return apThis;
 
     auto* pBytes = static_cast<uint8_t*>(apThis);
@@ -312,33 +395,61 @@ void* HookDestructor(void* apThis, uint32_t aFlags)
     // Only a named node that is being freed is held; an unnamed one is no bone.
     const char* pName = *reinterpret_cast<const char* const*>(pBytes + kNameOffset);
     if (!(aFlags & 1) || !pName || !pName[0])
-        return pReal(apThis, aFlags);
+        return apReal(apThis, aFlags);
 
     Held held{};
     held.pMemory = pBytes;
     CopyName(pName, held.Name);
+    if (aIsTree)
+    {
+        NoteTreeFree(apThis);
+        held.pBones = TakeBones(pBytes);
+    }
     // Destroyed, its memory kept.
-    pReal(apThis, aFlags & ~1u);
+    apReal(apThis, aFlags & ~1u);
     *reinterpret_cast<void**>(pBytes) = s_deadVTable;
     MarkPosition(pBytes);
     held.FreedAt = std::chrono::steady_clock::now();
     held.Frame = MainLoopFrame();
     std::memcpy(held.Transforms, pBytes + kLocalOffset, kTransformsBytes);
 
-    uint8_t* pToFree = nullptr;
+    NodeMemory toFree{};
     {
         std::scoped_lock lock(s_heldLock);
         const bool cPlayer = s_playerNodes.contains(apThis);
         HeldList& list = cPlayer ? s_playerHeld : s_held;
         if (list.Count == list.Max)
-            pToFree = PopOldest(list, cPlayer);
+            toFree = PopOldest(list, cPlayer);
         list.At(list.Count) = held;
         ++list.Count;
         ++(cPlayer ? s_playerHeldTotal : s_heldTotal);
     }
-    if (pToFree)
-        Memory::Free(pToFree);
+    GiveBack(toFree);
     return apThis;
+}
+
+/**
+ * The plain node class's destructor, hooked (DestroyAndHold).
+ *
+ * @param apThis The node.
+ * @param aFlags The game's flags; the lowest asks for the memory to be freed too.
+ * @return The node, as the game's destructor returns it.
+ */
+void* HookDestructor(void* apThis, uint32_t aFlags)
+{
+    return DestroyAndHold(apThis, aFlags, s_pReal.load(std::memory_order_acquire), false);
+}
+
+/**
+ * The bone tree class's destructor, hooked (DestroyAndHold).
+ *
+ * @param apThis The tree.
+ * @param aFlags The game's flags; the lowest asks for the memory to be freed too.
+ * @return The tree, as the game's destructor returns it.
+ */
+void* HookTreeDestructor(void* apThis, uint32_t aFlags)
+{
+    return DestroyAndHold(apThis, aFlags, s_pRealTree.load(std::memory_order_acquire), true);
 }
 
 /**
@@ -346,7 +457,7 @@ void* HookDestructor(void* apThis, uint32_t aFlags)
  */
 void ReleaseOldHeld() noexcept
 {
-    uint8_t* toFree[256];
+    NodeMemory toFree[256];
     size_t count = 0;
     const auto cNow = std::chrono::steady_clock::now();
     static auto s_nextLook = cNow;
@@ -354,8 +465,8 @@ void ReleaseOldHeld() noexcept
         std::scoped_lock lock(s_heldLock);
         for (HeldList* pList : {&s_held, &s_playerHeld})
             while (pList->Count && count < std::size(toFree) && cNow - pList->At(0).FreedAt >= pList->HoldFor)
-                if (uint8_t* pMemory = PopOldest(*pList, pList == &s_playerHeld))
-                    toFree[count++] = pMemory;
+                if (const NodeMemory cMemory = PopOldest(*pList, pList == &s_playerHeld); cMemory.pNode)
+                    toFree[count++] = cMemory;
         // Once a second, so a write to one of the player's bones is told within a second rather than when it goes.
         if (cNow >= s_nextLook)
         {
@@ -365,7 +476,7 @@ void ReleaseOldHeld() noexcept
         }
     }
     for (size_t i = 0; i < count; ++i)
-        Memory::Free(toFree[i]);
+        GiveBack(toFree[i]);
 }
 
 void CopyStack(const uint64_t* apStack, uint64_t (&aOut)[24]) noexcept
@@ -557,6 +668,57 @@ void DescribeGraphRoot(TESObjectREFR* apRefr, uint32_t aGraph, void* apRoot) noe
 }
 
 /**
+ * TEMPORARY: name the code that freed a bone tree, for a log line.
+ *
+ * @param apTree The freed tree; only its address is used.
+ * @return The thread and the stack; that they are gone when too many trees were freed since.
+ */
+std::string DescribeTreeFree(const void* apTree) noexcept
+{
+    TreeFree found{};
+    {
+        std::scoped_lock lock(s_heldLock);
+        // The newest first: an address can serve one tree after another.
+        for (size_t n = 0; n < std::min(s_treeFreeCount, std::size(s_treeFrees)) && !found.pTree; ++n)
+            if (const TreeFree& cFree = s_treeFrees[(s_treeFreeCount - 1 - n) % std::size(s_treeFrees)]; cFree.pTree == apTree)
+                found = cFree;
+    }
+    if (!found.pTree)
+        return fmt::format("before the last {} trees, its stack is gone", std::size(s_treeFrees));
+    return fmt::format("on thread {} (main thread {}) by {}", found.Thread, GameMainThreadId(), GameStack::Describe(found.Frames, found.Depth));
+}
+
+/**
+ * Empty the entries of an animation bone table that name a bone inside a held bone tree; the pose loop skips an empty one.
+ * They are not moved to another tree: the bone's place in the array says nothing there.
+ * The actor then stands without these bones until its 3D is loaded again.
+ *
+ * @param aFormId The actor, for the log.
+ * @param apEntries The bone table's entries.
+ * @param aCount How many entries it holds.
+ */
+void EmptyFreedTreeEntries(uint32_t aFormId, uint8_t* apEntries, uint32_t aCount) noexcept
+{
+    const void* pFreedTree = nullptr;
+    uint32_t emptied = 0;
+    for (uint32_t i = 0; i < aCount; ++i)
+    {
+        uint8_t* pEntry = apEntries + i * kBoneNodeEntrySize;
+        void*& tree = *reinterpret_cast<void**>(pEntry);
+        void* pVTable = nullptr;
+        if (*reinterpret_cast<int32_t*>(pEntry + kBoneNodeIndexOffset) < 0 || !tree || !GuardedRead::Value(tree, pVTable) || pVTable != s_deadVTable)
+            continue;
+        pFreedTree = tree;
+        tree = nullptr;
+        ++emptied;
+    }
+    static size_t s_told = 0;
+    if (emptied > 0 && NodeWatch::IsTold(++s_told))
+        spdlog::warn("GraphRebind: actor {:X} lost its bone tree {}; {} animation entries on it emptied; it was freed {} ({} so far)", aFormId, fmt::ptr(pFreedTree), emptied,
+                     DescribeTreeFree(pFreedTree), s_told);
+}
+
+/**
  * Move an actor's animation bone table entries off freed nodes.
  * An actor's animation graphs keep, for each animated bone, the node its pose is written to.
  * A skeleton rebuilt for a race change or character creation can leave such an entry on the old, freed node: the pose is then written into freed memory each frame.
@@ -580,6 +742,8 @@ void RepairGraphsOf(TESObjectREFR* apRefr) noexcept
             auto* pData = *reinterpret_cast<uint8_t**>(pGraph + kGraphBoneNodesOffset);
             const uint32_t cSize = *reinterpret_cast<uint32_t*>(pGraph + kGraphBoneNodesOffset + 0x10);
             void* pRoot = *reinterpret_cast<void**>(pGraph + kGraphRootOffset);
+            if (pData)
+                EmptyFreedTreeEntries(apRefr->formID, pData, std::min(cSize, 1024u));
             bool rootTold = false;
             for (uint32_t i = 0; pData && i < cSize && i < 1024; ++i)
             {
@@ -783,7 +947,26 @@ std::string ClassOf(const void* apVTable) noexcept
 }
 
 /**
- * Hook the destructor of the class of the first node with this name found on a loaded actor.
+ * Put a hook in the first slot of a class table, the class's destructor.
+ *
+ * @param apVTable The class table.
+ * @param apHook The hook.
+ * @param aReal Receives the game's destructor, before the hook goes in.
+ * @return False when the table cannot be written.
+ */
+bool HookDestructorSlot(void** apVTable, TDestructor* apHook, std::atomic<TDestructor*>& aReal) noexcept
+{
+    DWORD oldProtect = 0;
+    if (!VirtualProtect(&apVTable[0], sizeof(void*), PAGE_READWRITE, &oldProtect))
+        return false;
+    aReal.store(reinterpret_cast<TDestructor*>(apVTable[0]), std::memory_order_release);
+    apVTable[0] = reinterpret_cast<void*>(apHook);
+    VirtualProtect(&apVTable[0], sizeof(void*), oldProtect, &oldProtect);
+    return true;
+}
+
+/**
+ * Hook the destructor of the class of the first node with this name found on a loaded actor, and the bone tree class's.
  *
  * @param acName The node's name; the eye bone's.
  */
@@ -804,13 +987,12 @@ void HookFromALoadedActor(const BSFixedString& acName) noexcept
         for (void*& slot : s_deadVTable)
             slot = reinterpret_cast<void*>(&DeadNodeCall);
 
-        DWORD oldProtect = 0;
-        if (!VirtualProtect(&pVTable[0], sizeof(void*), PAGE_READWRITE, &oldProtect))
+        if (!HookDestructorSlot(pVTable, &HookDestructor, s_pReal))
             return;
-        s_pReal.store(reinterpret_cast<TDestructor*>(pVTable[0]), std::memory_order_release);
         s_pVTable.store(pVTable, std::memory_order_release);
-        pVTable[0] = reinterpret_cast<void*>(&HookDestructor);
-        VirtualProtect(&pVTable[0], sizeof(void*), oldProtect, &oldProtect);
+        POINTER_SKYRIMSE(void*, s_treeVTable, 9000018, 9000018);
+        if (!HookDestructorSlot(s_treeVTable.Get(), &HookTreeDestructor, s_pRealTree))
+            spdlog::error("BoneHold: the bone tree class's destructor could not be hooked; a freed bone tree is not held");
         spdlog::info("EyeBoneWatch: the destruction of {} ({}) is watched for a node freed while its parent still holds it (found on {:X}'s eye bone); freed named nodes are held {} ms, the player's own {} s",
                      ClassOf(pVTable), ModuleImage::Where(pVTable), pRefr->formID, kHoldFor.count(), kPlayerHoldFor.count());
         return;

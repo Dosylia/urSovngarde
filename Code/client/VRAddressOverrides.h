@@ -3164,4 +3164,8 @@ static constexpr VRAddressOverrideEntry kVRAddressOverrides[] = {
 
     // The Sleep/Wait menu's OK callback (AE 524025): the menu at args+0x18, the hours at [[args+0x28]+0x10], then the sleep or the wait start.
     { 9000017u, 0x08eaca0u },
+
+    // BSFlattenedBoneTree's vtable, the class of the node that keeps an NPC's bones in one array (BoneHold holds a freed one).
+    // CommonLibVR's Offsets_VTABLE.h: VTABLE_BSFlattenedBoneTree.
+    { 9000018u, 0x17f19b8u },
 };

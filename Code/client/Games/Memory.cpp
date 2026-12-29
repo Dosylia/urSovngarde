@@ -68,6 +68,18 @@ void Memory::Free(void* apData) noexcept
     TiltedPhoques::ThisCall(RealFormFree, GameHeap::Get(), apData, false);
 }
 
+/**
+ * Give memory back that the game allocated with an alignment of its own.
+ * The game keeps such memory apart, and Free would hand it to the wrong side.
+ *
+ * @param apData The memory; null does nothing.
+ */
+void Memory::FreeAligned(void* apData) noexcept
+{
+    if (apData)
+        TiltedPhoques::ThisCall(RealFormFree, GameHeap::Get(), apData, true);
+}
+
 static bool IsFormAllocateReplacedByEF(TFormAllocate** appOutEngineFixesAlloc) noexcept
 {
     POINTER_SKYRIMSE(TFormAllocate, s_formAllocate, 68115, 66859);
