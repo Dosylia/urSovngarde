@@ -1,0 +1,13 @@
+# One of the players beside the bot of live-crowd-eight.txt: stands in front of the player, armed, and swings as the recorded player did.
+# live-check.py gives each its own copy ("DO bots"), with its place in the rows.
+log other player {number}
+waitfor connected 45
+equip 12E49
+equip 12E4B
+equip 12E46
+equip 12EB7
+draw on
+infront {distance}
+walk rel {side} 0 400
+capturefile load crowd-player
+replay me 200

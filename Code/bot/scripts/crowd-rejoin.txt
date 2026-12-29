@@ -1,0 +1,36 @@
+# One of seven players who bring an NPC each, all leave at once and all join again at once, while the first player stays.
+# Then all eight leave and join again, which empties the server.
+#
+#   python Tools\VR\crowd-check.py rejoin
+#
+# The first report must show all eight NPCs run by the player who stayed, the second no NPC at all: all their owners had gone.
+log player {number} of a full server
+waitfor connected 45
+ownership accept
+waitfor players == 7 60
+npc temp 23A8A
+waitfor owned >= 1 20
+expect owned >= 1
+wait 6
+
+log -- seven leave at once, and join again at once
+disconnect
+wait 5
+reconnect
+waitfor players == 7 30
+expect players == 7
+wait 5
+report
+wait 5
+
+log -- all eight leave at once, and join again at once
+disconnect
+wait 5
+reconnect
+waitfor players == 7 30
+expect players == 7
+wait 5
+report
+wait 2
+log done
+stop

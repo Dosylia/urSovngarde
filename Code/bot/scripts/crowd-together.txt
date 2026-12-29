@@ -1,0 +1,25 @@
+# One of eight players in one place: they all walk apart, each takes a different damage, and all must see the same.
+#
+#   python Tools\VR\crowd-check.py together
+#
+# crowd-check.py gives each bot its own copy: {number} is its own number, and a line with {other_number} is there once for every other player.
+# The report at the end is compared between all eight bots.
+log player {number} of a full server
+waitfor connected 45
+waitfor players == 7 60
+expect players == 7
+wait 2
+
+log -- all walk apart at once
+walk rel {east} {north} 300
+damage {damage}
+waitfor health {other_number} == {other_health} 15
+expect health {other_number} == {other_health}
+wait 4
+
+log -- everyone stands still: where is each of them, seen from here
+expect players == 7
+report
+wait 2
+log done
+stop

@@ -1,0 +1,30 @@
+# The first of the eight players of crowd-rejoin.txt: stays while the other seven leave and join again, then leaves with them.
+log player {number} stays
+waitfor connected 45
+ownership accept
+waitfor players == 7 60
+npc temp 23A8A
+waitfor owned == 1 20
+expect owned == 1
+
+log -- the other seven leave, and their NPCs come here
+waitfor players == 0 40
+expect players == 0
+waitfor players == 7 40
+expect players == 7
+wait 5
+expect owned == 8
+report
+wait 5
+
+log -- all eight leave at once, and join again at once
+disconnect
+wait 5
+reconnect
+waitfor players == 7 30
+expect players == 7
+wait 5
+report
+wait 2
+log done
+stop

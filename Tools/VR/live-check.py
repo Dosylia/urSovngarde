@@ -120,6 +120,11 @@ game's IsEquipped does not count it); `lefthand|righthand <hex>` asks which weap
 `log CHECK distinct <most> <regular expression with one group>` passes when the client has logged at least one and
 at most that many different values of the group since the script began.
 `log CHECK absent <regular expression>` passes when the client has written no such line since the script began.
+`log DO bots <n> <script>` brings the players beside the script's own bot to that number (other_bots.py): the missing ones join all at once,
+those too many vanish all at once, as when their games crash. Each runs its own copy of that script and ends with this one.
+`log CHECK crowd <n> 3d` passes when the game draws exactly that many other players' bodies, the bot's included, and none of one that is gone.
+`log DO measure <name>` starts a measurement of the game's frames; `log CHECK measured <name>` passes once the first half minute that lies wholly after it is over.
+`log CHECK measured <name> mod atmost <ms>` passes when the mod then took no more than that of a frame, on average.
 A script line `wait until <seconds> <check>` holds the bot until that CHECK would pass, or the seconds are over;
 it records nothing, so the CHECK that follows still judges. Prefer it to a fixed `wait` wherever a check says what is waited for.
 The client judges every other player's copy it draws all the time ("Referee:" lines, CopyRules.h).
@@ -180,6 +185,7 @@ Checks are asked while the script carries on, so a script puts a wait after each
 import contextlib, hashlib, io, json, math, os, queue, re, shutil, subprocess, sys, threading, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bot_server import stop_release_servers, test_server_address  # noqa: E402
 import menupage  # noqa: E402
 from pcfolders import client_dir, fus_root  # noqa: E402
 from plugin_call import call, game_pid  # noqa: E402
@@ -187,6 +193,8 @@ from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, load_save, wait_fo
 from journey_steps import Steps  # noqa: E402
 from referee_lines import breaks_in, nothing_judged, read_allowed_rules, read_proving_rules, watched_in  # noqa: E402
 from script_gate import GATE_FILE, add_gates  # noqa: E402
+from other_bots import OtherBots  # noqa: E402
+from perf_lines import read_perf  # noqa: E402
 import rig_batches  # noqa: E402
 from script_tickets import code_hash, merge_tickets, read_ticket_header  # noqa: E402
 
@@ -195,24 +203,6 @@ sys.path.insert(0, os.path.join(ROOT, 'Tools', 'Flat'))
 from cross_games import flat_game  # noqa: E402
 
 RELEASE = os.path.join(ROOT, 'build', 'windows', 'x64', 'release')
-
-
-def test_server_address():
-    """
-    The local test server's address, with the port the release folder's server listens on (its STServer.ini), as headless.ps1 gives the game.
-    When another server holds 10578, the port is moved in that ini, and the bot goes where the game goes.
-
-    @return "127.0.0.1:<port>", 10578 when the ini names none.
-    """
-    try:
-        with open(os.path.join(RELEASE, 'config', 'STServer.ini'), encoding='utf-8-sig', errors='replace') as f:
-            for line in f:
-                m = re.match(r'\s*uPort\s*=\s*(\d+)', line)
-                if m:
-                    return '127.0.0.1:' + m.group(1)
-    except OSError:
-        pass
-    return '127.0.0.1:10578'
 
 # Finds the first shown element a CSS selector matches that holds a text, and clicks it when asked; true when there is one.
 # The rig's page is hidden, so a closed popup never ends its closing animation: one Angular marks as being removed does not count.
@@ -944,13 +934,6 @@ def record(entry):
         print('(history not written: %s)' % e, flush=True)
 
 
-def stop_release_servers():
-    """Stops the servers started from the release folder, never one started elsewhere (such as the owner's own)."""
-    command = ("Get-Process urSovngardeServer, SkyrimTogetherServer -ErrorAction SilentlyContinue | "
-               "Where-Object { $_.Path -and $_.Path.StartsWith('%s', 'OrdinalIgnoreCase') } | Stop-Process -Force" % RELEASE)
-    subprocess.run(['powershell', '-NoProfile', '-Command', command], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
 def restart_server(while_down=None):
     """Server down and up again; returns how long the game took to be back in, or raises. `while_down` is a console
     command run once the game has noticed the server is gone, before it comes back."""
@@ -1320,6 +1303,10 @@ class Run:
         # "CHECK health <actor> mark": actor -> its health then; "CHECK health <actor> lost <name>": name -> what it lost since.
         self.health_marks = {}
         self.losses = {}
+        # "DO bots": the players beside this script's own bot.
+        self.others = OtherBots()
+        # "DO measure": name -> how many lines the client log had then.
+        self.measures = {}
 
     def subject(self, who):
         sid = self.bot_id if who == 'copy' else self.npc_id
@@ -1329,6 +1316,16 @@ class Run:
         if not form:
             return None, 'the game logged no spawn for server id %s' % sid
         return form, None
+
+    def bodies_drawn(self, server_ids):
+        """
+        Which of these characters this game draws now.
+
+        @param server_ids Their server ids.
+        @return The form ids of those whose 3D is loaded, each once.
+        """
+        forms = {form_of_server_id(server_id) for server_id in server_ids} - {None}
+        return {form for form in forms if papyrus('ObjectReference', 'Is3DLoaded', form) is True}
 
     def papyrus_argument(self, word):
         """One argument of a "papyrus" line: a form by its hex id, n:<number>, f:<float>, b:true, b:false, s:<text>, none, or copy, npc or placed.
@@ -1967,6 +1964,20 @@ class Run:
                 hits = [l for l in session_lines()[self.log_from:] if rx.search(l)]
                 ok = not hits
                 detail = 'none' if ok else '%d lines, e.g. %s' % (len(hits), hits[0][35:140].strip())
+            elif who == 'crowd' and words[2:] == ['3d']:
+                # "crowd <n> 3d": exactly that many other players' bodies are drawn, and none of one that is gone. A form id a gone body had may serve a new one.
+                here = self.bodies_drawn([self.bot_id] + self.others.ids())
+                ghosts = self.bodies_drawn(self.others.gone_ids()) - here
+                ok = len(here) == int(what) and not ghosts
+                detail = '%d drawn%s' % (len(here), ', and still %s of players who are gone' % ', '.join(sorted(ghosts)) if ghosts else '')
+            elif who == 'measured':
+                # The half minute the mark fell into is not all of what it marks, so the one after it counts.
+                halves = read_perf(session_lines()[self.measures[what]:]) if what in self.measures else []
+                if len(halves) < 2:
+                    detail = 'no whole half minute since "DO measure %s"' % what
+                else:
+                    ok = words[2:4] != ['mod', 'atmost'] or halves[1]['mod'] <= float(words[4])
+                    detail = '%(fps)d fps, 95 %% of frames under %(p95).1f ms, longest %(longest).0f ms, the mod took %(mod).2f ms of a frame' % halves[1]
             elif who == 'atleast':
                 # "atleast <n> <regular expression>": the client wrote at least n such lines since this script began.
                 wanted = int(words[1])
@@ -2538,14 +2549,15 @@ class Run:
             # As it comes, so a driver beside the script can read it (live-pvp-hand.py).
             log.flush()
             self.bot_lines.append(line)
-            m = re.search(r'ok: known me \(([0-9A-Fa-f]+) is known\)', line) or re.search(r'Character assigned.*?([0-9A-Fa-f]+)', line)
-            if m and not self.bot_id:
+            # A bot that leaves and joins again gets a new character, so the newest line counts.
+            m = re.search(BOT_JOINED + r' ([0-9A-F]+)', line)
+            if m:
                 self.bot_id = m.group(1)
-                self.times['bot in world'] = now()
+                self.times.setdefault('bot in world', now())
             m = re.search(r'NPC registered as actor ([0-9A-Fa-f]+)', line)
             if m:
                 self.npc_id = m.group(1)
-            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO vrswing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO waitfor inworld \d+|DO until \d+ .*|DO papyrus .*|DO pickup own|DO logmark|DO export .*|DO page .*|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|SHOT .*|--.*|done)$', line.rstrip())
+            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO vrswing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO waitfor inworld \d+|DO until \d+ .*|DO papyrus .*|DO pickup own|DO logmark|DO export .*|DO page .*|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|DO bots .*|DO measure .*|SHOT .*|--.*|done)$', line.rstrip())
             if m:
                 text = m.group(1)
                 if text.startswith('DO '):
@@ -2778,6 +2790,16 @@ class Run:
                     print('   INVALID  %s: %s' % (text.strip(), why), flush=True)
                 elif text.startswith('DO sleep '):
                     time.sleep(int(text.split()[2]))
+                elif text.startswith('DO bots '):
+                    count, script = text.split()[2:4]
+                    place = position('14')
+                    if place:
+                        self.others.set_count(int(count), script, place, self.bot_env)
+                        print('   (%s players beside the bot)' % count, flush=True)
+                    else:
+                        self.invalid.append('%s (the game did not say where the player stands)' % text.strip())
+                elif text.startswith('DO measure '):
+                    self.measures[text.split()[2]] = len(session_lines())
                 elif text.startswith('DO until '):
                     words = text.split(' ', 3)
                     self.open_gate(int(words[2]), words[3])
@@ -3530,7 +3552,7 @@ def script_bot_env(script):
 
 def run_conditions(lines, env):
     """The rig's frame rate and the bot's network during a run, kept with its result."""
-    fps = sorted(int(m.group(1)) for m in (re.search(r'Perf last 30 s: .*\((\d+) fps\)', l) for l in lines) if m)
+    fps = sorted(half['fps'] for half in read_perf(lines))
     network = {k: env[k] for k in ('STBOT_FAKE_LAG_MS', 'STBOT_FAKE_LOSS_PCT', 'STBOT_FAKE_REORDER_PCT', 'STBOT_RELIABLE_MOVEMENT') if env.get(k)}
     return (fps[len(fps) // 2] if fps else None), network
 
@@ -3565,7 +3587,10 @@ def run_script(name, expect_fail, facts):
     """
     started = now()
     run = Run(name)
-    results = run.run()
+    try:
+        results = run.run()
+    finally:
+        run.others.end()
     kind, note = verdict(run, results, expect_fail)
     lines = session_lines()
     fps, network = run_conditions(lines[getattr(run, 'log_start', 0):], getattr(run, 'bot_env', os.environ))

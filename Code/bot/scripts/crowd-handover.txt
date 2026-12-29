@@ -1,0 +1,19 @@
+# One of eight players who leave one after another, each as soon as they run the NPC the first one brought.
+#
+#   python Tools\VR\crowd-check.py handover
+#
+# The first player brings the NPC and is killed by crowd-check.py, as when a game crashes.
+# After that whoever the server gives it to leaves 3 s later, until one player is left.
+log player {number} of a full server
+waitfor connected 45
+ownership accept
+waitfor owned == 1 100
+expect owned == 1
+wait 3
+report
+
+# The goodbye must be on its way before the program ends, or the server only notices after its 11 s of silence.
+disconnect
+wait 2
+log done
+stop

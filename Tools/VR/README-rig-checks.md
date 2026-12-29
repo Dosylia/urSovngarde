@@ -32,6 +32,22 @@ after a fresh `up`.
 The failures are the bugs of the sync audit of 2026-10-26 and what the rig found since; `VR_TODO.md` tracks them.
 A fix counts when its test turns from failing to ok.
 
+## A full server
+
+Eight players, as many as a server takes. Bots have no game, so two tests share the work:
+
+```
+python Tools\VR\crowd-check.py                     eight bots, no game, about a minute
+python Tools\VR\crowd-check.py --bad-network       the same with 100 ms lag, 5 % lost and 5 % out of order on what they send
+python Tools\VR\live-check.py live-crowd-eight     the real game and seven bots, about 5 minutes, on the rig
+```
+
+- `crowd-check.py` compares what all eight bots know: every player seen once and where they stand, the same NPCs, each run by
+  one of them. It covers damage, a ninth player refused, an NPC that goes from one leaving player to the next, and seven or all
+  eight players leaving and joining again at once. Each scenario has its own server, so it stops none that runs.
+- `live-crowd-eight` measures the game's frames alone and with 1, 3 and 7 others, and has six players vanish and join at once.
+  The rig has no headset, so its fps is not a player's: read what the mod took of a frame, which has a limit in the script.
+
 ## The checks, for writing new tests
 
 The full forms are in the docstring at the top of `live-check.py`.

@@ -1,0 +1,10 @@
+# The first of the eight players of crowd-handover.txt: brings the NPC and stays until crowd-check.py kills this bot.
+log player {number} brings an NPC
+waitfor connected 45
+ownership accept
+waitfor players == 7 60
+npc temp 23A8A
+waitfor owned == 1 20
+expect owned == 1
+log the NPC is here
+wait 60

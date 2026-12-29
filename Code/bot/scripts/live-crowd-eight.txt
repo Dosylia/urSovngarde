@@ -1,0 +1,77 @@
+# A full server for one real game: seven other players in front of it, armed and moving, who all vanish at once and all join again at once.
+#
+#   python Tools\VR\live-check.py live-crowd-eight
+#
+# The game's frames are measured alone, and with 1, 3 and 7 others. Each measurement needs a whole half minute of the client's own "Perf" lines.
+# The others replay a recording of this game's player swinging a weapon, so the game gets seven real streams of headset poses.
+# The rig has no headset, so its frame rate is not a player's; what the mod takes of a frame is.
+# max runtime: 700
+log live crowd eight
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+log DO god on
+
+log -- the player swings, and this bot records it, there and back
+equip 12EB7
+draw on
+log DO swing right -0.30 0.30 1.25 -0.50 2000 hold 2000
+capture other 2
+log DO swing right 0.30 -0.30 1.25 -0.50 2000 hold 2000
+capture other 2 keep
+log REQUIRE bot logged Captured \d+ updates of
+capturefile save crowd-player
+
+log -- nobody else on the server
+disconnect
+log DO measure alone
+wait 62
+log CHECK measured alone
+reconnect
+waitfor known other 40
+draw on
+infront 150
+capturefile load crowd-player
+replay me 2 noactions
+holdpose on
+
+log -- one other player
+wait until 30 crowd 1 3d
+log CHECK crowd 1 3d
+log DO measure one
+wait until 65 measured one
+log CHECK measured one
+
+log -- three other players
+log DO bots 2 crowd-rig-other
+wait until 45 crowd 3 3d
+log CHECK crowd 3 3d
+log DO measure three
+wait until 65 measured three
+log CHECK measured three
+
+log -- seven other players: the server is full
+log DO bots 6 crowd-rig-other
+wait until 60 crowd 7 3d
+log CHECK crowd 7 3d
+log SHOT seven
+log DO measure seven
+wait until 65 measured seven
+# 0.41 ms on 2026-12-29, of the 11.1 ms a headset at 90 Hz leaves for a frame.
+log CHECK measured seven mod atmost 1.0
+
+log -- six of them vanish at once, and six join at once
+log DO bots 0 crowd-rig-other
+wait until 30 crowd 1 3d
+log CHECK crowd 1 3d
+log DO bots 6 crowd-rig-other
+wait until 60 crowd 7 3d
+log CHECK crowd 7 3d
+wait 5
+log CHECK smooth copy-lost-3d
+log DO god off
+log CHECK game alive
+wait 2
+log done
+stop
