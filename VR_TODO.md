@@ -20,6 +20,20 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
+- [ ] **T-392: a save made while playing together crashed the game at every load (`SkyrimVR.exe+0x66DEDD`, one player, v1.9.84, 2026-12-29). Fixed (client only, same protocol), rig-tested on FUS, not seen in play.**
+  Since T-343 (first in v1.9.84) a copy runs no AI, so a line its own scene starts waits until its owner's game has the NPC speak again: 28 s and more on the rig, 0.01 s for an NPC this game runs.
+  A save made then holds the line as waiting. A load that does not find the line's record leaves it empty, and the game reads it.
+  Now a copy's waiting line goes into the save as over (`SaveGuard: <NPC>, run by another game, had a line waiting; written to the save as over`), and a line without its record is ended (`Dialogue: <NPC> had a line without its record, ended it`), so a save that is already broken loads again.
+  The same hook now also passes on the game's fifth argument, which it had dropped, and lets go of a line it refuses for another player's body, which stayed in memory before (read in the game's code, not tested on the rig).
+  Rig, build v1.9.84-15-g8d4129eb-dirty.0774b09: `live-copy-line-saved` checks the save; without the fix the same save held the line as waiting.
+  The crash came with the player's own call stack from a save altered by the toolbox's `saved-line.py empty`; with the fix that save loads and the NPC says his line.
+  A real save made together with the fix (2026-12-30) loads too: the scene went on from phase 4 and the NPC said its last line a few seconds after the load.
+  Cause unknown: why the record was missing in that player's game. On FUS it is found each time, also right after a start; the player's save would tell (`saved-line.py show <save.ess>`).
+  Play check: the player loads the crashing quicksave with a build that has the fix.
+- [ ] **An NPC this game takes over says a line that has waited since its scene started it, late. Open, seen on the rig only.**
+  The same waiting lines as in T-392: at the gain the NPC's own AI is back and goes on with the line, and it is sent to the party.
+  Rig, 2026-12-30, `live-copy-line-saved`: the line waited from about 12:35:41, the scene was stopped at 12:35:51, and right after `Gained ownership of actor 300022 (form 1A67D)` at 12:35:53 the log has `Dialogue: 1A67D ... says ...MQ102__000D50D0_1.wav; sent`.
+  Not simply to be ended at the gain: when the old owner left in the middle of the line, the scene may need it to go on.
 - [ ] **The sync audit, step 1: each game reports what it shows, the server says where two players' games differ. Built, rig-tested, in play once (2026-12-25). A protocol change: every client and server update together.**
   Each game sends a general report every 2 s (`RequestAuditReport`): its NPCs' cells, its hour, its weather, and events with their moments; what each kind means is in `common/AuditKinds.h`, outside the protocol, so later kinds need no protocol change.
   The server compares each kind on its own watch (`AuditLedger`), matches events across games (`AuditEvents`), and checks by itself which NPCs each game should show and doubles of one NPC (`AuditService`).
@@ -479,6 +493,7 @@ his scene never finishes. Use an alternate start, or connect after the intro.
 - [ ] **Quest scenes stop in one player's game when an NPC of theirs is run by the other (T-135; play 2026-12-19, Helgen with Alternate Perspective). Fixed in 41f6e838 (client and server, a protocol change: every player and the server need it), not seen in play.**
   A scene's phase without conditions waits for its NPCs' packages, and a package ends only in the game that runs the NPC; in the other game the scene stood there for good. Helgen stopped at stage 70: the inn scene 8A2000FA never ended, so Matlara never came free for the next scene (CD68E). In the tower, scene D0594 stood in phase 16 in player 2's game.
   Now the game that runs the NPC says when its package is done, and the others go on (`SceneService`). Unit test `[scene-sync]`; rig on MGO, 2026-12-19: `live-scene-sync` ok (a scene stands 45 s on an NPC the bot runs, then goes on and ends) and `live-scene-sync-owner` ok (this game runs the NPC and tells the party).
+  `live-scene-sync` has been red since T-343 (2026-12-21 on MGO, 2026-12-24 and 2026-12-30 on FUS: `scene 2726E over`): the copy's own line no longer ends by itself, and the bot tells only the two package actions, not dialogue action 3 as a real game does; the script needs a `scenedone 2726E 3`, not tried.
   The game that runs the NPC says it again every 5 s while its scene plays, so a player who joins, comes back or loads a save in the middle hears it too; rig on MGO, 2026-12-19: `live-scene-sync-rejoin` ok, and red on the build before.
   Not covered: a scene that has already ended in the game that runs its NPC while it still plays in another, as nobody is left to say it.
   Rig on MGO, 2026-12-20, two real games (`two-games-helgen.py`): the whole of Helgen was played twice, from the inn into the keep, and every stage checked came in both games.

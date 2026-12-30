@@ -1,0 +1,38 @@
+# A copy's waiting line goes into the save as over (T-392).
+# A copy runs no AI, so a line its own scene starts waits here until its owner's game has the NPC say something.
+# Saved as waiting, the game crashed at each load that did not find the line's record (SkyrimVR.exe+0x66DEDD).
+# Without the fix the SaveGuard line is missing, and saved-line.py in the toolbox shows the line as waiting in the save.
+log live copy line saved
+waitfor connected 45
+collect ownership
+expect known me
+waitfor known other 40
+wait 3
+stay
+log DO god on
+infront 300
+wait 1
+
+log -- the bot brings Proventus Avenicci; the player's game leads the party and claims him, and the bot takes him back, so he is a copy there
+npc 1A67D
+waitfor owned == 1 20
+wait 12
+ownership accept
+claim ref:1A67D held
+waitfor owned == 1 20
+wait 3
+
+log -- his scene starts a line, which waits
+log DO papyrus Scene ForceStart D50F3
+wait 2
+log REQUIRE scene D50F3 playing
+wait 6
+log DO console save LiveCopyLineSaved
+wait 5
+log CHECK logged SaveGuard: 1A67D, run by another game, had a line waiting; written to the save as over
+log CHECK game alive
+log -- stopped, or his own AI would finish it once the bot has left, and the quest would go on without it
+log DO papyrus Scene Stop D50F3
+wait 2
+log done
+stop

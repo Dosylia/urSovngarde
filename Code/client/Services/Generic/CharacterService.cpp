@@ -285,8 +285,7 @@ bool IsLipLoading(const Actor* apActor) noexcept
     constexpr uint32_t cQueued = 0x10000000;
     constexpr uint32_t cLoading = 0x20000000;
 
-    // The third word of the process: an actor near the player has its high process data there.
-    const auto* pHighData = apActor->currentProcess ? static_cast<const uint8_t*>(apActor->currentProcess->unk8) : nullptr;
+    const uint8_t* const pHighData = apActor->GetHighProcessData();
     if (!pHighData)
         return false;
 
@@ -305,7 +304,7 @@ bool IsVoicePlaying(const Actor* apActor) noexcept
     POINTER_SKYRIMSE(TIsPlaying, s_isPlaying, 67620, 66359);
     constexpr size_t cVoiceHandle = 0x2FC;
 
-    const auto* pHigh = apActor->currentProcess ? static_cast<const uint8_t*>(apActor->currentProcess->unk8) : nullptr;
+    const uint8_t* const pHigh = apActor->GetHighProcessData();
     if (!pHigh || !s_isPlaying.Get())
         return false;
 

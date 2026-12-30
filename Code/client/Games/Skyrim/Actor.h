@@ -228,6 +228,12 @@ struct Actor : TESObjectREFR
     [[nodiscard]] static bool IsSaveGuarded() noexcept;
     //! Whether the game's equip code can run on this actor: an AI process with its middle-high data, as actors loaded here have.
     [[nodiscard]] bool HasLoadedProcess() const noexcept;
+    /**
+     * Get the high process data: what the game keeps only for an actor near the player, such as its line, voice and lip file.
+     *
+     * @return The data's first byte, for the offsets callers read; null for an actor without it.
+     */
+    [[nodiscard]] const uint8_t* GetHighProcessData() const noexcept;
     [[nodiscard]] bool IsWearingBodyPiece() const noexcept;
     [[nodiscard]] bool ShouldWearBodyPiece() const noexcept;
     [[nodiscard]] bool IsPlayerSummon() const noexcept;

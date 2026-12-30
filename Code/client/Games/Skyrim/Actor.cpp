@@ -3,6 +3,7 @@
 #include <intrin.h>
 #include <Games/Skyrim/EquipManager.h>
 #include <AI/AIProcess.h>
+#include <AI/DialogueItem.h>
 #include <Misc/MiddleProcess.h>
 #include <Misc/GameVM.h>
 #include <DefaultObjectManager.h>
@@ -219,6 +220,47 @@ constexpr size_t kSaveSlot = 0xE;
 using TCharacterSave = void(TESForm*, BGSSaveFormBuffer*);
 TCharacterSave* s_realCharacterSave = nullptr;
 
+/**
+ * Get the line an NPC has now, as its process keeps it (the game reads it at 0x1406586d0).
+ *
+ * @param apActor The NPC.
+ * @return The line, or null when it has none.
+ */
+DialogueItem* GetCurrentLine(const Actor* apActor) noexcept
+{
+    constexpr size_t cCurrentLine = 0x360;
+
+    const uint8_t* const pHigh = apActor->GetHighProcessData();
+    return pHigh ? *reinterpret_cast<DialogueItem* const*>(pHigh + cCurrentLine) : nullptr;
+}
+
+/**
+ * Write a copy to the save with its waiting line marked as over.
+ * A copy runs no AI, so a line its own scene starts can wait here for minutes.
+ * Saved like that, the NPC says it after the load, or the game crashes when it does not find the line's record.
+ * In the running game the line waits on as before.
+ *
+ * @param apCopy The copy.
+ * @param apBuffer The save's buffer for it.
+ */
+void SaveCopyWithoutWaitingLine(Actor* apCopy, BGSSaveFormBuffer* apBuffer)
+{
+    DialogueItem* const pLine = GetCurrentLine(apCopy);
+    if (!pLine || !pLine->currentResponse)
+    {
+        s_realCharacterSave(apCopy, apBuffer);
+        return;
+    }
+
+    // Held, so that the line is still there to be put back.
+    _InterlockedIncrement(&pLine->refCount);
+    void* const pResponse = std::exchange(pLine->currentResponse, nullptr);
+    s_realCharacterSave(apCopy, apBuffer);
+    pLine->currentResponse = pResponse;
+    _InterlockedDecrement(&pLine->refCount);
+    spdlog::info("SaveGuard: {:X}, run by another game, had a line waiting; written to the save as over", apCopy->formID);
+}
+
 // A hidden reference goes into the save as enabled, so a save made while connected keeps that reference for a game without the connection.
 // The flag is taken off for the write only: nothing loads or moves.
 void HookCharacterSave(TESForm* apThis, BGSSaveFormBuffer* apBuffer)
@@ -229,7 +271,10 @@ void HookCharacterSave(TESForm* apThis, BGSSaveFormBuffer* apBuffer)
     if (cHidden)
         apThis->flags &= ~TESForm::DISABLED;
 
-    s_realCharacterSave(apThis, apBuffer);
+    if (pExtension && pExtension->IsRemote())
+        SaveCopyWithoutWaitingLine(pActor, apBuffer);
+    else
+        s_realCharacterSave(apThis, apBuffer);
 
     if (cHidden)
     {
@@ -1167,6 +1212,11 @@ bool Actor::HasLoadedProcess() const noexcept
     return currentProcess && currentProcess->middleProcess;
 }
 
+const uint8_t* Actor::GetHighProcessData() const noexcept
+{
+    return currentProcess ? reinterpret_cast<const uint8_t*>(currentProcess->highProcess) : nullptr;
+}
+
 // TESRace: BGSKeywordForm at +0x70 (keywords +0x78, count +0x80).
 static bool RaceHasKeyword(const TESRace* apRace, const uint32_t aKeywordId) noexcept
 {
@@ -1941,21 +1991,52 @@ void TP_MAKE_THISCALL(HookUpdateDetectionState, ActorKnowledge, void* apState)
     return TiltedPhoques::ThisCall(RealUpdateDetectionState, apThis, apState);
 }
 
-struct DialogueItem;
-
-// TODO: This is an AIProcess function
-TP_THIS_FUNCTION(TProcessResponse, uint64_t, void, DialogueItem* apVoice, Actor* apTalkingActor, Actor* apTalkedToActor);
+// The game hands the line over in a smart pointer of its own, which this function releases.
+// The last argument is a flag for the speech call.
+TP_THIS_FUNCTION(TProcessResponse, uint64_t, AIProcess, DialogueItem** appLine, Actor* apTalkingActor, Actor* apTalkedToActor, bool aSpeechFlag);
 static TProcessResponse* RealProcessResponse = nullptr;
 
-uint64_t TP_MAKE_THISCALL(HookProcessResponse, void, DialogueItem* apVoice, Actor* apTalkingActor, Actor* apTalkedToActor)
+/**
+ * Mark a line that has lost its record as over, so the game tidies it up instead of reading the record.
+ * A save made while an NPC has a line stores that line, and the load leaves the record empty when it does not find it.
+ * The game then crashed at SkyrimVR.exe+0x66dedd at each load of that save.
+ *
+ * @param apLine The line the NPC is about to say.
+ * @param apTalkingActor The NPC.
+ */
+static void EndLineWithoutRecord(DialogueItem* apLine, const Actor* apTalkingActor)
+{
+    if (!apLine || apLine->topicInfo || !apLine->currentResponse)
+        return;
+
+    apLine->currentResponse = nullptr;
+    spdlog::warn("Dialogue: {:X} had a line without its record, ended it (topic {:X})", apTalkingActor ? apTalkingActor->formID : 0, apLine->topic ? apLine->topic->formID : 0);
+}
+
+/**
+ * Say the next response of an NPC's line. Another player's body never talks here.
+ *
+ * @param appLine The line.
+ * @param apTalkingActor The NPC.
+ * @param apTalkedToActor The one it talks to, may be null.
+ * @param aSpeechFlag Passed on to the game unread.
+ * @return The game's own answer, or 0 for another player's body.
+ */
+uint64_t TP_MAKE_THISCALL(HookProcessResponse, AIProcess, DialogueItem** appLine, Actor* apTalkingActor, Actor* apTalkedToActor, bool aSpeechFlag)
 {
     if (apTalkingActor)
     {
         const ActorExtension* pTalkingExtension = apTalkingActor->GetExtension();
         if (pTalkingExtension && pTalkingExtension->IsRemotePlayer())
+        {
+            // Released here, as the game's function would; its only caller still holds the line itself, so this is never the last reference.
+            _InterlockedDecrement(&(*appLine)->refCount);
             return 0;
+        }
     }
-    return TiltedPhoques::ThisCall(RealProcessResponse, apThis, apVoice, apTalkingActor, apTalkedToActor);
+
+    EndLineWithoutRecord(*appLine, apTalkingActor);
+    return TiltedPhoques::ThisCall(RealProcessResponse, apThis, appLine, apTalkingActor, apTalkedToActor, aSpeechFlag);
 }
 
 bool TP_MAKE_THISCALL(HookInitiateMountPackage, Actor, Actor* apMount)

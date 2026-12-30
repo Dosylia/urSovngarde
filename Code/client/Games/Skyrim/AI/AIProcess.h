@@ -4,6 +4,7 @@ struct TESForm;
 struct MiddleProcess;
 struct TESAmmo;
 struct bhkCharacterController;
+struct HighProcessData;
 
 struct AIProcess
 {
@@ -14,7 +15,7 @@ struct AIProcess
 
     void* unk0;
     MiddleProcess* middleProcess;
-    void* unk8;
+    HighProcessData* highProcess;
     void* packageLock;
     struct TESPackage* package;
     uint32_t unk10[7];
