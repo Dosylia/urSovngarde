@@ -20,5 +20,7 @@ constexpr uint32_t kNiAVObjectSize = 0x110;
 #endif
 constexpr uint32_t kChildrenOffset = kNiAVObjectSize;          // NiNode::children, the first field after the NiAVObject part
 constexpr uint32_t kChildSlotsOffset = kChildrenOffset + 0x8;  // the children's slot array
-constexpr uint32_t kChildCountOffset = kChildrenOffset + 0x10; // how many slots that array has, empty ones included
+// How many slots are in use, empty ones between them included.
+// Not the array's size, 0x2 before it: a full array gets its new size before its new slots, and reading up to that size runs past the old ones.
+constexpr uint32_t kChildCountOffset = kChildrenOffset + 0x12;
 } // namespace NiLayout

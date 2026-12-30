@@ -20,7 +20,7 @@ constexpr uint16_t kMaxChildren = 512;
  *
  * @param apNode The node.
  * @param aSlots Receives the slot array.
- * @param aCount Receives how many slots the array has, empty ones included.
+ * @param aCount Receives how many slots are in use, empty ones between them included.
  * @return True when both were read and the node has an array.
  */
 bool ReadChildSlots(void* apNode, void**& aSlots, uint16_t& aCount) noexcept;

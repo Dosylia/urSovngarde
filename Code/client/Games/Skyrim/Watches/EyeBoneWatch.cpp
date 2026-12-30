@@ -51,10 +51,10 @@ bool HeldByLiveParent(void* apNode, void* apParent, uint32_t& aParentRefs) noexc
     if (!GuardedRead::Value(static_cast<uint8_t*>(apParent) + kRefCountOffset, aParentRefs) || aParentRefs == 0)
         return false;
     void** pChildren = nullptr;
-    uint16_t capacity = 0;
-    if (!NodeWatch::ReadChildSlots(apParent, pChildren, capacity))
+    uint16_t count = 0;
+    if (!NodeWatch::ReadChildSlots(apParent, pChildren, count))
         return false;
-    for (uint16_t i = 0; i < capacity && i < kMaxChildren; ++i)
+    for (uint16_t i = 0; i < count && i < kMaxChildren; ++i)
     {
         void* pChild = nullptr;
         if (GuardedRead::Value(&pChildren[i], pChild) && pChild == apNode)

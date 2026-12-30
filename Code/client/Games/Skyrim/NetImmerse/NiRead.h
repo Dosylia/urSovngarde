@@ -1,8 +1,9 @@
 #pragma once
 
-#include <NetImmerse/NiLayout.h>
+#include <Games/Skyrim/NetImmerse/NiLayout.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -63,19 +64,23 @@ inline void* AsNode(void* apObject) noexcept
 struct ChildSlots
 {
     void** pSlots = nullptr; // the array; null when the node has none
-    uint16_t Count = 0;      // how many slots the array has, empty ones included
+    uint16_t Count = 0;      // how many slots are in use, empty ones between them included
 };
 
 /**
  * Read where a node keeps its children.
  * A plain read, cheap enough for every frame; the node watches read the same array through NodeWatch::ReadChildSlots, guarded, as their nodes may be freed.
+ * Another thread may be attaching a child meanwhile, and the game stores a longer array before it counts the new child.
+ * Reading the count first therefore never gives more slots than the array has.
+ * The game copies the children into the longer array after storing it, so for that moment a walk can find its slots empty and miss them.
  *
  * @param apNode A node, as AsNode gives it.
- * @return Its slot array, null when it has none, and how many slots it says it has.
+ * @return Its slot array, null when it has none, and how many of its slots are in use.
  */
 inline ChildSlots ChildSlotsOf(void* apNode) noexcept
 {
-    return {At<void**>(apNode, NiLayout::kChildSlotsOffset), At<uint16_t>(apNode, NiLayout::kChildCountOffset)};
+    const uint16_t cCount = std::atomic_ref(At<uint16_t>(apNode, NiLayout::kChildCountOffset)).load(std::memory_order_acquire);
+    return {At<void**>(apNode, NiLayout::kChildSlotsOffset), cCount};
 }
 
 /**

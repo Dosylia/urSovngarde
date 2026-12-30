@@ -833,7 +833,7 @@ void UpdateWatch() noexcept
 
 /**
  * Add every node of a tree to a set: the player's bones, or a graph's 3D.
- * Each read is guarded, a node already in the set is not walked again, and an array said to hold more than kMaxChildren slots is skipped.
+ * Each read is guarded, a node already in the set is not walked again, and an array said to use more than kMaxChildren slots is skipped.
  *
  * @param apRoot The tree's root, added too.
  * @param aOut Receives the nodes; it stops growing at kMaxPlayerNodes.
@@ -848,10 +848,10 @@ void CollectNodes(void* apRoot, std::unordered_set<const void*>& aOut) noexcept
         if (!pNode || !aOut.insert(pNode).second)
             continue;
         void** pChildren = nullptr;
-        uint16_t capacity = 0;
-        if (!NodeWatch::ReadChildSlots(pNode, pChildren, capacity) || capacity > kMaxChildren)
+        uint16_t count = 0;
+        if (!NodeWatch::ReadChildSlots(pNode, pChildren, count) || count > kMaxChildren)
             continue;
-        for (uint16_t i = 0; i < capacity; ++i)
+        for (uint16_t i = 0; i < count; ++i)
         {
             void* pChild = nullptr;
             if (GuardedRead::Value(&pChildren[i], pChild) && pChild)

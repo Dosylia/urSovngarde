@@ -15,16 +15,17 @@ constexpr size_t kToldEvery = 100;
 
 /**
  * Read where a node keeps its children, without crashing when the node was freed.
+ * The count is read before the slots, for the reason NiRead::ChildSlotsOf gives.
  *
  * @param apNode The node.
  * @param aSlots Receives the slot array.
- * @param aCount Receives how many slots the array has, empty ones included.
+ * @param aCount Receives how many slots are in use, empty ones between them included.
  * @return True when both were read and the node has an array.
  */
 bool ReadChildSlots(void* apNode, void**& aSlots, uint16_t& aCount) noexcept
 {
     const auto* pBytes = static_cast<uint8_t*>(apNode);
-    return GuardedRead::Value(pBytes + NiLayout::kChildSlotsOffset, aSlots) && GuardedRead::Value(pBytes + NiLayout::kChildCountOffset, aCount) && aSlots;
+    return GuardedRead::Value(pBytes + NiLayout::kChildCountOffset, aCount) && GuardedRead::Value(pBytes + NiLayout::kChildSlotsOffset, aSlots) && aSlots;
 }
 
 /**

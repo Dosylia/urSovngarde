@@ -588,7 +588,7 @@ std::shared_mutex s_posesLock;
 TiltedPhoques::Map<uint32_t, RemotePose> s_poses;
 
 /**
- * Sum up the direct children of one node: how many slots the array holds (high 16 bits) and how many are filled (low 16 bits).
+ * Sum up the direct children of one node: how many slots are in use (high 16 bits) and how many of them are filled (low 16 bits).
  * Plain reads with no virtual call and no VirtualQuery, so it is cheap enough to run every frame.
  * It notices something attached below a bone, which the cached descendant list cannot see.
  *

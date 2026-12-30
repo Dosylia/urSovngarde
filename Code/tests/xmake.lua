@@ -73,6 +73,8 @@ target("TPTests")
         remove_files("banner_placement.cpp")
         -- PatchCheck.h asks Windows what memory a call leads to.
         remove_files("patch_check.cpp")
+        -- NiRead.h compares names with Windows' _stricmp.
+        remove_files("child_slots.cpp")
     end
     add_packages(
         "tiltedcore",
