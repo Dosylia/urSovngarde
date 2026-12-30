@@ -8,6 +8,7 @@
 # The step that moves it after a second watched only players whose draw or sheathe it had been told of since their copy was made.
 # Here the bot draws its fists, goes away and comes back so the player's game makes its copy again with its hands out, then equips a sword.
 # PhysicsProbe and WeaponNodeDiag say, every 5 s, what hangs below the copy's weapon and sheath nodes.
+# PhysicsProbe says it only of a posed copy, and the rig's headset does not turn: a run counts only when (REQUIRE) the headset sees the copy.
 log live sword copy arrived drawn
 waitfor connected 45
 expect known me
@@ -23,11 +24,12 @@ teleport back
 wait 8
 log REQUIRE logged Player copy \w+ came with its weapon drawn
 
-log DO papyrus ObjectReference MoveTo 14 copy f:50 f:0 f:0 b:false
-wait 3
 log -- recording the player's stream for 12 s
 capture other 12
 wait 1
+infront 60
+wait 3
+log REQUIRE view copy
 additem 12EB7 1
 log -- the hands placed as live-sword-from-spell places them, so the copy's hands can follow its owner's
 handtargets -2 -18 38 8 -16 40

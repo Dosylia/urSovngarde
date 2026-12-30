@@ -20,13 +20,14 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
-- [ ] **T-393: the game crashed right after the other player's body was loaded anew (`SkyrimVR.exe+0x5944EA8`, one player, once, v1.9.84, 2026-12-30). Fixed (client only, same protocol), covered by a unit test; not on the rig, not seen in play.**
+- [ ] **T-393: the game crashed right after the other player's body was loaded anew (`SkyrimVR.exe+0x5944EA8`, one player, once, v1.9.84, 2026-12-30). Fixed (client only, same protocol), covered by a unit test; the neighbouring rig tests are green, not seen in play.**
   The frame end searches a new body for its skeleton. At that moment another thread gave the body's root its eighth child, and the game raises a full list's size before it makes the longer list.
   Our walks counted by that size and read one place past the old list. They now count the places in use, as the game's own walks do, and read that count before the list.
   From the crash dump: the root had 8 of 8 places used, and the search stopped at exactly the root's eighth child.
   `child_slots` in TPTests plays the game's steps one by one; it fails with the old count and passes on build v1.9.84-16-g92623f3c-dirty.1ea25ed.
   Two threads have to meet within one allocation, so a rig run without a crash proves nothing about it.
-  Before a release: one rig run of `live-copy-weapon-swap`, as every walk over a body now stops at the places in use and must still find weapons and sheaths.
+  Every walk over a body now stops at the places in use and must still find weapons and sheaths.
+  Rig on FUS, 2026-12-30, same build: `live-copy-weapon-swap`, `live-sword-copy-arrived-drawn` and `live-copy-posed-after-trip` ok.
 - [ ] **T-392: a save made while playing together crashed the game at every load (`SkyrimVR.exe+0x66DEDD`, one player, v1.9.84, 2026-12-29). Fixed (client only, same protocol), rig-tested on FUS, not seen in play.**
   Since T-343 (first in v1.9.84) a copy runs no AI, so a line its own scene starts waits until its owner's game has the NPC speak again: 28 s and more on the rig, 0.01 s for an NPC this game runs.
   A save made then holds the line as waiting. A load that does not find the line's record leaves it empty, and the game reads it.
