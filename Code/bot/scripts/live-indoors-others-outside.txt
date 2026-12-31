@@ -1,0 +1,71 @@
+# Seven other players run across the countryside while this game's player, who has loaded a save there, is indoors: the game must stay up.
+# ticket: T-344
+#
+#   python Tools\VR\live-check.py live-indoors-others-outside
+#   python Tools\VR\live-check.py --expect-fail live-indoors-others-outside     on a build without the fix: RED is the crash (+24E6D0)
+#
+# A player's map marker follows them, and the game loads the outdoor cell it goes to, with that cell's large objects.
+# The game finished that loading with the player's own world space, and crashed on an object that already had a cell when there was none.
+# There is none indoors after a save is loaded; behind a door the game keeps the outdoor cells around it, and with them the world space.
+# An object has a cell already when a neighbouring cell with the same object was loaded in the meantime.
+# So here seven players run side by side, one lane of cells each, and all enter their next cell between two reports of where everyone is (2 s).
+# They join while the player is still outdoors: a bot enters the world as a copy of a player it sees.
+# The lanes lead past Riverwood, where the player steps out at the end: its rocks and cliffs must stand in the picture (it is night there on the rig: brighten it).
+# A pass counts only when the player stayed indoors all the time and the markers were moved to the others after the load.
+# max runtime: 420
+log live indoors others outside
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+stay
+log DO god on
+
+log -- seven others join beside the player and leave for the countryside
+log DO logmark
+log DO bots 6 crowd-rig-apart
+wait until 45 crowd 7 3d
+log REQUIRE crowd 7 3d
+wait 2
+cell world 3C
+moveto 2048 -59392 0 200000
+
+log -- the player goes into Helgen's keep, saves there and loads that save; the others wait for that before they run
+log DO papyrus ObjectReference MoveTo 14 9B0A5 f:60 f:0 f:0 b:false
+wait until 30 player cell 5DE24
+log REQUIRE player cell 5DE24
+wait 5
+log DO console save STIndoors
+wait 8
+log DO logmark
+log DO load save STIndoors
+wait until 60 atleast 1 Finished loading, triggering visit cell
+wait 10
+log REQUIRE player cell 5DE24
+
+log -- this bot runs the first lane beside them: twenty cells east, then twenty back further south
+walk rel 77824 0 2048
+walk rel 0 -28672 200000
+walk rel -77824 0 2048
+wait 15
+log REQUIRE player cell 5DE24
+# Counted from the load on, and only those whose place outdoors this game had to load.
+log CHECK atleast 7 Player markers: \w+ follows player \d+ \(\w+\) to
+log CHECK game alive
+
+log -- the player steps out into Riverwood, whose cells were loaded from indoors
+log DO papyrus ObjectReference MoveTo 14 162A4 f:0 f:0 f:200 b:false
+wait until 40 player in Tamriel
+wait 10
+log CHECK player in Tamriel
+log SHOT riverwood
+log CHECK game inworld
+
+log -- back to the rig's start
+log DO bots 0 crowd-rig-apart
+log DO papyrus ObjectReference MoveTo 14 4AFD9 f:-32 f:-911 f:262 b:false
+wait 20
+log CHECK game alive
+wait 2
+log done
+stop

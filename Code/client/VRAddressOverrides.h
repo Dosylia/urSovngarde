@@ -3168,4 +3168,8 @@ static constexpr VRAddressOverrideEntry kVRAddressOverrides[] = {
     // BSFlattenedBoneTree's vtable, the class of the node that keeps an NPC's bones in one array (BoneHold holds a freed one).
     // CommonLibVR's Offsets_VTABLE.h: VTABLE_BSFlattenedBoneTree.
     { 9000018u, 0x17f19b8u },
+
+    // The end of an outdoor cell's "large references" task (QueuedPromoteLargeReferencesTask, the seventh entry of its vtable at 0x15d6040; 0x24e740 +0x33).
+    // There it reads the player's world space. Read from the game image.
+    { 9000019u, 0x024e773u },
 };

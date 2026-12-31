@@ -1,0 +1,17 @@
+# One of the players beside the bot of live-indoors-others-outside.txt: runs across the countryside in a lane of its own, a cell every two seconds.
+# live-check.py gives each its own copy ("DO bots"), with its lane.
+log other player {number}
+waitfor connected 45
+waitfor known other 40
+stay
+# Drawn beside the player for a while, so that the script sees all of them join.
+wait 20
+cell world 3C
+moveto 2048 -59392 0 200000
+walk rel 0 {lane} 200000
+# The player goes indoors, saves and loads that save meanwhile.
+wait 60
+walk rel 77824 0 2048
+walk rel 0 -28672 200000
+walk rel -77824 0 2048
+wait 200

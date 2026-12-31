@@ -1,4 +1,5 @@
 # A copy's waiting line goes into the save as over (T-392).
+# ticket: T-392
 # A copy runs no AI, so a line its own scene starts waits here until its owner's game has the NPC say something.
 # Saved as waiting, the game crashed at each load that did not find the line's record (SkyrimVR.exe+0x66DEDD).
 # Without the fix the SaveGuard line is missing, and saved-line.py in the toolbox shows the line as waiting in the save.

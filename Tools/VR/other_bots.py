@@ -7,19 +7,21 @@ import crowd_reports
 
 # They stand in rows in front of the player, near enough to be drawn in full.
 _FIRST_ROW, _ROW_DEPTH, _PER_ROW, _APART = 200, 90, 3, 110
+# Or each runs in a lane of its own outdoors, one cell wide, beside the script's own bot.
+_LANE = 4096
 # Longer than any live script; live-check.py ends them itself.
 _MAX_RUNTIME = 900
 
 
 def values_of(number):
     """
-    Where one of them stands.
+    Where one of them stands, or which lane it runs in.
 
     @param number Its number, from 1.
     @return The values for crowd_reports.fill_in.
     """
     row, place = divmod(number - 1, _PER_ROW)
-    return {'number': number, 'distance': _FIRST_ROW + row * _ROW_DEPTH, 'side': (place - 1) * _APART}
+    return {'number': number, 'distance': _FIRST_ROW + row * _ROW_DEPTH, 'side': (place - 1) * _APART, 'lane': number * _LANE}
 
 
 class OtherBots:

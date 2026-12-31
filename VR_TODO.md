@@ -20,6 +20,15 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
+- [ ] **T-344: the game crashed indoors while playing together (`SkyrimVR.exe+0x24E6D0`, one player, twice, v1.9.83, 2026-12-20 and 2026-12-22). Fixed (client only, same protocol), rig-tested on FUS and MGO, not seen in play.**
+  On the rig it takes a save loaded indoors while another player is outdoors. The load clears the world space the game keeps for its own player (`TES` +0x140); walking through a door does not. Read in the game's code: running short of memory clears it too.
+  Our `LoadCell` then loads an outdoor cell away from the player: for a map marker, a respawn, a teleport to a player, or an NPC the server moves (`MoveActor`). The game finishes that cell's large objects with its own player's world space, and without one it crashes on an object that already has a cell.
+  Now it uses the world space of the cell that was loaded (`TESWorldSpace.cpp`). `LargeObjects:` in the client log means the change could not be made.
+  Rig, `live-indoors-others-outside` (the player saves and loads in Helgen's keep, seven bots are outside): two runs without the fix crashed within a second of the load, called from `+0x24E7FF`; two runs with it (v1.9.84-18-g5e3a15d0-dirty.2a37518) stayed up. Riverwood's houses, cliff, fence and boulders stood in the picture taken when the player stepped out (one night picture, one direction). `live-map-marker` and `live-fast-travel` are ok too.
+  On MGO one run with the same build is ok as well (2026-12-31), without a `LargeObjects:` line; no run without the fix there.
+  Not known: whether the player with the two reports had loaded a save there or ran short of memory. A report's call stack with `+0x24E7FF` would show it is the same crash.
+  In play: load a save in a dungeon while another player is outdoors, then step out: the rocks and cliffs around the door must be there.
+  Not tested: two outdoor worlds. Before, a cell loaded in Skyrim while the player was on Solstheim gave its large objects to Solstheim; now they stay in Skyrim (read in the code). In play: one player on Solstheim, one in Skyrim, then travel to the other: the big rocks must stand right in both.
 - [ ] **T-393: the game crashed right after the other player's body was loaded anew (`SkyrimVR.exe+0x5944EA8`, one player, once, v1.9.84, 2026-12-30). Fixed (client only, same protocol), covered by a unit test; the neighbouring rig tests are green, not seen in play.**
   The frame end searches a new body for its skeleton. At that moment another thread gave the body's root its eighth child, and the game raises a full list's size before it makes the longer list.
   Our walks counted by that size and read one place past the old list. They now count the places in use, as the game's own walks do, and read that count before the list.

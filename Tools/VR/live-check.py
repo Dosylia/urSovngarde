@@ -2793,7 +2793,8 @@ class Run:
                 elif text.startswith('DO bots '):
                     count, script = text.split()[2:4]
                     place = position('14')
-                    if place:
+                    # Only those that join stand somewhere: sending all away also works once the game has crashed.
+                    if place or count == '0':
                         self.others.set_count(int(count), script, place, self.bot_env)
                         print('   (%s players beside the bot)' % count, flush=True)
                     else:
