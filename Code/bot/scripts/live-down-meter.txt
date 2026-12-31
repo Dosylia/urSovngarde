@@ -1,0 +1,41 @@
+# A plugin's bar and the downed player's countdown share one place: the countdown keeps it while the player is down, and the plugin's bar comes back after.
+# ticket: T-264
+#
+#   python Tools\VR\live-check.py live-down-meter
+#   python Tools\VR\live-check.py --expect-fail live-down-meter     on a build where both write to the bar in turn: must be RED
+#
+# The plugin's bar is asked for through the client's export, with an empty label, so its log line reads "meter ''".
+log live down meter
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- the player goes down, and the countdown shows
+log DO logmark
+log DO console player.damageav health 100000
+waitfor downstate other down 20
+expect downstate other down
+wait 3
+log REQUIRE logged VRBanner: meter 'You are down: \d+ s to be revived'
+
+log -- a plugin shows its bar: the countdown stays
+log DO export urSovngarde_ShowMeter 0 0
+log DO sleep 3
+log CHECK absent VRBanner: meter '' at
+wait 4
+
+log -- revived: the plugin's bar is there again
+revive other
+waitfor downstate other revived 10
+expect downstate other revived
+wait 2
+log CHECK logged VRBanner: meter '' at
+log CHECK absent VRBanner: meter hidden
+wait 12
+log CHECK logged VRBanner: meter not shown again for 10 s, so hidden
+log CHECK player alive
+log CHECK game alive
+wait 2
+log done
+stop

@@ -11,8 +11,11 @@
 #include <Messages/ReviveRequest.h>
 #include <Messages/NotifyDownedState.h>
 
+#include <Services/DownedText.h>
 #include <Services/PartyService.h>
 #include <Services/TransportService.h>
+#include <NetImmerse/NiGlm.h>
+#include <Helpers/PlayerView.h>
 
 #include <Actor.h>
 #include <PlayerCharacter.h>
@@ -33,6 +36,9 @@ constexpr float cTouchUnits = 50.f;
 constexpr float cStandByUnits = 100.f;
 // A hold already started ends only this much further out, so a hand trembling at the edge does not restart the hold over and over.
 constexpr float cLetGoMargin = 20.f;
+// The first line saying where a downed member lies waits until the "is down" message has been read, and then comes again this often.
+constexpr auto cFirstWhereLine = std::chrono::seconds(5);
+constexpr auto cWhereLineEvery = std::chrono::seconds(15);
 
 // Why the server refused, as the reviver reads it.
 const char* RefusalText(const ReviveRefusal aRefusal) noexcept
@@ -49,6 +55,27 @@ const char* RefusalText(const ReviveRefusal aRefusal) noexcept
     case ReviveRefusal::kTooFar: return "you are too far from them";
     }
     return "the server said no";
+}
+
+/**
+ * Work out where a body lies from this player, along the way the player looks.
+ * Measured from the character's feet, as the body's own place is.
+ *
+ * @param apBody The body, or null when it is not loaded here.
+ * @return Where it lies, or nothing when it is not loaded here.
+ */
+std::optional<DownedText::Offset> OffsetTo(const Actor* apBody) noexcept
+{
+    glm::vec3 eyes{}, forward{}, right{};
+    if (!apBody || !PlayerView::GetEyePose(eyes, forward, right))
+        return std::nullopt;
+
+    // Level directions, taken from the right one, which stays level when the player looks up or down.
+    const glm::vec2 cRight = glm::normalize(glm::vec2(right));
+    // In the game's frame, ahead is the right direction turned a quarter to the left.
+    const glm::vec2 cAhead(-cRight.y, cRight.x);
+    const glm::vec3 cToBody = ToGlm(apBody->position) - ToGlm(PlayerCharacter::Get()->position);
+    return DownedText::Offset{glm::dot(glm::vec2(cToBody), cAhead), glm::dot(glm::vec2(cToBody), cRight), cToBody.z};
 }
 } // namespace
 
@@ -83,11 +110,14 @@ void ReviveService::OnUpdate(const UpdateEvent&) noexcept
         return;
     }
 
+    ShowWhereDowned(cNow);
+
     uint32_t touched = 0;
     int hand = -1;
     float touchedDistance = 0.f;
-    for (const uint32_t cPlayerId : m_downed)
+    for (const DownedMember& cMember : m_downed)
     {
+        const uint32_t cPlayerId = cMember.PlayerId;
         float distance = -1.f;
         const int cHand = TouchingHand(Utils::FindPlayerActor(m_world, cPlayerId), cPlayerId == m_holdTarget, distance);
         if (cPlayerId == m_holdTarget)
@@ -171,16 +201,15 @@ void ReviveService::OnNotifyDownedState(const NotifyDownedState& acMessage) noex
         }
         return;
     }
-    const auto cKnown = std::find(m_downed.begin(), m_downed.end(), acMessage.PlayerId);
-    if (cKnown != m_downed.end())
-        m_downed.erase(cKnown);
+    std::erase_if(m_downed, [&acMessage](const DownedMember& acMember) { return acMember.PlayerId == acMessage.PlayerId; });
     if (m_holdTarget == acMessage.PlayerId)
         StopHolding();
 
     switch (acMessage.Change)
     {
     case NotifyDownedState::kDown:
-        m_downed.push_back(acMessage.PlayerId);
+        m_downed.push_back({acMessage.PlayerId, std::chrono::steady_clock::now() + std::chrono::seconds(acMessage.SecondsLeft)});
+        m_nextWhereLine = std::chrono::steady_clock::now() + cFirstWhereLine;
         spdlog::info("Revive: player {} '{}' is down; {} s to revive them", acMessage.PlayerId, who.c_str(), acMessage.SecondsLeft);
 #ifdef SKYRIMVR
         Utils::ShowModHudMessage(who + " is down; hold a hand on them to revive them");
@@ -247,6 +276,30 @@ int ReviveService::TouchingHand(Actor* apCopy, const bool aHeld, float& aDistanc
 String ReviveService::NameOf(const uint32_t aPlayerId) const noexcept
 {
     return m_world.GetPartyService().GetPlayerName(aPlayerId, "A party member");
+}
+
+/**
+ * Tell this player, every few seconds, where each downed party member lies and how long is left to revive them.
+ * The one this player has a hand on is left out: its revive message already says it.
+ *
+ * @param aNow The current time.
+ */
+void ReviveService::ShowWhereDowned(const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    if (aNow < m_nextWhereLine)
+        return;
+    m_nextWhereLine = aNow + cWhereLineEvery;
+
+    for (const DownedMember& cMember : m_downed)
+    {
+        if (cMember.PlayerId == m_holdTarget)
+            continue;
+        const int64_t cSecondsLeft = std::max<int64_t>(0, std::chrono::ceil<std::chrono::seconds>(cMember.Until - aNow).count());
+        const auto cToBody = OffsetTo(Utils::FindPlayerActor(m_world, cMember.PlayerId));
+        const std::string cLine = DownedText::WhereLine(NameOf(cMember.PlayerId).c_str(), cToBody, static_cast<uint32_t>(cSecondsLeft));
+        spdlog::info("Revive: {}", cLine);
+        Utils::ShowModHudMessage(String(cLine.c_str()));
+    }
 }
 
 // TEMPORARY: whether a revived party member's copy is up again here, for a copy seen still lying down after a revive.

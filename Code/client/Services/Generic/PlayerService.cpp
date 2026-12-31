@@ -56,6 +56,7 @@
 #include <Components.h>
 #include <Forms/TESQuest.h>
 #include <Services/Generic/DownedHold.h>
+#include <Services/DownedText.h>
 
 namespace
 {
@@ -114,6 +115,15 @@ constexpr auto cGiveUpHold = 3s;
 // "YOU DIED" in a dark red as the screen fades out; the place's name in gold as it fades back in.
 constexpr uint32_t cDiedColour = 0xA31919;
 constexpr uint32_t cPlaceColour = 0xD4AF37;
+// The downed countdown: the time left fills the bar in the dark red, the time gone in a dark grey.
+constexpr uint32_t cDrainedColour = 0x2A2A2A;
+#ifdef SKYRIMVR
+// A few times a second is smooth enough for a bar a minute long, and each change is drawn again.
+constexpr auto cCountdownEvery = 250ms;
+#else
+// The flat game has no bar: the time left comes as a HUD line.
+constexpr auto cCountdownEvery = 15s;
+#endif
 
 // The name a player gives where it stands: its location ("Riverwood"), else its cell's, else its worldspace's.
 const char* PlaceNameOf(const PlayerCharacter* apPlayer) noexcept
@@ -384,6 +394,9 @@ void PlayerService::OnNotifyDownedState(const NotifyDownedState& acMessage) noex
             return;
         // The server ends the wait (kDied); this game steps in only if that word never comes.
         m_respawnDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(acMessage.SecondsLeft) + 10s;
+        m_downedSeconds = acMessage.SecondsLeft;
+        m_downedUntil = std::chrono::steady_clock::now() + std::chrono::seconds(acMessage.SecondsLeft);
+        m_nextCountdownAt = std::chrono::steady_clock::now() + cCountdownEvery;
         spdlog::info("PlayerService: the server gives {} s to be revived", acMessage.SecondsLeft);
 #ifdef SKYRIMVR
         if (acMessage.SecondsLeft > 0)
@@ -887,7 +900,8 @@ void PlayerService::StandUp(const uint32_t aReviverId) noexcept
     spdlog::info("PlayerService: revived by player {} '{}' after {} ms down; health {:.0f}", aReviverId, who.c_str(),
                  std::chrono::duration_cast<std::chrono::milliseconds>(cNow - m_downedAt).count(), pPlayer->GetActorValue(ActorValueInfo::kHealth));
     Utils::ShowModHudMessage(who + " revived you");
-    VRBanner::Hide();
+    // In place of the "is reviving you" banner.
+    VRBanner::Show(std::string(who.c_str()) + " revived you", cPlaceColour, 72, 4.f);
 }
 
 /**
@@ -927,9 +941,14 @@ void PlayerService::KeepDownedHealthAtZero(PlayerCharacter* apPlayer) noexcept
     spdlog::info("PlayerService: health came back while down ({:.0f}, from a level-up, a potion or a spell); taken back, as only a revive gets the player up", cHealth);
 }
 
+/**
+ * Give the player the cues of being down, every frame: the countdown, and in both hands the heartbeat, or a rising buzz while both grips are held.
+ * After a revive, one strong pulse.
+ */
 void PlayerService::RunDownedCues() noexcept
 {
     const auto cNow = std::chrono::steady_clock::now();
+    ShowDownedCountdown(cNow);
     if (cNow < m_revivePulseUntil)
     {
         VRHaptics::Pulse(false, 3999);
@@ -955,6 +974,34 @@ void PlayerService::RunDownedCues() noexcept
         VRHaptics::Pulse(false, 3999);
         VRHaptics::Pulse(true, 3999);
     }
+}
+
+/**
+ * While down, show the seconds left to be revived: a draining bar in the headset, a HUD line every 15 s in the flat game.
+ * The bar goes once the player is no longer down.
+ *
+ * @param aNow The current time.
+ */
+void PlayerService::ShowDownedCountdown(const std::chrono::steady_clock::time_point aNow) noexcept
+{
+    if (m_downState != DownState::kDown || m_downedSeconds == 0)
+    {
+        VRBanner::HideCountdown();
+        m_downedSeconds = 0;
+        return;
+    }
+    if (aNow < m_nextCountdownAt)
+        return;
+    m_nextCountdownAt = aNow + cCountdownEvery;
+
+    const float cLeft = std::max(0.f, std::chrono::duration<float>(m_downedUntil - aNow).count());
+    const auto cWholeSecondsLeft = static_cast<uint32_t>(std::ceil(cLeft));
+    const std::string cLabel = DownedText::CountdownLabel(cWholeSecondsLeft);
+    VRBanner::ShowCountdown(cLabel, cLeft / static_cast<float>(m_downedSeconds), cDiedColour, cDrainedColour);
+#ifndef SKYRIMVR
+    if (cWholeSecondsLeft > 0)
+        Utils::ShowModHudMessage(String(cLabel.c_str()));
+#endif
 }
 
 bool PlayerService::HeldToGiveUp(const std::chrono::steady_clock::time_point aNow) noexcept

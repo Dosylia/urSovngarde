@@ -4,15 +4,13 @@
 #include <Events/DisconnectedEvent.h>
 #include <Events/UpdateEvent.h>
 #include <Helpers/PerfScope.h>
+#include <Helpers/PlayerView.h>
 #include <Services/OverlayService.h>
 #include <Services/PartyService.h>
 #include <Services/TransportService.h>
 #include <Components.h>
 #include <PlayerCharacter.h>
 #include <Forms/TESForm.h>
-#ifdef SKYRIMVR
-#include <Games/Skyrim/VR/VRBodySync.h>
-#endif
 
 #include <Messages/NotifyVoiceData.h>
 #include <Messages/VoiceDataRequest.h>
@@ -181,7 +179,6 @@ constexpr auto kDrainLength = std::chrono::milliseconds(600);
 // Live voice. Distances in game units, about 70 to the metre.
 constexpr float kFullVolumeDistance = 350.f; // 5 m
 constexpr float kSilentDistance = 2100.f;    // 30 m; the server stops sending a little further (34 m)
-constexpr float kHeadHeight = 120.f;         // a standing character's mouth above their feet
 // A party member far away or not loaded here: centred and a little quieter, like a radio.
 constexpr float kRadioGain = 0.6f;
 // A voice the server says is near but whose body is not loaded here yet.
@@ -201,23 +198,6 @@ float DistanceGain(float aDistance) noexcept
         return 0.f;
     const float cFade = 1.f - (aDistance - kFullVolumeDistance) / (kSilentDistance - kFullVolumeDistance);
     return cFade * cFade;
-}
-
-// Where our ears are: the headset in VR, else the character's head facing its heading.
-bool ListenerPose(glm::vec3& aPosition, glm::vec3& aForward, glm::vec3& aRight) noexcept
-{
-#ifdef SKYRIMVR
-    if (VRBodySync::HeadsetPose(aPosition, aForward, aRight))
-        return true;
-#endif
-    PlayerCharacter* pPlayer = PlayerCharacter::Get();
-    if (!pPlayer)
-        return false;
-    const float cHeading = pPlayer->rotation.z;
-    aPosition = glm::vec3(pPlayer->position.x, pPlayer->position.y, pPlayer->position.z + kHeadHeight);
-    aForward = glm::vec3(std::sin(cHeading), std::cos(cHeading), 0.f);
-    aRight = glm::vec3(std::cos(cHeading), -std::sin(cHeading), 0.f);
-    return true;
 }
 } // namespace
 
@@ -816,9 +796,10 @@ void VoiceService::PlaceSpeaker(uint32_t aPlayerId, Speaker& aSpeaker) noexcept
 
     glm::vec3 listener{}, forward{}, right{};
     Actor* pActor = Utils::FindPlayerActor(m_world, aPlayerId);
-    if (pActor && ListenerPose(listener, forward, right))
+    // Our ears are where the player's eyes are.
+    if (pActor && PlayerView::GetEyePose(listener, forward, right))
     {
-        const glm::vec3 cMouth(pActor->position.x, pActor->position.y, pActor->position.z + kHeadHeight);
+        const glm::vec3 cMouth(pActor->position.x, pActor->position.y, pActor->position.z + PlayerView::kHeadHeight);
         const glm::vec3 cToSpeaker = cMouth - listener;
         const float cDistance = glm::length(cToSpeaker);
         gain = DistanceGain(cDistance);

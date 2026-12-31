@@ -6,7 +6,9 @@
 # The rig's controller is moved by DevBench ("DO hold"), so this checks the hand position and the request, not how the gesture feels.
 # "DO hold" stands the player with the body straight ahead, so the held hand lands 46 units from it, within the 50 of a touch.
 # The hold starts about 2 s after the line and takes four seconds, so a revive within 9 s comes from the held hand.
+# Five seconds after the bot goes down, the player is told where it lies: right in front of it here (T-264).
 # Before, the player's heading never turned, the hand missed, and the revive came from the resting hand 15 s later.
+# ticket: T-264
 log live revive hand
 waitfor connected 45
 expect known me
@@ -25,7 +27,8 @@ waitfor downstate me down 10
 expect downstate me down
 wait 2
 log CHECK logged Revive: player \d+ '.*' is down
-wait 2
+wait 5
+log CHECK logged Revive: .+ is down, right next to you, \d+ s left
 
 log -- the player holds its right hand on the bot's character for eight seconds
 log DO hold copy right 50 8

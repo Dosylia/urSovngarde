@@ -54,13 +54,28 @@ struct MeterLook
 {
     std::string Label;
     long Fill{};
-    uint32_t AttackRgb{};
-    uint32_t DefendRgb{};
+    uint32_t FillRgb{};
+    uint32_t RestRgb{};
 
     bool operator==(const MeterLook&) const = default;
 };
 std::optional<MeterLook> s_meterLook;
 BannerPicture::Picture s_meterPicture;
+
+/**
+ * What a plugin last asked the meter to show, and when.
+ */
+struct PluginMeter
+{
+    std::string Label;
+    float Fill{};
+    uint32_t AttackRgb{};
+    uint32_t DefendRgb{};
+    Clock::time_point AskedAt{};
+};
+std::optional<PluginMeter> s_pluginMeter;
+// While the countdown shows, a plugin's meter waits behind it.
+bool s_isCountdownShowing = false;
 
 /**
  * Find where this game shows the banner's pictures: SteamVR's overlays, or the game's own eye images on OpenComposite, whose overlays cannot take a picture.
@@ -217,6 +232,65 @@ void Fade(BannerPresenter& aPresenter, LayerFade& aFade, const Clock::time_point
     }
     SetAlpha(aPresenter, aFade, AlphaAt(aFade, aNow));
 }
+
+/**
+ * Draw the meter's bar, fading in when it is not showing; one showing changes in place, without a fade.
+ *
+ * @param acLabel The label above the bar, UTF-8; empty for none.
+ * @param aFill From 0 to 1, how much of the bar the first colour fills from the left.
+ * @param aFillRgb The first colour, 0xRRGGBB.
+ * @param aRestRgb The colour of the rest of the bar, 0xRRGGBB.
+ */
+void DrawMeter(const std::string& acLabel, const float aFill, const uint32_t aFillRgb, const uint32_t aRestRgb) noexcept
+{
+    BannerPresenter* pPresenter = PresenterReadyFor(Layer::kMeter);
+    if (!pPresenter)
+        return;
+
+    // Drawn again only when it would look different, and its label and frame only with a new label: those take most of the time.
+    const MeterLook cLook{acLabel, std::lround(aFill * 1000.f), aFillRgb, aRestRgb};
+    const bool cNewLabel = !s_meterLook || s_meterLook->Label != acLabel;
+    if (cLook != s_meterLook)
+    {
+        if (cNewLabel || s_meterPicture.Rgba.empty())
+            s_meterPicture = BannerPicture::MeterFace(Widen(acLabel));
+        if (s_meterPicture.Rgba.empty())
+            return;
+        BannerPicture::FillMeter(s_meterPicture, aFill, aFillRgb, aRestRgb);
+        // A meter already showing changes in place; one that is not starts a showing below.
+        const PictureChange cChange = s_meter.Showing ? PictureChange::kInPlace : PictureChange::kForShowing;
+        if (!pPresenter->SetPicture(Layer::kMeter, s_meterPicture, acLabel, cChange))
+            return;
+        s_meterLook = cLook;
+    }
+
+    const auto cNow = Clock::now();
+    s_meterCalledAt = cNow;
+    if (!s_meter.Showing || cNow >= s_meter.FadeOutAt || cNewLabel)
+        spdlog::info("VRBanner: meter '{}' at {:.0f}%", acLabel, aFill * 100.f);
+    if (!s_meter.Showing)
+    {
+        s_meter.ShownAt = cNow;
+        s_meter.FadeOutAt = Clock::time_point::max();
+        s_meter.Showing = true;
+        SetAlpha(*pPresenter, s_meter, 0.f);
+        pPresenter->Show(Layer::kMeter);
+    }
+    else if (cNow >= s_meter.FadeOutAt)
+        FadeBackIn(s_meter, cNow);
+}
+
+/**
+ * Fade the meter out, if it shows.
+ */
+void FadeOutMeter() noexcept
+{
+    const auto cNow = Clock::now();
+    if (!s_meter.Showing || cNow >= s_meter.FadeOutAt)
+        return;
+    FadeOut(s_meter, cNow);
+    spdlog::info("VRBanner: meter hidden");
+}
 } // namespace
 
 /**
@@ -267,6 +341,7 @@ void Hide() noexcept
 /**
  * Show a bar near the top of the view, a layer of its own, until HideMeter: banners and cards show beside it.
  * A call while it shows changes it in place, without a fade; one not shown again for 10 s fades out.
+ * While the countdown shows, it waits behind it.
  *
  * @param acLabel The label above the bar, UTF-8; empty for none.
  * @param aFill From 0 to 1, how much of the bar the attackers' colour fills from the left; the defenders' colour fills the rest.
@@ -275,53 +350,51 @@ void Hide() noexcept
  */
 void ShowMeter(const std::string& acLabel, const float aFill, const uint32_t aAttackRgb, const uint32_t aDefendRgb) noexcept
 {
-    BannerPresenter* pPresenter = PresenterReadyFor(Layer::kMeter);
-    if (!pPresenter)
-        return;
-
-    // Drawn again only when it would look different, and its label and frame only with a new label: those take most of the time.
-    const MeterLook cLook{acLabel, std::lround(aFill * 1000.f), aAttackRgb, aDefendRgb};
-    const bool cNewLabel = !s_meterLook || s_meterLook->Label != acLabel;
-    if (cLook != s_meterLook)
-    {
-        if (cNewLabel || s_meterPicture.Rgba.empty())
-            s_meterPicture = BannerPicture::MeterFace(Widen(acLabel));
-        if (s_meterPicture.Rgba.empty())
-            return;
-        BannerPicture::FillMeter(s_meterPicture, aFill, aAttackRgb, aDefendRgb);
-        // A meter already showing changes in place; one that is not starts a showing below.
-        const PictureChange cChange = s_meter.Showing ? PictureChange::kInPlace : PictureChange::kForShowing;
-        if (!pPresenter->SetPicture(Layer::kMeter, s_meterPicture, acLabel, cChange))
-            return;
-        s_meterLook = cLook;
-    }
-
-    const auto cNow = Clock::now();
-    s_meterCalledAt = cNow;
-    if (!s_meter.Showing || cNow >= s_meter.FadeOutAt || cNewLabel)
-        spdlog::info("VRBanner: meter '{}' at {:.0f}%", acLabel, aFill * 100.f);
-    if (!s_meter.Showing)
-    {
-        s_meter.ShownAt = cNow;
-        s_meter.FadeOutAt = Clock::time_point::max();
-        s_meter.Showing = true;
-        SetAlpha(*pPresenter, s_meter, 0.f);
-        pPresenter->Show(Layer::kMeter);
-    }
-    else if (cNow >= s_meter.FadeOutAt)
-        FadeBackIn(s_meter, cNow);
+    s_pluginMeter = PluginMeter{acLabel, aFill, aAttackRgb, aDefendRgb, Clock::now()};
+    if (!s_isCountdownShowing)
+        DrawMeter(acLabel, aFill, aAttackRgb, aDefendRgb);
 }
 
 /**
- * Fade the meter out.
+ * Fade the meter out; the countdown stays.
  */
 void HideMeter() noexcept
 {
-    const auto cNow = Clock::now();
-    if (!s_meter.Showing || cNow >= s_meter.FadeOutAt)
+    s_pluginMeter.reset();
+    if (!s_isCountdownShowing)
+        FadeOutMeter();
+}
+
+/**
+ * Show a draining countdown in the meter's place, until HideCountdown.
+ *
+ * @param acLabel The label above the bar, UTF-8.
+ * @param aLeft From 0 to 1, how much of the time is left.
+ * @param aLeftRgb The colour of the time left, 0xRRGGBB.
+ * @param aGoneRgb The colour of the time gone, 0xRRGGBB.
+ */
+void ShowCountdown(const std::string& acLabel, const float aLeft, const uint32_t aLeftRgb, const uint32_t aGoneRgb) noexcept
+{
+    s_isCountdownShowing = true;
+    DrawMeter(acLabel, aLeft, aLeftRgb, aGoneRgb);
+}
+
+/**
+ * Take the countdown away, if it shows: a meter that waited behind it comes back, else the bar fades out.
+ */
+void HideCountdown() noexcept
+{
+    if (!s_isCountdownShowing)
         return;
-    FadeOut(s_meter, cNow);
-    spdlog::info("VRBanner: meter hidden");
+    s_isCountdownShowing = false;
+    if (!s_pluginMeter || Clock::now() - s_pluginMeter->AskedAt >= kMeterStale)
+    {
+        FadeOutMeter();
+        return;
+    }
+    DrawMeter(s_pluginMeter->Label, s_pluginMeter->Fill, s_pluginMeter->AttackRgb, s_pluginMeter->DefendRgb);
+    // It fades out 10 s after its plugin last asked, as if it had shown all the time.
+    s_meterCalledAt = s_pluginMeter->AskedAt;
 }
 
 /**
@@ -396,6 +469,25 @@ void ShowMeter(const std::string& /*acLabel*/, float /*aFill*/, uint32_t /*aAtta
  * Fade the meter out: nothing in the flat game, which shows no meter.
  */
 void HideMeter() noexcept
+{
+}
+
+/**
+ * Show a draining countdown: nothing in the flat game, which shows no meter.
+ *
+ * @param acLabel The label above the bar, UTF-8.
+ * @param aLeft From 0 to 1, how much of the time is left.
+ * @param aLeftRgb The colour of the time left, 0xRRGGBB.
+ * @param aGoneRgb The colour of the time gone, 0xRRGGBB.
+ */
+void ShowCountdown(const std::string& /*acLabel*/, float /*aLeft*/, uint32_t /*aLeftRgb*/, uint32_t /*aGoneRgb*/) noexcept
+{
+}
+
+/**
+ * Take the countdown away: nothing in the flat game, which shows no meter.
+ */
+void HideCountdown() noexcept
 {
 }
 

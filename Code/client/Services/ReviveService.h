@@ -32,14 +32,28 @@ private:
     int TouchingHand(Actor* apCopy, bool aHeld, float& aDistance) const noexcept;
     String NameOf(uint32_t aPlayerId) const noexcept;
     void StopHolding() noexcept;
+    /**
+     * Tell this player, every few seconds, where each downed party member lies and how long is left to revive them.
+     * The one this player has a hand on is left out: its revive message already says it.
+     *
+     * @param aNow The current time.
+     */
+    void ShowWhereDowned(std::chrono::steady_clock::time_point aNow) noexcept;
     //! TEMPORARY: how the copies of party members revived 5 s ago stand here, for a report of a copy still down after a revive.
     void LogRevivedCopies(std::chrono::steady_clock::time_point aNow) noexcept;
 
     World& m_world;
     TransportService& m_transport;
 
-    //! Downed party members, by player id.
-    Vector<uint32_t> m_downed;
+    /** A downed party member, and until when the server lets them be revived. */
+    struct DownedMember
+    {
+        uint32_t PlayerId{};
+        std::chrono::steady_clock::time_point Until{};
+    };
+    Vector<DownedMember> m_downed;
+    //! When the next lines saying where the downed members lie are shown.
+    std::chrono::steady_clock::time_point m_nextWhereLine{};
     //! The downed player a hand is held on, 0 for none, since when, and whether the revive was asked for.
     uint32_t m_holdTarget{0};
     float m_holdDistance{0.f}; // how far the hand was from the body at the last check

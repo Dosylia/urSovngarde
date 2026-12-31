@@ -5502,7 +5502,7 @@ float HeadsetAngleTo(const NiPoint3& acPosition) noexcept
 }
 
 /**
- * Find where the player's head is and which way it faces, to place other players' voices around it.
+ * Find where the player's head is and which way it faces, as the headset has them.
  *
  * @param aPosition Set to where the head is in the game's world.
  * @param aForward Set to which way it faces.

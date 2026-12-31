@@ -1,0 +1,54 @@
+# A downed party member's place is told right: how far, on another floor, and while the world map is open.
+# ticket: T-264
+#
+#   python Tools\VR\live-check.py live-down-where
+#   python Tools\VR\live-check.py --expect-fail live-down-where     on a build that measures from the headset: must be RED
+#
+# While a party member is down, the player is told every 15 s, first after 5 s, where they lie and how long is left.
+# The world map moves the headset to its camera, about 107000 units away: a distance measured from there reads 1500 m.
+# The lines are HUD messages, so the log lines with the same words are what is checked.
+# Lines come 5, 20, 35 and 50 s after the bot goes down, 20 m away: on the player's level, then with the player 7 m higher, then on its level again with the map open.
+# The player is lifted and not the bot, as a downed body stays where it fell here; with collision off (tcl) the player stays up there.
+# The places are measured from the rig's start, where the player stands at (140692, -32906, -10488).
+log live down where
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+
+log -- this bot goes down 20 m away
+moveto 141937 -32266 -10488 200000
+wait 3
+log DO logmark
+down
+waitfor downstate me down 10
+expect downstate me down
+wait 8
+log REQUIRE logged Revive: player \d+ '.*' is down
+log CHECK logged Revive: .+ is down,? (19|20|21) m \D+, \d+ s left
+
+log -- the player is 7 m higher
+log DO logmark
+log DO console tcl
+log DO console player.setpos z -9988
+wait 14
+log CHECK logged Revive: .+ is down,? 2\d m .+ below you, \d+ s left
+
+log -- back on the player's level, and the world map open as the next two lines come
+log DO console player.setpos z -10488
+log DO console tcl
+wait 1
+log DO logmark
+log DO menu 28 MapMenu
+wait 29
+log REQUIRE logged Menu queued: MapMenu
+log CHECK atleast 1 Revive: .+ is down,? (19|20|21) m \D+, \d+ s left
+log CHECK absent Revive: .+ is down,? \d{3,} m
+
+log -- up again
+up
+wait 3
+log CHECK game alive
+wait 2
+log done
+stop

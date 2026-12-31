@@ -17,7 +17,7 @@ namespace BannerPlacement
  */
 enum class Layer : uint8_t
 {
-    kMeter,  // the siege meter, near the top of the view
+    kMeter,  // the siege meter or the downed countdown, near the top of the view
     kBanner, // a line of text or the death card, in the middle of the view
 };
 

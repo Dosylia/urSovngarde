@@ -6,6 +6,9 @@
 # (PlayerService::RunSafePointUpdates). The player walks away, goes down, waits out Gameplay:uDownedSeconds (60 on the test
 # server), and must come back at that safe point, not where it fell. The game's player leads the party (it connected first).
 # Also whether a VR bleedout lasts the whole wait: "the bleedout ended by itself" must not appear.
+# The countdown's bar is drawn about 240 times in the minute, and the death card must still be shown after it (T-264).
+# SteamVR refused every picture after the 200th while they went through SetOverlayRaw: "could not be drawn (23)".
+# ticket: T-264
 log live revive timeout
 waitfor connected 45
 expect known me
@@ -38,10 +41,12 @@ waitfor downstate other died 20
 expect downstate other died
 wait 2
 log CHECK logged PlayerService: not revived in time; respawning at the safe point
+log CHECK logged VRBanner: 'YOU DIED .+' shown
 wait 12
 log CHECK logged RespawnPlayer: at the safe point in cell
 log CHECK spot back 150
 log CHECK player alive
+log CHECK absent VRBanner: .+ could not be drawn
 log CHECK absent PlayerService: the bleedout ended by itself
 wait 3
 log CHECK game alive

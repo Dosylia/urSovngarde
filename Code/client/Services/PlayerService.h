@@ -96,8 +96,18 @@ private:
      * @param apPlayer This game's player, down.
      */
     void KeepDownedHealthAtZero(PlayerCharacter* apPlayer) noexcept;
-    //! Every frame: while down, the heartbeat in both hands, or a rising buzz while both grips are held; after a revive, one strong pulse.
+    /**
+     * Give the player the cues of being down, every frame: the countdown, and in both hands the heartbeat, or a rising buzz while both grips are held.
+     * After a revive, one strong pulse.
+     */
     void RunDownedCues() noexcept;
+    /**
+     * While down, show the seconds left to be revived: a draining bar in the headset, a HUD line every 15 s in the flat game.
+     * The bar goes once the player is no longer down.
+     *
+     * @param aNow The current time.
+     */
+    void ShowDownedCountdown(std::chrono::steady_clock::time_point aNow) noexcept;
     //! While down: both grips held long enough to give up the wait.
     bool HeldToGiveUp(std::chrono::steady_clock::time_point aNow) noexcept;
     //! The heartbeat sound starts as the player goes down and stops however the down ends.
@@ -148,6 +158,10 @@ private:
     // Whether health given while down was taken back yet in this down (KeepDownedHealthAtZero), for its one log line.
     bool m_healthTakenBackThisDown = false;
     std::chrono::steady_clock::time_point m_respawnDeadline{};
+    // The server's revive window for this down, 0 until it is told, when it ends, and when the countdown is next shown.
+    uint32_t m_downedSeconds = 0;
+    std::chrono::steady_clock::time_point m_downedUntil{};
+    std::chrono::steady_clock::time_point m_nextCountdownAt{};
     std::chrono::steady_clock::time_point m_respawnAt{};
     SafePoint m_respawnPoint{};
     SafePoint m_ownSafePoint{};

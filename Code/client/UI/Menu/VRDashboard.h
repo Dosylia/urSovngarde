@@ -6,21 +6,18 @@
 #include <cstdint>
 #include <vector>
 
-struct ID3D11Device;
-struct ID3D11DeviceContext;
 struct ID3D11Texture2D;
 struct OverlayService;
 struct VRPage;
 
 namespace vr
 {
-class IVRSystem;
 class IVROverlay;
 }
 
 /**
  * Shows the menu page (VRPage) as a SteamVR dashboard tab, "urSovngarde", opened with the headset's system button.
- * The picture lives on our own graphics device, apart from the game's renderer and its render thread.
+ * The picture lives on our own graphics device (OverlayDevice), apart from the game's renderer and its render thread.
  * SteamVR's laser pointer sends mouse events, and its own keyboard types into text fields.
  * Under OpenComposite there is no dashboard, and the tab stays off.
  */
@@ -29,7 +26,7 @@ struct VRDashboard final
     VRDashboard() noexcept = default;
 
     /**
-     * Remove the tab from SteamVR and release our graphics device and picture.
+     * Remove the tab from SteamVR and release its picture.
      */
     ~VRDashboard();
 
@@ -58,13 +55,6 @@ private:
      * @return True when everything was made.
      */
     bool InitializeOverlay() noexcept;
-
-    /**
-     * Make our own graphics device, on the GPU the headset is connected to, as SteamVR needs the picture there.
-     *
-     * @return True when the device is there, made now or by an earlier try.
-     */
-    bool MakeDevice() noexcept;
 
     /**
      * Make the picture SteamVR shows in the tab, shared so SteamVR can open it from its own process.
@@ -111,13 +101,10 @@ private:
     std::vector<uint8_t> m_pixels;
     uint64_t m_pictureVersion{0};
 
-    vr::IVRSystem* m_pSystem = nullptr;
     vr::IVROverlay* m_pOverlay = nullptr;
     uint64_t m_handle = 0;
     uint64_t m_thumbnailHandle = 0;
 
-    ID3D11Device* m_pDevice = nullptr;
-    ID3D11DeviceContext* m_pContext = nullptr;
     ID3D11Texture2D* m_pTexture = nullptr;
 
     bool m_initialized = false;

@@ -5,6 +5,7 @@
 #include <UI/Menu/VRDashboard.h>
 #include <UI/Menu/VRPage.h>
 #include <UI/Menu/PageInput.h>
+#include <UI/OverlayDevice.h>
 
 #include <Services/OverlayService.h>
 #include <Services/MenuService.h>
@@ -18,10 +19,9 @@
 #include <openvr/openvr.h>
 
 #include <d3d11.h>
-#include <dxgi.h>
 
 /**
- * Remove the tab from SteamVR and release our graphics device and picture.
+ * Remove the tab from SteamVR and release its picture.
  */
 VRDashboard::~VRDashboard()
 {
@@ -29,8 +29,6 @@ VRDashboard::~VRDashboard()
         m_pOverlay->DestroyOverlay(m_handle);
 
     SafeRelease(m_pTexture);
-    SafeRelease(m_pContext);
-    SafeRelease(m_pDevice);
 }
 
 /**
@@ -90,53 +88,18 @@ bool VRDashboard::TryToStart() noexcept
 bool VRDashboard::InitializeOverlay() noexcept
 {
     int error = 0;
-    m_pSystem = static_cast<vr::IVRSystem*>(VRRuntime::GetOpenVRInterface(vr::IVRSystem_Version, &error));
+    const void* cpSystem = VRRuntime::GetOpenVRInterface(vr::IVRSystem_Version, &error);
     m_pOverlay = VRRuntime::GetOpenVROverlay();
-    if (!m_pSystem || !m_pOverlay)
+    if (!cpSystem || !m_pOverlay)
     {
         spdlog::warn("VRDashboard: OpenVR interfaces unavailable (error {})", error);
         return false;
     }
 
-    if (!MakeDevice() || !MakeSharedPicture() || !CreateTab())
+    if (!OverlayDevice::Make() || !MakeSharedPicture() || !CreateTab())
         return false;
 
     spdlog::info("VRDashboard: Skyrim Together dashboard overlay created");
-    return true;
-}
-
-/**
- * Make our own graphics device, on the GPU the headset is connected to, as SteamVR needs the picture there.
- *
- * @return True when the device is there, made now or by an earlier try.
- */
-bool VRDashboard::MakeDevice() noexcept
-{
-    // Made once: a later try after another step failed keeps it.
-    if (m_pDevice)
-        return true;
-
-    int32_t adapterIndex = -1;
-    m_pSystem->GetDXGIOutputInfo(&adapterIndex);
-
-    IDXGIFactory1* pFactory = nullptr;
-    IDXGIAdapter1* pAdapter = nullptr;
-    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&pFactory))) && adapterIndex >= 0)
-        pFactory->EnumAdapters1(adapterIndex, &pAdapter);
-
-    // Without the headset's GPU, the default one.
-    const HRESULT cResult = D3D11CreateDevice(pAdapter, pAdapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &m_pDevice, nullptr, &m_pContext);
-
-    if (pAdapter)
-        pAdapter->Release();
-    if (pFactory)
-        pFactory->Release();
-
-    if (FAILED(cResult))
-    {
-        spdlog::error("VRDashboard: D3D11CreateDevice failed ({:#x})", static_cast<uint32_t>(cResult));
-        return false;
-    }
     return true;
 }
 
@@ -148,26 +111,12 @@ bool VRDashboard::MakeDevice() noexcept
 bool VRDashboard::MakeSharedPicture() noexcept
 {
     // Made once: a later try after another step failed keeps it.
-    if (m_pTexture)
-        return true;
-
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = VRPage::kWidth;
-    desc.Height = VRPage::kHeight;
-    desc.MipLevels = 1;
-    desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; // as the browser paints it
-    desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_DEFAULT;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED; // SteamVR opens it from its own process
-
-    if (FAILED(m_pDevice->CreateTexture2D(&desc, nullptr, &m_pTexture)))
-    {
+    // Its format is the one the browser paints in.
+    if (!m_pTexture)
+        m_pTexture = OverlayDevice::MakePicture(VRPage::kWidth, VRPage::kHeight, DXGI_FORMAT_B8G8R8A8_UNORM);
+    if (!m_pTexture)
         spdlog::error("VRDashboard: could not create the overlay texture");
-        return false;
-    }
-    return true;
+    return m_pTexture != nullptr;
 }
 
 /**
@@ -223,19 +172,12 @@ void VRDashboard::UploadFrame(VRPage& aPage) noexcept
     if (!aPage.CopyOverPanelIfNewer(m_pictureVersion, m_pixels, contentPercent))
         return;
 
-    m_pContext->UpdateSubresource(m_pTexture, 0, nullptr, m_pixels.data(), VRPage::kWidth * 4, 0);
-
-    // Nothing ever presents on this device, so without a flush the upload stays queued and SteamVR reads a blank texture.
-    // Flush so the pixels are on the GPU before the compositor opens it.
-    m_pContext->Flush();
-
-    vr::Texture_t texture{m_pTexture, vr::TextureType_DirectX, vr::ColorSpace_Auto};
-    const auto cError = m_pOverlay->SetOverlayTexture(m_handle, &texture);
+    const int cResult = OverlayDevice::SendPicture(m_handle, m_pTexture, m_pixels.data(), VRPage::kWidth);
 
     if (m_logNextUpload)
     {
         m_logNextUpload = false;
-        spdlog::info("VRDashboard: page frame sent to SteamVR (result {}), {}% of the page has content", static_cast<int>(cError), contentPercent);
+        spdlog::info("VRDashboard: page frame sent to SteamVR (result {}), {}% of the page has content", cResult, contentPercent);
     }
 }
 

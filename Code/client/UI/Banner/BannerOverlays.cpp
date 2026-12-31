@@ -5,8 +5,12 @@
 #include <UI/Banner/BannerOverlays.h>
 
 #include <Games/Skyrim/VR/VRRuntime.h>
+#include <Helpers/SafeRelease.h>
+#include <UI/OverlayDevice.h>
 
 #include <openvr/openvr.h>
+
+#include <d3d11.h>
 
 #include <array>
 #include <cstring>
@@ -14,9 +18,6 @@
 namespace
 {
 using BannerPlacement::Layer;
-
-// Every overlay's picture has four bytes a pixel: red, green, blue, alpha.
-constexpr uint32_t kBytesPerPixel = 4;
 
 /**
  * Get SteamVR's overlays, kept once found.
@@ -94,17 +95,16 @@ public:
     bool SetPicture(const Layer aLayer, const BannerPicture::Picture& acPicture, const std::string& acWhat, [[maybe_unused]] const PictureChange aChange) noexcept override
     {
         Overlay& overlay = m_overlays[BannerPlacement::IndexOf(aLayer)];
-        // SteamVR copies the pixels during the call; its parameter is only not declared const.
-        const auto cError = GetOverlay()->SetOverlayRaw(overlay.Handle, const_cast<uint8_t*>(acPicture.Rgba.data()), acPicture.Width, acPicture.Height, kBytesPerPixel);
+        const int cError = FitTo(overlay, acPicture) ? OverlayDevice::SendPicture(overlay.Handle, overlay.pPicture, acPicture.Rgba.data(), overlay.Width) : vr::VROverlayError_InvalidTexture;
         if (cError == vr::VROverlayError_None)
             return true;
         if (aLayer == Layer::kBanner)
         {
-            spdlog::warn("VRBanner: '{}' could not be drawn ({})", acWhat, static_cast<int>(cError));
+            spdlog::warn("VRBanner: '{}' could not be drawn ({})", acWhat, cError);
             return false;
         }
         if (!overlay.Warned)
-            spdlog::warn("VRBanner: the meter '{}' could not be drawn ({})", acWhat, static_cast<int>(cError));
+            spdlog::warn("VRBanner: the meter '{}' could not be drawn ({})", acWhat, cError);
         overlay.Warned = true;
         return false;
     }
@@ -149,7 +149,35 @@ private:
         vr::VROverlayHandle_t Handle = vr::k_ulOverlayHandleInvalid;
         // A failure is logged once, not at every try.
         bool Warned = false;
+        // The picture SteamVR shows, on our own device, and its size.
+        ID3D11Texture2D* pPicture = nullptr;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
     };
+
+    /**
+     * Make sure an overlay has a picture of the size of the one it is about to be given.
+     *
+     * @param aOverlay The overlay; its picture is made anew when the size changed.
+     * @param acPicture The picture it is about to be given.
+     * @return True when its picture has that size.
+     */
+    bool FitTo(Overlay& aOverlay, const BannerPicture::Picture& acPicture) noexcept
+    {
+        const auto cWidth = static_cast<uint32_t>(acPicture.Width);
+        const auto cHeight = static_cast<uint32_t>(acPicture.Height);
+        if (aOverlay.pPicture && aOverlay.Width == cWidth && aOverlay.Height == cHeight)
+            return true;
+        if (!OverlayDevice::Make())
+            return false;
+        // SteamVR keeps the old picture open for as long as it shows it.
+        SafeRelease(aOverlay.pPicture);
+        aOverlay.pPicture = OverlayDevice::MakePicture(cWidth, cHeight, DXGI_FORMAT_R8G8B8A8_UNORM);
+        aOverlay.Width = cWidth;
+        aOverlay.Height = cHeight;
+        return aOverlay.pPicture != nullptr;
+    }
+
     // Each layer's overlay, in drawing order.
     std::array<Overlay, BannerPlacement::kLayerCount> m_overlays{};
 };

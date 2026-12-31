@@ -40,6 +40,7 @@ void Hide() noexcept;
 /**
  * Show a bar near the top of the view, a layer of its own, until HideMeter: banners and cards show beside it.
  * A call while it shows changes it in place, without a fade; one not shown again for 10 s fades out.
+ * While the countdown shows, it waits behind it.
  *
  * @param acLabel The label above the bar, UTF-8; empty for none.
  * @param aFill From 0 to 1, how much of the bar the attackers' colour fills from the left; the defenders' colour fills the rest.
@@ -49,9 +50,24 @@ void Hide() noexcept;
 void ShowMeter(const std::string& acLabel, float aFill, uint32_t aAttackRgb, uint32_t aDefendRgb) noexcept;
 
 /**
- * Fade the meter out.
+ * Fade the meter out; the countdown stays.
  */
 void HideMeter() noexcept;
+
+/**
+ * Show a draining countdown in the meter's place, until HideCountdown.
+ *
+ * @param acLabel The label above the bar, UTF-8.
+ * @param aLeft From 0 to 1, how much of the time is left.
+ * @param aLeftRgb The colour of the time left, 0xRRGGBB.
+ * @param aGoneRgb The colour of the time gone, 0xRRGGBB.
+ */
+void ShowCountdown(const std::string& acLabel, float aLeft, uint32_t aLeftRgb, uint32_t aGoneRgb) noexcept;
+
+/**
+ * Take the countdown away, if it shows: a meter that waited behind it comes back, else the bar fades out.
+ */
+void HideCountdown() noexcept;
 
 /**
  * Run the fades, and fade out a meter not shown again for a while; call once a frame.

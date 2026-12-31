@@ -229,6 +229,7 @@ __declspec(dllexport) bool urSovngarde_ShowCard(const char* acpTitle, const char
 // aFill runs from 0 to 1: the attackers' colour fills that much of the bar from the left, and the defenders' colour the rest.
 // acpLabel may be null or empty for none, and the colours are 0xRRGGBB.
 // Called again, it changes in place; a card shows beside it, never in its place.
+// While the player is down, their countdown shows there instead; the bar comes back after it.
 // True when it was taken; a fill must be a number.
 __declspec(dllexport) bool urSovngarde_ShowMeter(const char* acpLabel, float aFill, uint32_t aAttackRgb, uint32_t aDefendRgb) noexcept
 {

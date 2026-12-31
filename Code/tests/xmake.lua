@@ -43,6 +43,8 @@ target("TPTests")
     add_files("../client/Services/Generic/LocalSleepVote.cpp")
     -- This game's clock across a shared time skip (SharedSkipClock): plain values in and out.
     add_files("../client/Services/Generic/SharedSkipClock.cpp")
+    -- The words of a downed player's countdown and of where a downed party member lies (DownedText): plain values in and out.
+    add_files("../client/Services/Generic/DownedText.cpp")
     -- Where the in-game panel opens and where a laser lands on it: plain numbers in and out.
     add_files("../client/UI/Menu/PanelGeometry.cpp")
     -- Which bones of a skeleton's flat bone array are a hand's fingers: plain indices in and out.
