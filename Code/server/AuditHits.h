@@ -43,8 +43,9 @@ public:
      * @param aGame The game that saw it, by player id.
      * @param aTick When, on the server's clock.
      * @param aDecidedBy The game that decides it; 0 when none should (between players, each kind of hit has its own game).
+     * @return False when it was dropped: too many wait.
      */
-    void Add(uint32_t aVictim, uint32_t aHitter, uint32_t aGame, uint64_t aTick, uint32_t aDecidedBy) noexcept;
+    bool Add(uint32_t aVictim, uint32_t aHitter, uint32_t aGame, uint64_t aTick, uint32_t aDecidedBy) noexcept;
 
     /**
      * Judge the sightings old enough, and forget the deciding games' own.
@@ -55,12 +56,19 @@ public:
     std::vector<Outcome> TakeDue(uint64_t aNowTick) noexcept;
 
     /**
+     * Forget a game, as when its player leaves: its own sightings, and those it was to decide.
+     *
+     * @param aGame The game, by player id.
+     */
+    void ForgetGame(uint32_t aGame) noexcept;
+
+    /**
      * Drop every sighting waiting, as a session ends.
      */
     void Clear() noexcept;
 
-    //! The most sightings kept waiting: a flood is cut, not the server's memory.
-    static constexpr size_t kMostWaiting = 4000;
+    //! The most sightings kept waiting: each one due is looked for among all of them, so a flood is cut early.
+    static constexpr size_t kMostWaiting = 1000;
 
 private:
     struct Sighting
@@ -73,5 +81,7 @@ private:
     };
 
     std::vector<Sighting> m_sightings;
+    //! When the newest sighting dropped for want of room was seen, on the server's clock; 0 when none was.
+    uint64_t m_newestDropped{};
 };
 } // namespace AuditHits

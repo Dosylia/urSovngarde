@@ -122,3 +122,16 @@ TEST_CASE("a kind's totals are written for a tool to read", "[audit]")
     REQUIRE(AuditLedger::FormatTotals(AuditKinds::kNpcPlace, totals, 1) ==
             "kind=npc-place compared=12 agreed=10 differed=2 onpurpose=0 opened=0 closed=0 opennow=1 longestms=0 events=3 missed=0 refused=0 gapavgms=150 gapmostms=200");
 }
+
+TEST_CASE("a flood of subjects opens no more watches, and those already open go on", "[audit]")
+{
+    AuditLedger::Book book;
+    for (uint64_t subject = 0; subject < AuditLedger::Book::kMostWatches; ++subject)
+        book.Note(AuditKinds::kObjectLock, subject, kGame, Verdict::kAgrees, 1000);
+    for (const uint64_t cNow : {2000, 4000, 6000, 8000, 10000})
+    {
+        book.Note(AuditKinds::kObjectLock, AuditLedger::Book::kMostWatches, kGame, Verdict::kDiffers, cNow);
+        book.Note(AuditKinds::kObjectLock, 0, kGame, Verdict::kDiffers, cNow);
+    }
+    REQUIRE(book.Minute(AuditKinds::kObjectLock).Opened == 1);
+}

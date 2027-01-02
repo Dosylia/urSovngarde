@@ -318,7 +318,7 @@ bool TP_MAKE_THISCALL(HookAddTarget, MagicTarget, MagicTarget::AddTargetData& ar
         else if (pCasterExtension->IsRemotePlayer())
         {
             // Send out a HitEvent because TakeDamage is never triggered.
-            World::Get().GetRunner().Trigger(HitEvent(arData.pCaster->formID, pTargetActor->formID));
+            World::Get().GetRunner().Trigger(HitEvent(arData.pCaster->formID, pTargetActor->formID, false));
             return false;
         }
     }

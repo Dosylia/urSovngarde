@@ -41,4 +41,11 @@ struct TESObjectWEAP : TESBoundObject
         const Kind cKind = GetKind();
         return cKind >= Kind::OneHandSword && cKind <= Kind::TwoHandAxe;
     }
+
+    /**
+     * Whether the weapon is a bow: it counts as the right hand's, but is drawn into the left one.
+     *
+     * @return True for a bow; false for a crossbow, which hangs in the right hand.
+     */
+    [[nodiscard]] bool IsBow() const noexcept { return GetKind() == Kind::Bow; }
 };

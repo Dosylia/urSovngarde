@@ -33,6 +33,8 @@ namespace
 
 //! An event older than this when it is sent is dropped: the server would not believe its moment.
 constexpr auto cOldestEvent = std::chrono::seconds(20);
+//! A game that draws no frame for this long stands still for its player.
+constexpr auto cStandstill = std::chrono::milliseconds(1000);
 
 /**
  * An event noted, with the moment on this machine's steady clock, turned into the server's clock when it is sent.
@@ -83,6 +85,7 @@ AuditService::AuditService(World& aWorld, entt::dispatcher& aDispatcher, Transpo
     : m_world(aWorld)
     , m_transport(aTransport)
     , m_npcs(aWorld)
+    , m_players(aWorld)
     , m_quests(aWorld)
     , m_worldState(aWorld)
 #ifdef SKYRIMVR
@@ -155,16 +158,17 @@ void AuditService::OnUpdate(const UpdateEvent&) noexcept
 void AuditService::ReportBetweenFrames() noexcept
 {
     // Online means the server has accepted this player: it kicks a connection that sends anything before.
-    s_isReporting = m_transport.IsOnline() && m_world.GetServerSettings().SyncAuditEnabled;
-    if (!IsReporting())
-    {
+    const bool cIsReporting = m_transport.IsOnline() && m_world.GetServerSettings().SyncAuditEnabled;
+    // Only when it starts or stops: forgetting drops the body nodes kept too (ShownBody), which others read while nothing is reported.
+    if (s_isReporting.exchange(cIsReporting) != cIsReporting)
         ForgetSession();
+    if (!cIsReporting)
         return;
-    }
     PerfCounterScope perfScope(PerfCounter::kAudit);
     const bool cIsWorldAway = IsWorldAway();
     // Legs are judged by how far the feet swing over the window, and deaths by when they happen, so NPCs are sampled a few times a second.
     const auto cNow = std::chrono::steady_clock::now();
+    TimeFrame(cNow, cIsWorldAway);
     if (!cIsWorldAway && cNow >= m_nextLegSample)
     {
         m_nextLegSample = cNow + std::chrono::milliseconds(250);
@@ -191,6 +195,34 @@ void AuditService::ForgetSession() noexcept
     m_quests.ForgetSession();
     m_npcs.ForgetAll();
     m_askedItems.clear();
+    m_askedLists.clear();
+    m_lastFrameAt = {};
+    m_longestFrame = {};
+}
+
+/**
+ * Keep the longest time between two frames since the last report; a loading screen is none.
+ *
+ * @param aNow Now.
+ * @param aIsWorldAway Whether a loading screen hides the world, or came since the last frame.
+ */
+void AuditService::TimeFrame(const std::chrono::steady_clock::time_point aNow, const bool aIsWorldAway) noexcept
+{
+    if (!aIsWorldAway && m_lastFrameAt != std::chrono::steady_clock::time_point{})
+        m_longestFrame = std::max(m_longestFrame, std::chrono::duration_cast<std::chrono::milliseconds>(aNow - m_lastFrameAt));
+    m_lastFrameAt = aIsWorldAway ? std::chrono::steady_clock::time_point{} : aNow;
+}
+
+/**
+ * Add the longest time this game stood still since the last report, when it was long enough to be seen, and start anew.
+ *
+ * @param aRecords The report's records.
+ */
+void AuditService::CollectStandstill(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept
+{
+    const auto cLongest = std::exchange(m_longestFrame, {});
+    if (cLongest >= cStandstill)
+        aRecords.push_back(AuditRecord{AuditKinds::kStoodStill, 0, 0, 0, {static_cast<int64_t>(cLongest.count())}});
 }
 
 /**
@@ -210,6 +242,19 @@ bool AuditService::IsWorldAway() noexcept
 }
 
 /**
+ * Take the lists to send with this report, the first asked first; the others wait for the next one.
+ *
+ * @return What the server asked for, at most AuditKinds::kMostListsPerReport.
+ */
+TiltedPhoques::Vector<AuditRecord> AuditService::TakeAskedLists() noexcept
+{
+    const auto cEnd = m_askedLists.begin() + std::min(m_askedLists.size(), AuditKinds::kMostListsPerReport);
+    TiltedPhoques::Vector<AuditRecord> taken(m_askedLists.begin(), cEnd);
+    m_askedLists.erase(m_askedLists.begin(), cEnd);
+    return taken;
+}
+
+/**
  * Make and send the report of a mark.
  *
  * @param aTick The server's clock now.
@@ -222,9 +267,12 @@ void AuditService::SendReport(const uint64_t aTick, const bool aIsWorldAway) noe
     if (!aIsWorldAway)
     {
         m_npcs.Collect(report.Records);
+        m_players.Collect(report.Records);
         m_quests.Collect(report.Records, aTick, ItemsToAnswer());
         m_worldState.Collect(report.Records);
+        m_worldState.AddLists(TakeAskedLists(), report.Records);
     }
+    CollectStandstill(report.Records);
     CollectGameTime(report.Records);
     CollectWeather(report.Records);
     TakeEvents(report.Records, aTick);
@@ -232,7 +280,7 @@ void AuditService::SendReport(const uint64_t aTick, const bool aIsWorldAway) noe
 }
 
 /**
- * Take the server's asks: how many of an item the player holds is answered in the reports of the next 30 s; other kinds are only logged.
+ * Take the server's asks: how many of an item the player holds is answered in the reports of the next 30 s, a list in full in one of the next; other kinds are only logged.
  *
  * @param acMessage The asks.
  */
@@ -241,9 +289,12 @@ void AuditService::OnAuditAsk(const NotifyAuditAsk& acMessage) noexcept
     const auto cUntil = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     for (const AuditRecord& acAsk : acMessage.Asks)
     {
+        const bool cIsList = AuditKinds::IsFingerprint(acAsk.Kind);
         if (acAsk.Kind == AuditKinds::kItemHeld && m_askedItems.size() < AuditKinds::kMostEventsPerReport)
             m_askedItems[acAsk.Subject] = cUntil;
-        else if (acAsk.Kind != AuditKinds::kItemHeld)
+        else if (cIsList && m_askedLists.size() < AuditKinds::kMostEventsPerReport)
+            m_askedLists.push_back(acAsk);
+        else if (acAsk.Kind != AuditKinds::kItemHeld && !cIsList)
             spdlog::info("Audit: the server asks about kind {} ({}) subject {:X}; this build does not answer it", acAsk.Kind, AuditKinds::NameOf(acAsk.Kind), acAsk.Subject);
     }
 }

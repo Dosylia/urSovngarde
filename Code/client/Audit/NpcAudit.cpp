@@ -2,6 +2,8 @@
 
 #include <Audit/NpcAudit.h>
 #include <Audit/ShownBody.h>
+#include <Audit/ShownGear.h>
+#include <Audit/ShownLook.h>
 #include <Audit/GameIdNumbers.h>
 #include <Services/AuditService.h>
 
@@ -10,11 +12,6 @@
 #include <Games/ActorExtension.h>
 
 #include <AI/AIProcess.h>
-#include <ExtraData/ExtraContainerChanges.h>
-#include <ExtraData/ExtraDataList.h>
-#include <Games/Skyrim/Misc/BipedAnim.h>
-#include <Helpers/GuardedRead.h>
-#include <Forms/TESObjectARMO.h>
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWorldSpace.h>
 
@@ -31,40 +28,8 @@ constexpr float cSaddleLowest = 95.f;
 constexpr float cSaddleHighest = 190.f;
 //! An NPC not shown for this long is forgotten: it unloaded or left.
 constexpr auto cForgetLifeAfter = std::chrono::seconds(10);
-
-/**
- * Tell whether a container entry is worn: a worn extra on one of its stacks.
- *
- * @param apEntry The entry.
- * @return True when it is.
- */
-bool IsWorn(const ExtraContainerChanges::Entry* apEntry) noexcept
-{
-    if (!apEntry || !apEntry->dataList)
-        return false;
-    for (ExtraDataList* pList : *apEntry->dataList)
-        if (pList && (pList->Contains(ExtraDataType::Worn) || pList->Contains(ExtraDataType::WornLeft)))
-            return true;
-    return false;
-}
-
-/**
- * List the armour an actor is said to wear.
- *
- * @param apActor The actor.
- * @return The pieces; none when its inventory was never made.
- */
-std::optional<std::vector<const TESForm*>> WornArmour(const Actor* apActor) noexcept
-{
-    const ExtraContainerChanges::Data* pChanges = apActor->GetContainerChanges();
-    if (!pChanges || !pChanges->entries)
-        return std::nullopt;
-    std::vector<const TESForm*> worn;
-    for (ExtraContainerChanges::Entry* pEntry : *pChanges->entries)
-        if (pEntry && pEntry->form && Cast<TESObjectARMO>(pEntry->form) && IsWorn(pEntry))
-            worn.push_back(pEntry->form);
-    return worn;
-}
+//! An NPC shown this long with no server id is one no other game will show: an answer takes a second, and one a script switched on waits up to some seconds for the leader's game.
+constexpr auto cUnsharedAfter = std::chrono::seconds(20);
 } // namespace
 
 /**
@@ -114,11 +79,8 @@ void NpcAudit::Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept
     for (const ShownNpc& acNpc : cNpcs)
     {
         AddCell(acNpc, aRecords);
-        if (const auto cWorn = WornArmour(acNpc.pActor))
-        {
-            AddWorn(acNpc, *cWorn, aRecords);
-            AddDressed(acNpc, *cWorn, aRecords);
-        }
+        ShownLook::AddNpc(m_world.GetModSystem(), acNpc.pActor, acNpc.ServerId, aRecords);
+        ShownGear::AddWornAndShown(m_world.GetModSystem(), acNpc.pActor, acNpc.ServerId, AuditKinds::kNpcWorn, AuditKinds::kNpcDressed, aRecords);
         // The dead neither walk, sit, ride nor hold: a body keeps only what it wears and where it lies.
         if (acNpc.pActor->IsDead())
         {
@@ -128,8 +90,41 @@ void NpcAudit::Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept
         AddBody(acNpc, mounts, aRecords);
         aRecords.push_back(AuditRecord{AuditKinds::kNpcKnock, acNpc.ServerId, 0, 0, {static_cast<int64_t>(acNpc.pActor->actorState.KnockState())}});
     }
+    AddUnshared(aRecords);
     m_legs.clear();
     ShownBody::ForgetUnread();
+}
+
+/**
+ * Add each NPC this game has shown a while and no other game can know: it has no server id. Each is told once.
+ *
+ * @param aRecords The report's records.
+ */
+void NpcAudit::AddUnshared(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept
+{
+    const auto cNow = std::chrono::steady_clock::now();
+    TiltedPhoques::Map<uint32_t, Unshared> still;
+    const auto view = m_world.view<FormIdComponent>(entt::exclude<LocalComponent, RemoteComponent>);
+    for (const auto cEntity : view)
+    {
+        const uint32_t cFormId = view.get<FormIdComponent>(cEntity).Id;
+        Actor* pActor = Cast<Actor>(TESForm::GetById(cFormId));
+        const ActorExtension* pExtension = pActor ? pActor->GetExtension() : nullptr;
+        if (!pExtension || pExtension->IsPlayer() || pActor->IsDisabled() || !pActor->GetNiNode() || !pActor->baseForm)
+            continue;
+        const auto cBefore = m_unshared.find(cFormId);
+        Unshared seen = cBefore != m_unshared.end() ? cBefore->second : Unshared{cNow, false};
+        if (!seen.Told && cNow - seen.Since >= cUnsharedAfter)
+        {
+            AuditRecord record{AuditKinds::kNpcUnshared, cFormId, 0, 0, {}};
+            if (!AddGameIdNumbers(m_world.GetModSystem(), pActor->baseForm->formID, record.Numbers))
+                record.Numbers = {AuditKinds::kMadeAtRunTime, AuditKinds::kMadeAtRunTime};
+            aRecords.push_back(std::move(record));
+            seen.Told = true;
+        }
+        still[cFormId] = seen;
+    }
+    m_unshared = std::move(still);
 }
 
 /**
@@ -139,6 +134,7 @@ void NpcAudit::ForgetAll() noexcept
 {
     m_legs.clear();
     m_lives.clear();
+    m_unshared.clear();
     ShownBody::ForgetAll();
 }
 
@@ -211,6 +207,11 @@ void NpcAudit::AddBody(const ShownNpc& acNpc, const std::vector<ShownNpc>& acMou
     held.Numbers.push_back(reading.WeaponInSheath ? 1 : 0);
     held.Numbers.push_back(reading.LeftHandHolds ? 1 : 0);
     aRecords.push_back(std::move(held));
+
+    AuditRecord shown{AuditKinds::kNpcWeaponShown, acNpc.ServerId, 0, 0, {}};
+    if (!AddGameIdNumbers(m_world.GetModSystem(), ShownGear::WeaponShownOn(acNpc.pActor), shown.Numbers))
+        shown.Numbers = {AuditKinds::kMadeAtRunTime, AuditKinds::kMadeAtRunTime};
+    aRecords.push_back(std::move(shown));
 }
 
 /**
@@ -265,60 +266,4 @@ uint32_t NpcAudit::MountUnder(const float aPelvisX, const float aPelvisY, const 
 bool NpcAudit::IsFullyRun(Actor* apActor) noexcept
 {
     return apActor->currentProcess && apActor->currentProcess->middleProcess;
-}
-
-/**
- * Add the armour an NPC wears: how many pieces, a fingerprint of which, and as many of the pieces as a record holds, so one that differs is named.
- *
- * @param acNpc The NPC.
- * @param acWorn The pieces it wears (WornArmour).
- * @param aRecords The report's records.
- */
-void NpcAudit::AddWorn(const ShownNpc& acNpc, const std::vector<const TESForm*>& acWorn, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
-{
-    // A piece made at run time has no id another game shares; it counts as one unknown piece.
-    std::vector<uint64_t> worn;
-    for (const TESForm* pPiece : acWorn)
-        worn.push_back(PackedGameIdOf(m_world.GetModSystem(), pPiece->formID));
-    std::sort(worn.begin(), worn.end());
-    const uint64_t hash = AuditKinds::FingerprintOfList(worn);
-    AuditRecord record{AuditKinds::kNpcWorn, acNpc.ServerId, 0, 0, {static_cast<int64_t>(worn.size()), static_cast<int64_t>(hash)}};
-    static_assert(AuditKinds::kWornPiecesAt == 2);
-    for (size_t i = 0; i < worn.size() && record.Numbers.size() < AuditRecord::kMostNumbers; ++i)
-        record.Numbers.push_back(static_cast<int64_t>(worn[i]));
-    aRecords.push_back(std::move(record));
-}
-
-/**
- * Add which of the pieces an NPC wears its body really shows: the slots where one has its model attached, and a fingerprint of them.
- * What it wears can be right with no model on the body, and it then stands there naked.
- * Bare skin and hair fill slots too and are left out, as is the shield, which is told with what it holds.
- *
- * @param acNpc The NPC.
- * @param acWorn The pieces it wears (WornArmour).
- * @param aRecords The report's records.
- */
-void NpcAudit::AddDressed(const ShownNpc& acNpc, const std::vector<const TESForm*>& acWorn, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
-{
-    constexpr size_t cShieldSlot = 9;
-    BipedAnim* const* ppBody = acNpc.pActor->GetBiped(false);
-    const BipedAnim* pBody = ppBody ? *ppBody : nullptr;
-    if (!pBody)
-        return;
-    uint32_t shownSlots = 0;
-    std::vector<uint64_t> shown;
-    for (size_t slot = 0; slot < BipedAnim::kBodyPartCount; ++slot)
-    {
-        // The game can drop a body while it is read here: a piece is only looked up among those worn, never followed.
-        TESForm* pItem = nullptr;
-        void* pShown3D = nullptr;
-        if (slot == cShieldSlot || !GuardedRead::Value(&pBody->Parts[slot].pItem, pItem) || !GuardedRead::Value(&pBody->Parts[slot].pShown3D, pShown3D) || !pShown3D)
-            continue;
-        const auto cPiece = std::find(acWorn.begin(), acWorn.end(), pItem);
-        if (cPiece == acWorn.end())
-            continue;
-        shownSlots |= 1u << slot;
-        shown.push_back(PackedGameIdOf(m_world.GetModSystem(), (*cPiece)->formID));
-    }
-    aRecords.push_back(AuditRecord{AuditKinds::kNpcDressed, acNpc.ServerId, 0, 0, {shownSlots, static_cast<int64_t>(AuditKinds::FingerprintOfList(shown))}});
 }

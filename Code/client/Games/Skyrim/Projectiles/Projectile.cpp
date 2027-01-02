@@ -7,6 +7,8 @@
 #include <World.h>
 #include <Events/ProjectileLaunchedEvent.h>
 #include <Games/Skyrim/Forms/TESObjectCELL.h>
+#include <Games/Skyrim/Forms/EffectSetting.h>
+#include <Games/Skyrim/Components/TESModel.h>
 #include <Forms/SpellItem.h>
 #include <Helpers/ReadableMemory.h>
 #include <Helpers/PatchCheck.h>
@@ -65,6 +67,31 @@ static uint32_t ValidFormId(const void* apForm) noexcept
 #endif
 
     return formId;
+}
+
+/**
+ * Say what a projectile made at run time looks like, and of which spell and effect it is.
+ * It exists in this game alone, so no other player sees the shot, and its id tells nothing of where it comes from.
+ * Said once for shots of one kind in a row.
+ *
+ * @param aProjectileId The projectile's form id.
+ * @param aSpellId The form id of the spell that launched it, or 0 for none.
+ */
+static void LogMadeAtRunTime(const uint32_t aProjectileId, const uint32_t aSpellId) noexcept
+{
+    static std::atomic<uint32_t> s_lastSaid{0};
+    if (!TESForm::IsTemporaryId(aProjectileId) || s_lastSaid.exchange(aProjectileId) == aProjectileId)
+        return;
+
+    const auto* pModel = Cast<TESModel>(TESForm::GetById(aProjectileId));
+    const auto* pSpell = Cast<MagicItem>(TESForm::GetById(aSpellId));
+    const auto* pName = Cast<TESFullName>(pSpell);
+    const bool cHasEffect = pSpell && pSpell->listOfEffects.length > 0 && pSpell->listOfEffects[0];
+    const EffectSetting* pEffect = cHasEffect ? pSpell->listOfEffects[0]->pEffectSetting : nullptr;
+    const auto cTextOf = [](const char* apText) { return apText ? apText : "?"; };
+    spdlog::info("Projectile {:X} was made at run time, so the other players do not see it: model '{}', spell {:X} '{}', its first effect {:X} '{}'", aProjectileId,
+                 cTextOf(pModel ? pModel->name.AsAscii() : nullptr), aSpellId, cTextOf(pName ? pName->value.AsAscii() : nullptr), pEffect ? pEffect->formID : 0,
+                 cTextOf(pEffect ? pEffect->fullName.value.AsAscii() : nullptr));
 }
 
 // A held spell is cast again on its caster's copy, and each frame a flame or a beam takes its shooter's aim.
@@ -508,6 +535,7 @@ BSPointerHandle<Projectile>* TP_MAKE_THISCALL(HookLaunch, BSPointerHandle<Projec
         spdlog::info("Projectile launch: shooter {:X}, base {:X}, weapon {:X}, ammo {:X}, cell {:X}, spell {:X}", Event.ShooterID, Event.ProjectileBaseID,
                      Event.WeaponID, Event.AmmoID, Event.ParentCellID, Event.SpellID);
     }
+    LogMadeAtRunTime(Event.ProjectileBaseID, Event.SpellID);
     Event.CastingSource = arData.eCastingSource;
     Event.UnkBool1 = arData.bUnkBool1;
     Event.Area = arData.iArea;

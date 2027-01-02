@@ -63,6 +63,7 @@ protected:
 
     /**
      * Tell the sync audit that this game saw one actor hit another: at most once each half second for one pair, as a beam hits every frame.
+     * Only a blow is told: the touch of another player's spell happens in this game alone, and the game that decides it has nothing to match it with.
      *
      * @param acEvent The hit.
      */

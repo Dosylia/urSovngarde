@@ -17,6 +17,7 @@
 #include <Setting.h>
 
 #include <limits>
+#include <map>
 
 extern Console::Setting<bool> bEnableSyncAudit;
 
@@ -97,6 +98,19 @@ std::vector<int64_t> NumbersOf(const AuditRecord& acRecord) noexcept
 }
 
 /**
+ * Tell whether a game has a plugin.
+ *
+ * @param acPlayer The game.
+ * @param aPlugin The server's id of the plugin; the mark of a form made at run time, which comes from none, counts as had.
+ * @return True when it has.
+ */
+bool HasPlugin(const Player& acPlayer, const uint32_t aPlugin) noexcept
+{
+    const auto& cPlugins = acPlayer.GetModIds();
+    return aPlugin == AuditKinds::kMadeAtRunTime || std::find(cPlugins.begin(), cPlugins.end(), aPlugin) != cPlugins.end();
+}
+
+/**
  * Turn a distance in game units into whole centimetres.
  *
  * @param aUnits The distance.
@@ -126,6 +140,25 @@ std::string NameOtherPieces(const AuditRecord& acCopy, const AuditRecord& acOwne
     cAdd("; not there:", AuditRules::PiecesOnlyIn(NumbersOf(acOwner), NumbersOf(acCopy)));
     cAdd("; only there:", AuditRules::PiecesOnlyIn(NumbersOf(acCopy), NumbersOf(acOwner)));
     return words.empty() ? "; the pieces that differ are past those told" : words;
+}
+
+/**
+ * Name the things one game's list has more of, for the log; the first ones only.
+ *
+ * @param acThings Each thing's packed GameId and how many more.
+ * @return The words.
+ */
+std::string NameThings(const std::vector<std::pair<uint64_t, int64_t>>& acThings) noexcept
+{
+    constexpr size_t cMostNamed = 12;
+    if (acThings.empty())
+        return " nothing";
+    std::string words;
+    for (size_t i = 0; i < std::min(acThings.size(), cMostNamed); ++i)
+        words += fmt::format(" {}x{:X}", acThings[i].second, acThings[i].first);
+    if (acThings.size() > cMostNamed)
+        words += fmt::format(" and {} more", acThings.size() - cMostNamed);
+    return words;
 }
 
 /**
@@ -205,14 +238,38 @@ void AuditService::OnAuditReport(const PacketEvent<RequestAuditReport>& acMessag
     report.ArrivalTick = cNowMs;
     for (const AuditRecord& acRecord : acMessage.Packet.Records)
     {
-        if (acRecord.Tick != 0 || !IsKnownKind(acRecord.Kind))
+        if (acRecord.Tick != 0 || !IsKnownKind(acRecord.Kind) || acRecord.Kind == AuditKinds::kListed)
             continue;
+        if (AuditKinds::IsToldAlone(acRecord.Kind))
+        {
+            TakeToldAlone(cPlayerId, acRecord, cNowMs);
+            continue;
+        }
         if (acRecord.Kind == AuditKinds::kEventsDropped)
             m_droppedByGames[cPlayerId] += static_cast<uint64_t>(std::max<int64_t>(NumberOf(acRecord, 0), 0));
         report.States[StateKey(acRecord.Kind, acRecord.Subject, acRecord.Detail)] = acRecord;
         report.ReportsNpcs = report.ReportsNpcs || acRecord.Kind == AuditKinds::kNpcCell;
     }
+    TakeLists(cPlayerId, acMessage.Packet.Records);
     TakeEvents(cPlayerId, acMessage.Packet.Records, cNowMs);
+}
+
+/**
+ * Log and count what one game tells of itself alone, which is a problem by itself: a time it stood still, an NPC it never shared.
+ *
+ * @param aPlayerId The game, by player id.
+ * @param acRecord What it told (AuditKinds::IsToldAlone).
+ * @param aNowMs Now.
+ */
+void AuditService::TakeToldAlone(const uint32_t aPlayerId, const AuditRecord& acRecord, const uint64_t aNowMs) noexcept
+{
+    m_book.NoteEvent(acRecord.Kind, true, 0, false);
+    if (!MayWriteLine(acRecord.Kind))
+        return;
+    const std::string cWhat = acRecord.Kind == AuditKinds::kStoodStill
+                                  ? fmt::format("drew no frame for {} ms, and no loading screen was up", NumberOf(acRecord, 0))
+                                  : fmt::format("shows an NPC no other game can show: form {:X} there, of base {:X}", acRecord.Subject, GameIdOf(acRecord, 0));
+    spdlog::info("Audit: missed kind={} tick={} {}'s game {}", AuditKinds::NameOf(acRecord.Kind), aNowMs, NamePlayer(aPlayerId), cWhat);
 }
 
 /**
@@ -242,7 +299,8 @@ void AuditService::TakeEvents(const uint32_t aPlayerId, const TiltedPhoques::Vec
         {
             const auto cVictim = static_cast<uint32_t>(acRecord.Subject);
             const auto cHitter = static_cast<uint32_t>(acRecord.Detail);
-            m_hits.Add(cVictim, cHitter, aPlayerId, acRecord.Tick, DecidingGameOfHit(cVictim, cHitter));
+            if (!m_hits.Add(cVictim, cHitter, aPlayerId, acRecord.Tick, DecidingGameOfHit(cVictim, cHitter)))
+                ++m_eventsDropped;
             continue;
         }
         const auto cOutcomeAt = AuditRules::OutcomeIndexOf(acRecord.Kind);
@@ -311,6 +369,7 @@ void AuditService::OnUpdate(const UpdateEvent&) noexcept
     {
         m_nextWorldCheckMs = cNowMs + cWorldCheckEveryMs;
         CheckNpcsShown(cNowMs);
+        CheckPlayersShown(cNowMs);
         CheckDoubles(cNowMs);
     }
     TakeDueEvents(cNowMs);
@@ -335,8 +394,10 @@ void AuditService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) noexcept
     const uint64_t cNowMs = NowMs();
     LogForgotten(m_book.ForgetGame(cPlayerId, cNowMs), "the player left");
     m_events.ForgetGame(cPlayerId);
+    m_hits.ForgetGame(cPlayerId);
+    m_questions.ForgetGame(cPlayerId);
+    m_lists.ForgetGame(cPlayerId);
     m_reports.erase(cPlayerId);
-    m_itemsAsked.erase(cPlayerId);
     m_firstReportMs.erase(cPlayerId);
 
     // A player still joining has no character yet, and a watcher none at all: neither keeps a session going.
@@ -612,6 +673,90 @@ void AuditService::CompareReadyReports(const uint64_t aNowMs) noexcept
             CompareWithLeader(pPlayer, *pReport, aNowMs);
         }
     }
+    SendQuestions(aNowMs);
+    LogLists(aNowMs);
+}
+
+/**
+ * Ask each game what the comparisons want to know of it, all in one message.
+ *
+ * @param aNowMs Now.
+ */
+void AuditService::SendQuestions(const uint64_t aNowMs) noexcept
+{
+    for (const AuditAsks::Ask& acAsk : m_questions.TakeDue(aNowMs))
+    {
+        const Player* pPlayer = m_world.GetPlayerManager().GetById(acAsk.Game);
+        if (!pPlayer)
+            continue;
+        NotifyAuditAsk message{};
+        for (const AuditAsks::Question& acQuestion : acAsk.Questions)
+            message.Asks.push_back(AuditRecord{acQuestion.Kind, acQuestion.Subject, 0, 0, {}});
+        pPlayer->Send(message);
+    }
+}
+
+/**
+ * Have a member's and its leader's game asked for a list in full, as its fingerprints differ.
+ *
+ * @param acRecord The record whose fingerprint differs.
+ * @param aMemberId The member, by player id.
+ * @param aLeaderId The leader, by player id.
+ * @param aNowMs Now.
+ */
+void AuditService::AskForList(const AuditRecord& acRecord, const uint32_t aMemberId, const uint32_t aLeaderId, const uint64_t aNowMs) noexcept
+{
+    if (!m_lists.Start(acRecord.Kind, acRecord.Subject, aMemberId, aLeaderId, aNowMs))
+        return;
+    // The leader may have answered another member a moment ago; Start above keeps the asking rare.
+    for (const uint32_t cGame : {aMemberId, aLeaderId})
+        m_questions.WantAnew(cGame, AuditAsks::Question{acRecord.Kind, acRecord.Subject}, aNowMs);
+}
+
+/**
+ * Take the lists a game was asked for out of its report.
+ *
+ * @param aPlayerId The game, by player id.
+ * @param acRecords The report's records.
+ */
+void AuditService::TakeLists(const uint32_t aPlayerId, const TiltedPhoques::Vector<AuditRecord>& acRecords) noexcept
+{
+    struct Sent
+    {
+        AuditLists::Counts Things{};
+        int64_t Size{};
+    };
+    constexpr int64_t cMostOfOneThing = std::numeric_limits<int32_t>::max();
+    std::map<AuditAsks::Question, Sent> lists;
+    for (const AuditRecord& acRecord : acRecords)
+    {
+        if (acRecord.Kind != AuditKinds::kListed)
+            continue;
+        Sent& sent = lists[AuditAsks::Question{static_cast<uint16_t>(NumberOf(acRecord, 0)), acRecord.Subject}];
+        // The record without a thing says that the list is here, as an empty one is an answer too, and how many things the game has in it.
+        if (acRecord.Detail == 0)
+            sent.Size = NumberOf(acRecord, 1);
+        else
+            sent.Things[acRecord.Detail] = std::clamp(NumberOf(acRecord, 1), -cMostOfOneThing, cMostOfOneThing);
+    }
+    for (const auto& [cQuestion, cSent] : lists)
+        m_lists.Answer(aPlayerId, cQuestion.Kind, cQuestion.Subject, cSent.Things, cSent.Size > static_cast<int64_t>(cSent.Things.size()));
+}
+
+/**
+ * Log what the lists both games sent differ in.
+ *
+ * @param aNowMs Now.
+ */
+void AuditService::LogLists(const uint64_t aNowMs) noexcept
+{
+    for (const AuditLists::Pair& acPair : m_lists.TakeAnswered(aNowMs))
+    {
+        const AuditLists::Difference cDifference = AuditLists::Compare(acPair.MemberHas, acPair.LeaderHas);
+        spdlog::info("Audit: listed kind={} {}: more in {}'s game:{}; more in the leader {}'s:{}{}", AuditKinds::NameOf(acPair.Kind), NameSubject(acPair.Kind, acPair.Subject),
+                     NamePlayer(acPair.Member), NameThings(cDifference.MoreInMember), NamePlayer(acPair.Leader), NameThings(cDifference.MoreInLeader),
+                     acPair.IsCut ? "; one list was too long to send whole, so some of these may be false" : "");
+    }
 }
 
 /**
@@ -696,15 +841,59 @@ void AuditService::CompareCopyStates(const uint32_t aPlayerId, const Report& acR
         const AuditRecord* pAtOwner = StateOf(pOwnerPlayer->GetId(), acReport.Mark, cRecord.Kind, cRecord.Subject, cRecord.Detail);
         if (!pAtOwner)
             continue;
-        const auto cVerdict = AuditRules::JudgeCopyState(cRecord.Kind, NumbersOf(*pAtOwner), NumbersOf(cRecord));
-        if (!cVerdict)
+        const bool cIsDress = cRecord.Kind == AuditKinds::kNpcDressed || cRecord.Kind == AuditKinds::kPlayerDressed;
+        if (cIsDress && !IsDressJudged(aPlayerId, pOwnerPlayer->GetId(), acReport.Mark, cRecord))
             continue;
+        if (cRecord.Kind == AuditKinds::kPlayerGrip && !HoldTheSame(aPlayerId, pOwnerPlayer->GetId(), acReport.Mark, cRecord.Subject))
+            continue;
+        auto verdict = AuditRules::JudgeCopyState(cRecord.Kind, NumbersOf(*pAtOwner), NumbersOf(cRecord));
+        if (!verdict)
+            continue;
+        const Player* pHere = m_world.GetPlayerManager().GetById(aPlayerId);
+        const bool cBothHaveIt = !pHere || (HasPluginsOf(*pHere, *pAtOwner) && HasPluginsOf(*pOwnerPlayer, cRecord));
+        if (*verdict == AuditLedger::Verdict::kDiffers && !cBothHaveIt)
+            verdict = AuditLedger::Verdict::kOnPurpose;
         if (cRecord.Kind == AuditKinds::kNpcBody)
             CountApart(cRecord.Kind, AuditRules::UnitsBetween(NumbersOf(*pAtOwner), NumbersOf(cRecord)).value_or(0));
-        const auto cChange = m_book.Note(cRecord.Kind, cRecord.Subject, aPlayerId, *cVerdict, aNowMs);
+        // One watch per hand, or the hand that is right would close the difference of the one that is wrong.
+        const uint64_t cWatched = cRecord.Kind == AuditKinds::kPlayerGrip ? cRecord.Detail << 32 | cRecord.Subject : cRecord.Subject;
+        const auto cChange = m_book.Note(cRecord.Kind, cWatched, aPlayerId, *verdict, aNowMs);
         if (cChange != AuditLedger::Change::kNone)
-            LogChange(cChange, cRecord.Kind, cRecord.Subject, aPlayerId, DescribeCopyState(cRecord, *pAtOwner, pOwnerPlayer->GetId()), aNowMs);
+            LogChange(cChange, cRecord.Kind, cWatched, aPlayerId, DescribeCopyState(cRecord, *pAtOwner, pOwnerPlayer->GetId()), aNowMs);
     }
+}
+
+/**
+ * Tell whether the clothes a copy of an NPC or a player shows are to be judged against its owner's, at one mark (AuditRules::IsDressJudged).
+ *
+ * @param aPlayerId The game with the copy, by player id.
+ * @param aOwnerId The owner's game.
+ * @param aMark The mark.
+ * @param acShown What the copy's body shows (AuditKinds::kNpcDressed, AuditKinds::kPlayerDressed).
+ * @return True when both games said what it wears, and that leaves the clothes shown to be judged.
+ */
+bool AuditService::IsDressJudged(const uint32_t aPlayerId, const uint32_t aOwnerId, const uint64_t aMark, const AuditRecord& acShown) const noexcept
+{
+    const uint16_t cWornKind = acShown.Kind == AuditKinds::kPlayerDressed ? AuditKinds::kPlayerWorn : AuditKinds::kNpcWorn;
+    const AuditRecord* pCopy = StateOf(aPlayerId, aMark, cWornKind, acShown.Subject);
+    const AuditRecord* pOwner = StateOf(aOwnerId, aMark, cWornKind, acShown.Subject);
+    return pCopy && pOwner && AuditRules::IsDressJudged(NumbersOf(*pOwner), NumbersOf(*pCopy), NumbersOf(acShown));
+}
+
+/**
+ * Tell whether a player's copy holds what its player holds, at one mark: only then does it say anything how the weapons sit in the hands.
+ *
+ * @param aPlayerId The game with the copy, by player id.
+ * @param aOwnerId The player's own game.
+ * @param aMark The mark.
+ * @param aCharacter The player's server id.
+ * @return True when both games said so and agree (AuditKinds::kPlayerHeld).
+ */
+bool AuditService::HoldTheSame(const uint32_t aPlayerId, const uint32_t aOwnerId, const uint64_t aMark, const uint64_t aCharacter) const noexcept
+{
+    const AuditRecord* pCopy = StateOf(aPlayerId, aMark, AuditKinds::kPlayerHeld, aCharacter);
+    const AuditRecord* pOwner = StateOf(aOwnerId, aMark, AuditKinds::kPlayerHeld, aCharacter);
+    return pCopy && pOwner && AuditRules::JudgeCopyState(AuditKinds::kPlayerHeld, NumbersOf(*pOwner), NumbersOf(*pCopy)) == AuditLedger::Verdict::kAgrees;
 }
 
 /**
@@ -735,14 +924,35 @@ std::string AuditService::DescribeCopyState(const AuditRecord& acCopy, const Aud
     case AuditKinds::kNpcMount: return fmt::format("on horse {:X} there, {:X} in its owner {}'s (0: none)", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner);
     case AuditKinds::kNpcKnock: return fmt::format("knock state {} there, {} in its owner {}'s (0: up)", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner);
     case AuditKinds::kNpcWorn:
+    case AuditKinds::kPlayerWorn:
         return fmt::format("wears {} pieces there, {} in its owner {}'s{}", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner, NameOtherPieces(acCopy, acOwner));
     case AuditKinds::kNpcBody:
         return fmt::format("its dead body lies {} cm from where its owner {} has it: at {} {} {} there, at {} {} {} in its owner's",
                            CmOf(AuditRules::UnitsBetween(NumbersOf(acOwner), NumbersOf(acCopy)).value_or(0)), cOwner,
                            NumberOf(acCopy, 0), NumberOf(acCopy, 1), NumberOf(acCopy, 2), NumberOf(acOwner, 0), NumberOf(acOwner, 1), NumberOf(acOwner, 2));
     case AuditKinds::kNpcDressed:
+    case AuditKinds::kPlayerDressed:
         return fmt::format("shows what it wears on slots {:X} there, {:X} in its owner {}'s{} (0: naked)", NumberOf(acCopy, 0), NumberOf(acOwner, 0), cOwner,
                            NumberOf(acCopy, 0) == NumberOf(acOwner, 0) ? ", of other pieces" : "");
+    case AuditKinds::kNpcWeaponShown:
+        return fmt::format("its body shows weapon {:X} there, {:X} in its owner {}'s (0: none)", GameIdOf(acCopy, 0), GameIdOf(acOwner, 0), cOwner);
+    case AuditKinds::kNpcLook:
+        return fmt::format("race {:X}, size {} there, race {:X}, size {} in its owner {}'s (size in thousandths)", GameIdOf(acCopy, 0), NumberOf(acCopy, 2), GameIdOf(acOwner, 0),
+                           NumberOf(acOwner, 2), cOwner);
+    case AuditKinds::kPlayerLook:
+        return fmt::format("race {:X}, {} there, race {:X}, {} in {}'s own", GameIdOf(acCopy, 0), NumberOf(acCopy, 2) ? "a woman" : "a man", GameIdOf(acOwner, 0),
+                           NumberOf(acOwner, 2) ? "a woman" : "a man", cOwner);
+    case AuditKinds::kPlayerGrip:
+        return fmt::format("sits {} cm off and turned {} degrees there from how {}'s own hand has it, size {} there, {} in the own (size in thousandths)",
+                           CmOf(AuditRules::UnitsBetween(NumbersOf(acOwner), NumbersOf(acCopy)).value_or(0) / AuditKinds::kGripUnitParts),
+                           AuditRules::GripDegreesBetween(NumbersOf(acOwner), NumbersOf(acCopy)).value_or(0), cOwner, NumberOf(acCopy, 7), NumberOf(acOwner, 7));
+    case AuditKinds::kPlayerHealth:
+        return fmt::format("{} of {} health there, {} of {} in {}'s own", NumberOf(acCopy, 0), NumberOf(acCopy, 1), NumberOf(acOwner, 0), NumberOf(acOwner, 1), cOwner);
+    case AuditKinds::kPlayerDown: return fmt::format("{} there, {} in {}'s own", NumberOf(acCopy, 0) ? "down" : "up", NumberOf(acOwner, 0) ? "down" : "up", cOwner);
+    case AuditKinds::kPlayerHeld:
+        return fmt::format("holds {:X} right and {:X} left, {}, its right hand {} there; {:X} right and {:X} left, {} in {}'s own", GameIdOf(acCopy, 0), GameIdOf(acCopy, 2),
+                           NumberOf(acCopy, 4) ? "drawn" : "put away", NumberOf(acCopy, 6) ? "showing something" : "showing nothing", GameIdOf(acOwner, 0), GameIdOf(acOwner, 2),
+                           NumberOf(acOwner, 4) ? "drawn" : "put away", cOwner);
     case AuditKinds::kNpcHeld:
         return fmt::format("holds {:X} (in hand {}, in a sheath {}, left hand {}) there, {:X} (in hand {}, in a sheath {}, left hand {}) in its owner {}'s", GameIdOf(acCopy, 0),
                            NumberOf(acCopy, 2), NumberOf(acCopy, 3), NumberOf(acCopy, 4), GameIdOf(acOwner, 0), NumberOf(acOwner, 2), NumberOf(acOwner, 3), NumberOf(acOwner, 4), cOwner);
@@ -795,9 +1005,9 @@ void AuditService::CompareWithLeader(Player* apPlayer, const Report& acReport, c
             continue;
         // A quest item one game does not mark may still be held there: an item handed over carries no mark, so that game is asked how many it holds.
         if (cAny.Kind == AuditKinds::kQuestItem && !pMember)
-            pMember = AnswerOrAsk(apPlayer, acReport, cAny.Subject, aNowMs);
+            pMember = AnswerOrAsk(cPlayerId, acReport, cAny.Subject, aNowMs);
         if (cAny.Kind == AuditKinds::kQuestItem && !pLeaderRecord)
-            pLeaderRecord = AnswerOrAsk(pLeader, *pLeaderReport, cAny.Subject, aNowMs);
+            pLeaderRecord = AnswerOrAsk(cLeaderId, *pLeaderReport, cAny.Subject, aNowMs);
         if (cAny.Kind == AuditKinds::kQuestItem && (!pMember || !pLeaderRecord))
             continue;
 
@@ -812,6 +1022,9 @@ void AuditService::CompareWithLeader(Player* apPlayer, const Report& acReport, c
         const auto cChange = m_book.Note(cAny.Kind, cAny.Subject, cPlayerId, *cVerdict, aNowMs);
         if (cChange != AuditLedger::Change::kNone)
             LogChange(cChange, cAny.Kind, cAny.Subject, cPlayerId, DescribeAgainstLeader(cAny.Kind, pMember, pLeaderRecord, cLeaderId), aNowMs);
+        // As long as it is open: a game that did not answer is asked once more later (AuditLists::Waiting::Start).
+        if (*cVerdict == AuditLedger::Verdict::kDiffers && AuditKinds::IsFingerprint(cAny.Kind) && m_book.OpenForMs(cAny.Kind, cAny.Subject, cPlayerId, aNowMs) != 0)
+            AskForList(cAny, cPlayerId, cLeaderId, aNowMs);
     }
 }
 
@@ -848,26 +1061,20 @@ bool AuditService::AreTogether(const Player& acMember, const uint32_t aLeaderId)
 }
 
 /**
- * Find the count a game answered for an item, or ask it, at most once each 10 s for one item.
+ * Find the count a game answered for an item, or have it asked (SendQuestions).
  *
- * @param apPlayer The game asked.
+ * @param aPlayerId The game asked, by player id.
  * @param acReport Its report.
  * @param aItem The item, as a packed GameId.
  * @param aNowMs Now.
  * @return Its answer's record; null while none came yet.
  */
-const AuditRecord* AuditService::AnswerOrAsk(Player* apPlayer, const Report& acReport, const uint64_t aItem, const uint64_t aNowMs) noexcept
+const AuditRecord* AuditService::AnswerOrAsk(const uint32_t aPlayerId, const Report& acReport, const uint64_t aItem, const uint64_t aNowMs) noexcept
 {
     const auto cAnswer = acReport.States.find(StateKey(AuditKinds::kItemHeld, aItem, 0));
     if (cAnswer != acReport.States.end() && cAnswer->second.Kind == AuditKinds::kItemHeld && cAnswer->second.Subject == aItem)
         return &cAnswer->second;
-    uint64_t& askedAt = m_itemsAsked[apPlayer->GetId()][aItem];
-    if (askedAt != 0 && aNowMs < askedAt + 10000)
-        return nullptr;
-    askedAt = aNowMs;
-    NotifyAuditAsk ask{};
-    ask.Asks.push_back(AuditRecord{AuditKinds::kItemHeld, aItem, 0, 0, {}});
-    apPlayer->Send(ask);
+    m_questions.Want(aPlayerId, AuditAsks::Question{AuditKinds::kItemHeld, aItem}, aNowMs);
     return nullptr;
 }
 
@@ -918,6 +1125,9 @@ std::string AuditService::DescribeAgainstLeader(const uint16_t aKind, const Audi
     case AuditKinds::kPuzzlePiece:
         return fmt::format("stands at {} there, at {} in the leader {}'s{}", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader,
                            NumberOf(*apMember, 1) != 0 || NumberOf(*apLeader, 1) != 0 ? "" : " (a gate the puzzle never moved: the mod leaves it to each game)");
+    case AuditKinds::kQuestObjectives:
+        return fmt::format("{} objectives shown or done there, {} in the leader {}'s{}", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader,
+                           NumberOf(*apMember, 0) == NumberOf(*apLeader, 0) ? ", others or not as far" : "");
     case AuditKinds::kHoldOwner: return fmt::format("owner {} there, {} in the leader {}'s", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader);
     case AuditKinds::kWarObjective: return fmt::format("flags {} there, {} in the leader {}'s", NumberOf(*apMember, 0), NumberOf(*apLeader, 0), cLeader);
     case AuditKinds::kSwitchedOff:
@@ -949,6 +1159,75 @@ void AuditService::CheckNpcsShown(const uint64_t aNowMs) noexcept
             JudgeShown(cEntity, character, owner, cell, cPlaceSince, *pPlayer, aNowMs);
     }
     m_npcPlaces = std::move(places);
+}
+
+/**
+ * Find a game's latest report, when it is fresh and shows its own player: that game is in the world, in no loading screen.
+ *
+ * @param acPlayer The game's player.
+ * @param aNowMs Now.
+ * @return The report; null otherwise, and for a game of a build that does not tell its players.
+ */
+const AuditService::Report* AuditService::ReportInWorld(const Player& acPlayer, const uint64_t aNowMs) const noexcept
+{
+    const auto cReports = m_reports.find(acPlayer.GetId());
+    if (cReports == m_reports.end() || !acPlayer.GetCharacter() || aNowMs >= cReports->second.Latest.ArrivalTick + cReportFreshMs)
+        return nullptr;
+    const Report& cLatest = cReports->second.Latest;
+    return cLatest.States.contains(StateKey(AuditKinds::kPlayerShown, World::ToInteger(*acPlayer.GetCharacter()), 0)) ? &cLatest : nullptr;
+}
+
+/**
+ * Judge whether each game shows every other player in its loaded cells, and none outside them.
+ *
+ * @param aNowMs Now.
+ */
+void AuditService::CheckPlayersShown(const uint64_t aNowMs) noexcept
+{
+    const auto cSteadyNow = std::chrono::steady_clock::now();
+    const auto cHasSettled = [cSteadyNow](const Player& acPlayer)
+    { return cSteadyNow - acPlayer.GetLastCellEnterAt() >= std::chrono::milliseconds(AuditRules::kSettleAfterCellEnterMs); };
+    for (const Player* pSeen : m_world.GetPlayerManager())
+    {
+        // Nobody can see a player whose own game is loading.
+        if (pSeen->IsWatcher() || !ReportInWorld(*pSeen, aNowMs) || !cHasSettled(*pSeen))
+            continue;
+        const auto* pCell = m_world.try_get<CellIdComponent>(*pSeen->GetCharacter());
+        if (!pCell)
+            continue;
+        for (const Player* pViewer : m_world.GetPlayerManager())
+        {
+            const Report* pReport = pViewer != pSeen && !pViewer->IsWatcher() && cHasSettled(*pViewer) ? ReportInWorld(*pViewer, aNowMs) : nullptr;
+            if (pReport)
+                JudgePlayerShown(*pSeen, *pCell, *pViewer, *pReport, aNowMs);
+        }
+    }
+}
+
+/**
+ * Judge whether one game shows one other player as it should.
+ *
+ * @param acSeen The player who should be seen.
+ * @param acCell Where that player is.
+ * @param acViewer The game's player.
+ * @param acReport The game's latest report.
+ * @param aNowMs Now.
+ */
+void AuditService::JudgePlayerShown(const Player& acSeen, const CellIdComponent& acCell, const Player& acViewer, const Report& acReport, const uint64_t aNowMs) noexcept
+{
+    const uint32_t cSeenId = World::ToInteger(*acSeen.GetCharacter());
+    AuditRules::ExistenceFacts facts{};
+    facts.Expected = acViewer.GetCellComponent().IsInRange(acCell, false);
+    facts.Shown = acReport.States.contains(StateKey(AuditKinds::kPlayerShown, cSeenId, 0));
+    facts.Outdoors = !acCell.IsInInteriorCell();
+    facts.Settled = true;
+    const auto cVerdict = AuditRules::JudgeExistence(facts);
+    if (!cVerdict)
+        return;
+    const auto cChange = m_book.Note(AuditKinds::kPlayerShown, cSeenId, acViewer.GetId(), *cVerdict, aNowMs);
+    const std::string cWhat = facts.Expected ? fmt::format("{} should be seen there and is not", NamePlayer(acSeen.GetId()))
+                                             : fmt::format("{} is still seen there, though no longer in that game's cells", NamePlayer(acSeen.GetId()));
+    LogChange(cChange, AuditKinds::kPlayerShown, cSeenId, acViewer.GetId(), cWhat, aNowMs);
 }
 
 /**
@@ -1029,14 +1308,21 @@ void AuditService::JudgeShown(const entt::entity aEntity, const CharacterCompone
  */
 bool AuditService::HasPluginOf(const Player& acPlayer, const CharacterComponent& acCharacter, const entt::entity aEntity) const noexcept
 {
-    const auto& modIds = acPlayer.GetModIds();
-    const auto cHas = [&modIds](const GameId& acId)
-    {
-        // A form made at run time comes from no plugin.
-        return acId.ModId == std::numeric_limits<uint32_t>::max() || std::find(modIds.begin(), modIds.end(), acId.ModId) != modIds.end();
-    };
     const auto* pReference = m_world.try_get<FormIdComponent>(aEntity);
-    return cHas(acCharacter.BaseId.Id) && (!pReference || cHas(pReference->Id));
+    return HasPlugin(acPlayer, acCharacter.BaseId.Id.ModId) && (!pReference || HasPlugin(acPlayer, pReference->Id.ModId));
+}
+
+/**
+ * Tell whether a game has every plugin another game's record names something of (AuditRules::PluginsNamed).
+ *
+ * @param acPlayer The game.
+ * @param acRecord The other game's record.
+ * @return True when it has them.
+ */
+bool AuditService::HasPluginsOf(const Player& acPlayer, const AuditRecord& acRecord) const noexcept
+{
+    const std::vector<uint32_t> cPlugins = AuditRules::PluginsNamed(acRecord.Kind, NumbersOf(acRecord));
+    return std::all_of(cPlugins.begin(), cPlugins.end(), [&acPlayer](const uint32_t aPlugin) { return HasPlugin(acPlayer, aPlugin); });
 }
 
 /**
@@ -1412,12 +1698,23 @@ std::string AuditService::NameSubject(const uint16_t aKind, const uint64_t aSubj
     case AuditKinds::kNpcWorn:
     case AuditKinds::kNpcDressed:
     case AuditKinds::kNpcBody:
+    case AuditKinds::kNpcWeaponShown:
+    case AuditKinds::kNpcLook:
+    case AuditKinds::kPlayerShown:
+    case AuditKinds::kPlayerWorn:
+    case AuditKinds::kPlayerDressed:
+    case AuditKinds::kPlayerHeld:
+    case AuditKinds::kPlayerLook:
+    case AuditKinds::kPlayerDown:
+    case AuditKinds::kPlayerHealth:
     case AuditKinds::kNpcHeld: return NameCharacter(static_cast<uint32_t>(aSubject));
+    case AuditKinds::kPlayerGrip: return fmt::format("weapon in the {} hand of {}", aSubject >> 32 ? "right" : "left", NameCharacter(static_cast<uint32_t>(aSubject)));
     case AuditKinds::kNpcDouble: return NameCharacter(static_cast<uint32_t>(aSubject >> 32)) + " and " + NameCharacter(static_cast<uint32_t>(aSubject));
     case AuditKinds::kProbe: return fmt::format("probe {:X}", aSubject);
     case AuditKinds::kLine: return NameCharacter(static_cast<uint32_t>(aSubject)) + "'s line";
     case AuditKinds::kQuestStage:
     case AuditKinds::kQuestStageSet: return fmt::format("quest {:X}", aSubject);
+    case AuditKinds::kQuestObjectives: return fmt::format("quest {:X}", aSubject);
     case AuditKinds::kScene: return fmt::format("scene {:X}", aSubject);
     case AuditKinds::kQuestItem: return fmt::format("quest item {:X}", aSubject);
     case AuditKinds::kDoorOpen: return fmt::format("door {:X}", aSubject);
@@ -1492,7 +1789,8 @@ void AuditService::LogSession(const uint64_t aNowMs) noexcept
     m_book.EndSession();
     m_events.Clear();
     m_hits.Clear();
-    m_itemsAsked.clear();
+    m_questions.Clear();
+    m_lists.Clear();
     m_reports.clear();
     m_npcPlaces.clear();
     m_doubles.clear();

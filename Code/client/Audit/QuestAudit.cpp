@@ -58,7 +58,10 @@ void QuestAudit::Collect(TiltedPhoques::Vector<AuditRecord>& aRecords, const uin
         if (!pQuest || !IsPartyQuest(pQuest))
             continue;
         if (WasTouched(pQuest->formID))
+        {
             AddQuest(pQuest, aRecords);
+            AddObjectives(pQuest, aRecords);
+        }
         if (pQuest->IsEnabled())
             AddScenes(pQuest, aRecords);
     }
@@ -177,6 +180,26 @@ void QuestAudit::AddQuest(TESQuest* apQuest, TiltedPhoques::Vector<AuditRecord>&
         return;
     const bool cFailed = (apQuest->flags & TESQuest::Failed) != 0;
     aRecords.push_back(AuditRecord{AuditKinds::kQuestStage, quest, 0, 0, {apQuest->currentStage, cCompleted ? 1 : 0, cFailed ? 1 : 0}});
+}
+
+/**
+ * Add the objectives a party quest shows or has finished, in the journal's terms: which, and how each stands.
+ *
+ * @param apQuest The quest.
+ * @param aRecords The report's records.
+ */
+void QuestAudit::AddObjectives(TESQuest* apQuest, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
+{
+    constexpr uint8_t cNotShownYet = 0;
+    uint64_t quest = 0;
+    if (!PackedGameIdOf(apQuest->formID, quest))
+        return;
+    std::vector<uint64_t> shown;
+    for (const TESQuest::Objective* pObjective : apQuest->objectives)
+        if (pObjective && pObjective->state != cNotShownYet)
+            shown.push_back(static_cast<uint64_t>(pObjective->stageId) << 8 | pObjective->state);
+    std::sort(shown.begin(), shown.end());
+    aRecords.push_back(AuditRecord{AuditKinds::kQuestObjectives, quest, 0, 0, {static_cast<int64_t>(shown.size()), static_cast<int64_t>(AuditKinds::FingerprintOfList(shown))}});
 }
 
 /**

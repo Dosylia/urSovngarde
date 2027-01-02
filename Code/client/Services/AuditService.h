@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Audit/NpcAudit.h>
+#include <Audit/PlayerAudit.h>
 #include <Audit/QuestAudit.h>
 #include <Audit/WorldAudit.h>
 #include <Structs/AuditRecord.h>
@@ -13,7 +14,7 @@ struct UpdateEvent;
 struct NotifyAuditAsk;
 
 /**
- * @brief Tells the server, for the sync audit, what this game shows and saw (RequestAuditReport): its hour and weather, what each NPC shows (NpcAudit), its quests (QuestAudit), and its events.
+ * @brief Tells the server, for the sync audit, what this game shows and saw (RequestAuditReport): its hour and weather, what each NPC and player shows (NpcAudit, PlayerAudit), how long it stood still, its quests (QuestAudit), and its events.
  * States are read on the same 2 s marks of the server's clock as the presence report, so two games' reports describe one moment.
  * Events are noted when they happen, from any thread, and sent with the next report with their moment on the server's clock.
  * Each reading is the game's own, never a value received from another game, so the server's comparison means something.
@@ -84,7 +85,7 @@ protected:
 #endif
 
     /**
-     * Take the server's asks: how many of an item the player holds is answered in the reports of the next 30 s; other kinds are only logged.
+     * Take the server's asks: how many of an item the player holds is answered in the reports of the next 30 s, a list in full in one of the next; other kinds are only logged.
      *
      * @param acMessage The asks.
      */
@@ -109,6 +110,13 @@ private:
      * @return True when one is or did, so nothing of the world is to be read.
      */
     bool IsWorldAway() noexcept;
+
+    /**
+     * Take the lists to send with this report, the first asked first; the others wait for the next one.
+     *
+     * @return What the server asked for, at most AuditKinds::kMostListsPerReport.
+     */
+    TiltedPhoques::Vector<AuditRecord> TakeAskedLists() noexcept;
 
     /**
      * Make and send the report of a mark.
@@ -147,22 +155,44 @@ private:
      */
     TiltedPhoques::Map<uint32_t, uint32_t> ServerIdsByForm() const noexcept;
 
+    /**
+     * Keep the longest time between two frames since the last report; a loading screen is none.
+     *
+     * @param aNow Now.
+     * @param aIsWorldAway Whether a loading screen hides the world, or came since the last frame.
+     */
+    void TimeFrame(std::chrono::steady_clock::time_point aNow, bool aIsWorldAway) noexcept;
+
+    /**
+     * Add the longest time this game stood still since the last report, when it was long enough to be seen, and start anew.
+     *
+     * @param aRecords The report's records.
+     */
+    void CollectStandstill(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept;
+
     World& m_world;
     TransportService& m_transport;
     //! The last mark of the server's clock reported on (AuditKinds::MarkOf).
     uint64_t m_lastMark{};
     //! What each NPC shows here, its legs sampled between reports.
     NpcAudit m_npcs;
+    //! What each player character shows here.
+    PlayerAudit m_players;
     //! What this game's quests are at: stages, scenes playing, quest items held.
     QuestAudit m_quests;
     //! What this game's world is at: the doors and containers of the player's cell, and the civil war.
     WorldAudit m_worldState;
     //! The items the server asked how many the player holds of, as packed GameIds, and until when each is answered.
     TiltedPhoques::Map<uint64_t, std::chrono::steady_clock::time_point> m_askedItems;
+    //! The lists the server asked for in full, each sent with one of the next reports (AuditKinds::IsFingerprint).
+    TiltedPhoques::Vector<AuditRecord> m_askedLists;
     //! When the NPCs' legs are sampled next.
     std::chrono::steady_clock::time_point m_nextLegSample{};
     //! How many loading screens the game had queued by the last look (UI::LoadingScreensQueued).
     uint32_t m_loadingScreens{};
+    //! When the last frame ended, none after a loading screen; and the longest time between two since the last report.
+    std::chrono::steady_clock::time_point m_lastFrameAt{};
+    std::chrono::milliseconds m_longestFrame{};
 
 #ifdef SKYRIMVR
     entt::scoped_connection m_updateConnection;

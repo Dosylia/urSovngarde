@@ -104,6 +104,30 @@ TEST_CASE("a sword in the hand in one game and in the sheath in the other differ
     REQUIRE(Judge(AuditKinds::kNpcHeld, {0, 0x12EB7, 1, 0, 1}, {0, 0x12EB7, 1, 0, 1}) == Verdict::kAgrees);
 }
 
+TEST_CASE("another weapon put away is told by what the body shows, not by what the game has equipped", "[audit]")
+{
+    // A guard at peace: his copy has no sword equipped, and his sheath is full in both games.
+    REQUIRE(Judge(AuditKinds::kNpcHeld, {0, 0x12EB7, 0, 1, 0}, {0, 0, 0, 1, 0}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kNpcHeld, {0, 0x12EB7, 0, 1, 0}, {0, 0, 0, 0, 0}) == Verdict::kDiffers);
+    REQUIRE(AuditKinds::IsCopyAgainstOwner(AuditKinds::kNpcWeaponShown));
+    REQUIRE(Judge(AuditKinds::kNpcWeaponShown, {0, 0x12EB7}, {0, 0x12EB7}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kNpcWeaponShown, {0, 0x12EB7}, {0, 0x13980}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kNpcWeaponShown, {0, 0x12EB7}, {0, 0}) == Verdict::kDiffers);
+}
+
+TEST_CASE("the clothes a copy shows are judged when it wears the same ones, and always when it shows none", "[audit]")
+{
+    const std::vector<int64_t> cWorn{2, 111, 0xA, 0xB};
+    const std::vector<int64_t> cOtherWorn{1, 222, 0xC};
+    REQUIRE(AuditRules::IsDressJudged(cWorn, cWorn, {4, 1}));
+    REQUIRE(AuditRules::IsDressJudged(cWorn, cWorn, {0, 1}));
+    REQUIRE(!AuditRules::IsDressJudged(cWorn, cOtherWorn, {4, 1}));
+    REQUIRE(AuditRules::IsDressJudged(cWorn, cOtherWorn, {0, 1}));
+    // An animal without the fur of the other game's variant wears nothing, and so is not naked.
+    REQUIRE(!AuditRules::IsDressJudged(cOtherWorn, {0, 1}, {0, 1}));
+    REQUIRE(!AuditRules::IsDressJudged(cWorn, {}, {}));
+}
+
 TEST_CASE("too few numbers, or a kind not judged here, give no verdict", "[audit]")
 {
     REQUIRE_FALSE(Judge(AuditKinds::kNpcHeld, {0, 1}, {0, 1, 1, 0, 0}).has_value());
@@ -125,4 +149,87 @@ TEST_CASE("legs that walk swing wide, legs that stand barely move", "[audit]")
     REQUIRE(walking.Span() > AuditRules::kLegsWalking);
     REQUIRE(standing.Span() < AuditRules::kLegsStill);
     REQUIRE(LegSwing{}.Span() == 0.f);
+}
+
+TEST_CASE("a player's copy with another item in a hand, or drawn in one game only, differs", "[audit]")
+{
+    const std::vector<int64_t> cSwordDrawn{1, 0x12EB7, 1, 0x12EB6, 1, 1, 0};
+    REQUIRE(Judge(AuditKinds::kPlayerHeld, cSwordDrawn, {1, 0x12EB7, 1, 0x12EB6, 1, 1, 1}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerHeld, cSwordDrawn, {1, 0x13989, 1, 0x12EB6, 1, 1, 1}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerHeld, cSwordDrawn, {1, 0x12EB7, 0, 0, 1, 1, 1}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerHeld, cSwordDrawn, {1, 0x12EB7, 1, 0x12EB6, 0, 1, 0}) == Verdict::kDiffers);
+}
+
+TEST_CASE("a player's copy whose drawn weapon is not in its hand differs; a spell needs nothing in it", "[audit]")
+{
+    REQUIRE(Judge(AuditKinds::kPlayerHeld, {1, 0x12EB7, 0, 0, 1, 1, 0}, {1, 0x12EB7, 0, 0, 1, 1, 0}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerHeld, {1, 0x12FCD, 0, 0, 1, 0, 0}, {1, 0x12FCD, 0, 0, 1, 0, 0}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerHeld, {1, 0x12EB7, 0, 0, 0, 1, 0}, {1, 0x12EB7, 0, 0, 0, 1, 0}) == Verdict::kAgrees);
+}
+
+TEST_CASE("a player's copy of another race or sex, or up while its player is down, differs", "[audit]")
+{
+    REQUIRE(Judge(AuditKinds::kPlayerLook, {1, 0x13746, 1}, {1, 0x13746, 1}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerLook, {1, 0x13746, 1}, {1, 0x13746, 0}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerLook, {1, 0x8883C, 1}, {1, 0x13746, 1}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerDown, {1}, {0}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerDown, {0}, {0}) == Verdict::kAgrees);
+}
+
+TEST_CASE("a player's copy whose health bar shows clearly more or less differs, whatever the points", "[audit]")
+{
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {300, 300}, {100, 100}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {100, 300}, {140, 300}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {100, 300}, {300, 300}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {300, 300}, {0, 300}) == Verdict::kDiffers);
+    // A killing blow leaves it below nothing, which is an empty bar all the same.
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {-250, 300}, {0, 300}) == Verdict::kAgrees);
+    // A copy is kept at 25 points, or at a quarter as it is made, while its player's own game has less.
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {0, 100}, {25, 100}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {3, 400}, {100, 400}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerHealth, {20, 100}, {100, 100}) == Verdict::kDiffers);
+    REQUIRE(!AuditRules::JudgeCopyState(AuditKinds::kPlayerHealth, {300, 0}, {300, 300}));
+}
+
+TEST_CASE("a record names the plugins of what it holds, wears or is, and no plugin for a form made at run time", "[audit]")
+{
+    constexpr int64_t cMadeHere = AuditKinds::kMadeAtRunTime;
+    using Plugins = std::vector<uint32_t>;
+    const auto cPiece = [](const uint32_t aPlugin) { return static_cast<int64_t>(AuditKinds::PackGameId(aPlugin, 0x12E49)); };
+    REQUIRE(AuditRules::PluginsNamed(AuditKinds::kPlayerHeld, {7, 0x800, 9, 0x801, 1, 1, 1}) == Plugins{9, 7});
+    REQUIRE(AuditRules::PluginsNamed(AuditKinds::kNpcHeld, {7, 0x800, 1, 0, 0}) == Plugins{7});
+    REQUIRE(AuditRules::PluginsNamed(AuditKinds::kNpcHeld, {cMadeHere, cMadeHere, 1, 0, 0}).empty());
+    REQUIRE(AuditRules::PluginsNamed(AuditKinds::kPlayerWorn, {2, 0x1234, cPiece(3), cPiece(8)}) == Plugins{3, 8});
+    REQUIRE(AuditRules::PluginsNamed(AuditKinds::kNpcPosture, {70}).empty());
+}
+
+TEST_CASE("a weapon that sits elsewhere in the copy's hand, is turned in it or of another size differs", "[audit]")
+{
+    // As the rig read an iron sword: 8 units from the hand, blade up; the turn is a quaternion.
+    const std::vector<int64_t> cOwn{22, -33, 73, 707, 707, 0, 0, 1000};
+    REQUIRE(Judge(AuditKinds::kPlayerGrip, cOwn, {23, -33, 72, 707, 707, 0, 0, 1000}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kPlayerGrip, cOwn, {22, -33, 173, 707, 707, 0, 0, 1000}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerGrip, cOwn, {22, -33, 73, 1000, 0, 0, 0, 1000}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kPlayerGrip, cOwn, {22, -33, 73, 707, 707, 0, 0, 850}) == Verdict::kDiffers);
+    // The same turn told the other way round, and turns that say nothing.
+    REQUIRE(Judge(AuditKinds::kPlayerGrip, cOwn, {22, -33, 73, -707, -707, 0, 0, 1000}) == Verdict::kAgrees);
+    REQUIRE(!AuditRules::JudgeCopyState(AuditKinds::kPlayerGrip, cOwn, {22, -33, 73, 0, 0, 0, 0, 1000}));
+    REQUIRE(AuditRules::GripDegreesBetween(cOwn, {22, -33, 73, 1000, 0, 0, 0, 1000}) == 90);
+}
+
+TEST_CASE("an NPC of another race, or drawn a tenth bigger, differs; a rounding in its size does not", "[audit]")
+{
+    REQUIRE(Judge(AuditKinds::kNpcLook, {1, 0x13746, 1000}, {1, 0x13746, 1005}) == Verdict::kAgrees);
+    REQUIRE(Judge(AuditKinds::kNpcLook, {1, 0x13746, 1000}, {1, 0x13746, 1100}) == Verdict::kDiffers);
+    REQUIRE(Judge(AuditKinds::kNpcLook, {1, 0x13746, 1000}, {1, 0x13745, 1000}) == Verdict::kDiffers);
+}
+
+TEST_CASE("a quest's objectives are compared once both games tell them", "[audit]")
+{
+    const std::vector<int64_t> cLeader{2, 0x1234};
+    const std::vector<int64_t> cSame{2, 0x1234};
+    const std::vector<int64_t> cOther{1, 0x99};
+    REQUIRE(AuditRules::JudgeAgainstLeader(AuditKinds::kQuestObjectives, &cLeader, &cSame) == Verdict::kAgrees);
+    REQUIRE(AuditRules::JudgeAgainstLeader(AuditKinds::kQuestObjectives, &cLeader, &cOther) == Verdict::kDiffers);
+    REQUIRE(!AuditRules::JudgeAgainstLeader(AuditKinds::kQuestObjectives, &cLeader, nullptr));
 }

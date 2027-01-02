@@ -382,6 +382,7 @@ FightAudit::Outcome CombatService::LaunchRemoteProjectile(const NotifyProjectile
 
 /**
  * Tell the sync audit that this game saw one actor hit another: at most once each half second for one pair, as a beam hits every frame.
+ * Only a blow is told: the touch of another player's spell happens in this game alone, and the game that decides it has nothing to match it with.
  *
  * @param acEvent The hit.
  */
@@ -390,7 +391,7 @@ void CombatService::OnHitEvent(const HitEvent& acEvent) const noexcept
     static TiltedPhoques::Map<uint64_t, std::chrono::steady_clock::time_point> s_lastNoted;
     const auto cNow = std::chrono::steady_clock::now();
     const uint64_t cPair = static_cast<uint64_t>(acEvent.HitterId) << 32 | acEvent.HitteeId;
-    if (auto& lastNoted = s_lastNoted[cPair]; cNow - lastNoted >= std::chrono::milliseconds(500))
+    if (auto& lastNoted = s_lastNoted[cPair]; acEvent.IsBlow && cNow - lastNoted >= std::chrono::milliseconds(500))
     {
         lastNoted = cNow;
         AuditService::NoteFormEvent(AuditKinds::kHit, acEvent.HitteeId, acEvent.HitterId, true, 0, {});

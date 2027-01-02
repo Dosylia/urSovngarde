@@ -11,16 +11,16 @@
  * @param acMods The game's plugins and the server's ids for them.
  * @param aFormId The form id in this game; 0 for none, added as two zeros.
  * @param aNumbers Where the mod and base go.
- * @return False when the form's mod is unknown to the server, so the record would not compare; nothing is added then.
+ * @return False for a form made at run time or of a plugin the server does not know, as the record would not compare; nothing is added then.
  */
 bool AddGameIdNumbers(const ModSystem& acMods, const uint32_t aFormId, TiltedPhoques::Vector<int64_t>& aNumbers) noexcept
 {
-    uint32_t modId = 0;
-    uint32_t baseId = 0;
-    if (aFormId != 0 && !acMods.GetServerModId(aFormId, modId, baseId))
+    const uint64_t cPacked = aFormId != 0 ? PackedGameIdOf(acMods, aFormId) : 0;
+    if (cPacked == AuditKinds::PackGameId(AuditKinds::kMadeAtRunTime, AuditKinds::kMadeAtRunTime))
         return false;
-    aNumbers.push_back(modId);
-    aNumbers.push_back(baseId);
+    constexpr uint32_t cModShift = 32;
+    aNumbers.push_back(static_cast<uint32_t>(cPacked >> cModShift));
+    aNumbers.push_back(static_cast<uint32_t>(cPacked));
     return true;
 }
 

@@ -62,7 +62,19 @@ Rule RuleOf(const uint16_t aKind) noexcept
     // A copy is made a moment after its spawn, and a loading screen can hold it longer.
     case AuditKinds::kNpcMissing: return Rule{3, 2};
     // A piece's model loads a moment after it is put on, at its own time in each game.
-    case AuditKinds::kNpcDressed: return Rule{3, 2};
+    case AuditKinds::kNpcDressed:
+    case AuditKinds::kNpcWeaponShown:
+    case AuditKinds::kPlayerDressed: return Rule{3, 2};
+    // A player's copy is made, dressed, armed and laid down a moment after its player.
+    case AuditKinds::kPlayerShown:
+    case AuditKinds::kPlayerWorn:
+    case AuditKinds::kPlayerHeld:
+    case AuditKinds::kPlayerGrip:
+    case AuditKinds::kPlayerHealth:
+    case AuditKinds::kPlayerLook:
+    case AuditKinds::kPlayerDown: return Rule{3, 2};
+    // A stage's objectives follow it, and each game runs the stage at its own time.
+    case AuditKinds::kQuestObjectives: return Rule{5, 2};
     // A copy's scene waits for its owner's lines and actions, and a held stage, so its phase trails by seconds.
     case AuditKinds::kScene: return Rule{4, 2};
     // A member's game takes the leader's war, a door or a container a report or two later: the leader's war is read every 2 s, a cell's objects come after its entry.
@@ -108,7 +120,10 @@ Change Book::Note(const uint16_t aKind, const uint64_t aSubject, const uint32_t 
     CountVerdict(m_session[IndexOf(aKind)], aVerdict);
 
     const Rule cRule = RuleOf(aKind);
-    Watch& watch = m_watches[Key{aKind, aSubject, aGame}];
+    const Key cKey{aKind, aSubject, aGame};
+    if (m_watches.size() >= kMostWatches && !m_watches.contains(cKey))
+        return Change::kNone;
+    Watch& watch = m_watches[cKey];
     watch.LastComparedMs = aNowMs;
     // A difference on purpose neither opens a difference nor ends one: the watch stays as it was.
     if (aVerdict == Verdict::kOnPurpose)

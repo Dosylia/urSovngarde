@@ -197,6 +197,9 @@ public:
     //! Start a new session: every watch and total is dropped.
     void EndSession() noexcept;
 
+    //! The most subjects watched at once, in all games: past it a comparison is counted and opens no difference, so a game that invents subjects is cut.
+    static constexpr size_t kMostWatches = 50000;
+
 private:
     struct Watch
     {

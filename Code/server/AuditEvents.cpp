@@ -48,7 +48,8 @@ uint64_t WindowOf(const uint16_t aKind) noexcept
     // A death can be kept back in a game for seconds, by a death word on its way or a body held up.
     case AuditKinds::kDeath: return 10000;
     // A replayed line can wait for the local scene's silence, up to 3 s, then for its lip file.
-    case AuditKinds::kLine: return 12000;
+    // A scene that runs behind speaks its lines up to half a minute later: late, and not missed.
+    case AuditKinds::kLine: return 30000;
     // A relayed stage waits for the scripts of the stage before it, a scene checking it, or the 30 s flush, in each game.
     case AuditKinds::kQuestStageSet: return 35000;
     // A copy replays its owner's events a quarter second late at most, and reports come every 2 s.
@@ -79,31 +80,52 @@ size_t KeyHash::operator()(const Key& acKey) const noexcept
  * @param acShouldSee The games that should see such an event now, by player id; added to those of the event it joins.
  * @param aOutcome What that game said of it (played, refused, launched); 1 for a kind with no such word.
  * @param acValues What that game measured of it, kept for a kind compared by measure (an impact's point); none by default.
- * @return False when it was dropped: too many events wait.
+ * @return False when it was dropped: too many events wait, or too many under this key.
  */
 bool Matcher::Add(const Key& acKey, const uint32_t aGame, const uint64_t aTick, const std::vector<uint32_t>& acShouldSee, const int64_t aOutcome,
                   const std::vector<int64_t>& acValues) noexcept
 {
-    const uint64_t cWindow = WindowOf(acKey.Kind);
-    std::vector<Pending>& sameKey = m_pending[acKey];
-    for (Pending& pending : sameKey)
+    const auto cKnown = m_pending.find(acKey);
+    if (cKnown != m_pending.end())
     {
-        const bool cInWindow = aTick + cWindow >= pending.FirstTick && aTick <= pending.FirstTick + cWindow;
-        if (!cInWindow || Holds(pending.SeenBy, aGame))
-            continue;
-        pending.SeenBy.push_back(aGame);
-        pending.Outcomes.push_back(aOutcome);
-        pending.Values.push_back(acValues);
-        pending.FirstTick = std::min(pending.FirstTick, aTick);
-        pending.LastTick = std::max(pending.LastTick, aTick);
-        AddEach(pending.ShouldSee, acShouldSee);
-        return true;
+        if (Pending* pJoined = FindToJoin(cKnown->second, aGame, aTick))
+        {
+            pJoined->SeenBy.push_back(aGame);
+            pJoined->Outcomes.push_back(aOutcome);
+            pJoined->Values.push_back(acValues);
+            pJoined->FirstTick = std::min(pJoined->FirstTick, aTick);
+            pJoined->LastTick = std::max(pJoined->LastTick, aTick);
+            AddEach(pJoined->ShouldSee, acShouldSee);
+            return true;
+        }
+        if (cKnown->second.size() >= kMostOfOneKey)
+            return false;
     }
     if (m_waiting >= kMostPending)
         return false;
-    sameKey.push_back(Pending{acKey, aTick, aTick, {aGame}, acShouldSee, {aOutcome}, {acValues}});
+    m_pending[acKey].push_back(Pending{acKey, aTick, aTick, {aGame}, acShouldSee, {aOutcome}, {acValues}});
     ++m_waiting;
     return true;
+}
+
+/**
+ * Find the waiting event a game's sighting belongs to: the first inside the window that this game has not told of yet.
+ *
+ * @param aSameKey The events waiting under the sighting's key.
+ * @param aGame The game, by player id.
+ * @param aTick When it saw it.
+ * @return The event; null when the sighting is a new one.
+ */
+Matcher::Pending* Matcher::FindToJoin(std::vector<Pending>& aSameKey, const uint32_t aGame, const uint64_t aTick) noexcept
+{
+    for (Pending& pending : aSameKey)
+    {
+        const uint64_t cWindow = WindowOf(pending.What.Kind);
+        const bool cInWindow = aTick + cWindow >= pending.FirstTick && aTick <= pending.FirstTick + cWindow;
+        if (cInWindow && !Holds(pending.SeenBy, aGame))
+            return &pending;
+    }
+    return nullptr;
 }
 
 /**
@@ -148,6 +170,21 @@ bool Matcher::IsExcused(const Pending& acEvent, const uint32_t aGame) const noex
 }
 
 /**
+ * Say what came of an event once its window passed.
+ *
+ * @param acEvent The event.
+ * @return Its outcome, with the games that should have seen it and did not.
+ */
+Outcome Matcher::OutcomeOf(const Pending& acEvent) const noexcept
+{
+    Outcome outcome{acEvent.What, acEvent.FirstTick, acEvent.LastTick - acEvent.FirstTick, acEvent.SeenBy, acEvent.Outcomes, {}, acEvent.Values};
+    for (const uint32_t cGame : acEvent.ShouldSee)
+        if (!Holds(acEvent.SeenBy, cGame) && !IsExcused(acEvent, cGame))
+            outcome.MissedBy.push_back(cGame);
+    return outcome;
+}
+
+/**
  * Take the events whose window has passed.
  *
  * @param aNowTick Now, on the server's clock.
@@ -156,27 +193,16 @@ bool Matcher::IsExcused(const Pending& acEvent, const uint32_t aGame) const noex
 std::vector<Outcome> Matcher::TakeDue(const uint64_t aNowTick) noexcept
 {
     std::vector<Outcome> due;
-    for (auto keyIt = m_pending.begin(); keyIt != m_pending.end();)
+    for (auto& [cKey, sameKey] : m_pending)
     {
-        std::vector<Pending>& sameKey = keyIt->second;
-        for (auto it = sameKey.begin(); it != sameKey.end();)
-        {
-            // A sighting reported late is still in time while the window lasts, so the window counts from the first one.
-            if (aNowTick < it->FirstTick + WindowOf(it->What.Kind))
-            {
-                ++it;
-                continue;
-            }
-            Outcome outcome{it->What, it->FirstTick, it->LastTick - it->FirstTick, it->SeenBy, it->Outcomes, {}, it->Values};
-            for (const uint32_t cGame : it->ShouldSee)
-                if (!Holds(it->SeenBy, cGame) && !IsExcused(*it, cGame))
-                    outcome.MissedBy.push_back(cGame);
-            due.push_back(std::move(outcome));
-            it = sameKey.erase(it);
-            --m_waiting;
-        }
-        keyIt = sameKey.empty() ? m_pending.erase(keyIt) : std::next(keyIt);
+        // A sighting reported late is still in time while the window lasts, so the window counts from the first one.
+        const auto cIsDue = [aNowTick, cWindow = WindowOf(cKey.Kind)](const Pending& acEvent) { return aNowTick >= acEvent.FirstTick + cWindow; };
+        for (const Pending& acEvent : sameKey)
+            if (cIsDue(acEvent))
+                due.push_back(OutcomeOf(acEvent));
+        m_waiting -= std::erase_if(sameKey, cIsDue);
     }
+    std::erase_if(m_pending, [](const auto& acEntry) { return acEntry.second.empty(); });
     // One no event can still ask for: every event up to kExcusedFor later has come due.
     std::erase_if(m_excused,
                   [aNowTick](const auto& acEntry)

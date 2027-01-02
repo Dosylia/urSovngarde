@@ -25,6 +25,8 @@ struct Reading
     float FootY[2]{};
     //! How high the pelvis is over the lower foot: about 70 standing, less sitting, little lying.
     float PelvisAboveFoot{};
+    //! How long its left leg is, from the hip over the knee to the foot, however it is bent; 0 for a skeleton without one.
+    float LegLength{};
     //! Something hangs in the right hand's weapon node, or in the left's shield node.
     bool RightHandHolds{};
     bool LeftHandHolds{};

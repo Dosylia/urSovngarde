@@ -1,9 +1,11 @@
 #pragma once
 
+#include <AuditAsks.h>
 #include <AuditEvents.h>
 #include <AuditHits.h>
 #include <AuditKinds.h>
 #include <AuditLedger.h>
+#include <AuditLists.h>
 
 #include <Events/PacketEvent.h>
 #include <Structs/AuditRecord.h>
@@ -243,15 +245,47 @@ private:
     bool AreTogether(const Player& acMember, uint32_t aLeaderId) const noexcept;
 
     /**
-     * Find the count a game answered for an item, or ask it, at most once each 10 s for one item.
+     * Find the count a game answered for an item, or have it asked (SendQuestions).
      *
-     * @param apPlayer The game asked.
+     * @param aPlayerId The game asked, by player id.
      * @param acReport Its report.
      * @param aItem The item, as a packed GameId.
      * @param aNowMs Now.
      * @return Its answer's record; null while none came yet.
      */
-    const AuditRecord* AnswerOrAsk(Player* apPlayer, const Report& acReport, uint64_t aItem, uint64_t aNowMs) noexcept;
+    const AuditRecord* AnswerOrAsk(uint32_t aPlayerId, const Report& acReport, uint64_t aItem, uint64_t aNowMs) noexcept;
+
+    /**
+     * Ask each game what the comparisons want to know of it, all in one message.
+     *
+     * @param aNowMs Now.
+     */
+    void SendQuestions(uint64_t aNowMs) noexcept;
+
+    /**
+     * Have a member's and its leader's game asked for a list in full, as its fingerprints differ.
+     *
+     * @param acRecord The record whose fingerprint differs.
+     * @param aMemberId The member, by player id.
+     * @param aLeaderId The leader, by player id.
+     * @param aNowMs Now.
+     */
+    void AskForList(const AuditRecord& acRecord, uint32_t aMemberId, uint32_t aLeaderId, uint64_t aNowMs) noexcept;
+
+    /**
+     * Take the lists a game was asked for out of its report.
+     *
+     * @param aPlayerId The game, by player id.
+     * @param acRecords The report's records.
+     */
+    void TakeLists(uint32_t aPlayerId, const TiltedPhoques::Vector<AuditRecord>& acRecords) noexcept;
+
+    /**
+     * Log what the lists both games sent differ in.
+     *
+     * @param aNowMs Now.
+     */
+    void LogLists(uint64_t aNowMs) noexcept;
 
     /**
      * Say how a member's quest record differs from its leader's, for the line that opens a difference.
@@ -330,6 +364,15 @@ private:
     void LogEventProblem(const AuditEvents::Outcome& acOutcome, bool aRefused) noexcept;
 
     /**
+     * Log and count what one game tells of itself alone, which is a problem by itself: a time it stood still, an NPC it never shared.
+     *
+     * @param aPlayerId The game, by player id.
+     * @param acRecord What it told (AuditKinds::IsToldAlone).
+     * @param aNowMs Now.
+     */
+    void TakeToldAlone(uint32_t aPlayerId, const AuditRecord& acRecord, uint64_t aNowMs) noexcept;
+
+    /**
      * Take a report's events, those whose moment is near now, at most AuditKinds::kMostEventsPerReport.
      *
      * @param aPlayerId The game, by player id.
@@ -383,6 +426,28 @@ private:
     void CompareCopyStates(uint32_t aPlayerId, const Report& acReport, uint64_t aNowMs) noexcept;
 
     /**
+     * Tell whether the clothes a copy of an NPC or a player shows are to be judged against its owner's, at one mark (AuditRules::IsDressJudged).
+     *
+     * @param aPlayerId The game with the copy, by player id.
+     * @param aOwnerId The owner's game.
+     * @param aMark The mark.
+     * @param acShown What the copy's body shows (AuditKinds::kNpcDressed, AuditKinds::kPlayerDressed).
+     * @return True when both games said what it wears, and that leaves the clothes shown to be judged.
+     */
+    bool IsDressJudged(uint32_t aPlayerId, uint32_t aOwnerId, uint64_t aMark, const AuditRecord& acShown) const noexcept;
+
+    /**
+     * Tell whether a player's copy holds what its player holds, at one mark: only then does it say anything how the weapons sit in the hands.
+     *
+     * @param aPlayerId The game with the copy, by player id.
+     * @param aOwnerId The player's own game.
+     * @param aMark The mark.
+     * @param aCharacter The player's server id.
+     * @return True when both games said so and agree (AuditKinds::kPlayerHeld).
+     */
+    bool HoldTheSame(uint32_t aPlayerId, uint32_t aOwnerId, uint64_t aMark, uint64_t aCharacter) const noexcept;
+
+    /**
      * Say how a copy differs from its owner's game for one kind, for the line that opens a difference.
      *
      * @param acCopy The copy's record.
@@ -398,6 +463,33 @@ private:
      * @param aNowMs Now.
      */
     void CheckNpcsShown(uint64_t aNowMs) noexcept;
+
+    /**
+     * Find a game's latest report, when it is fresh and shows its own player: that game is in the world, in no loading screen.
+     *
+     * @param acPlayer The game's player.
+     * @param aNowMs Now.
+     * @return The report; null otherwise, and for a game of a build that does not tell its players.
+     */
+    const Report* ReportInWorld(const Player& acPlayer, uint64_t aNowMs) const noexcept;
+
+    /**
+     * Judge whether each game shows every other player in its loaded cells, and none outside them.
+     *
+     * @param aNowMs Now.
+     */
+    void CheckPlayersShown(uint64_t aNowMs) noexcept;
+
+    /**
+     * Judge whether one game shows one other player as it should.
+     *
+     * @param acSeen The player who should be seen.
+     * @param acCell Where that player is.
+     * @param acViewer The game's player.
+     * @param acReport The game's latest report.
+     * @param aNowMs Now.
+     */
+    void JudgePlayerShown(const Player& acSeen, const CellIdComponent& acCell, const Player& acViewer, const Report& acReport, uint64_t aNowMs) noexcept;
 
     /**
      * Note where an NPC is, and since when it has been there.
@@ -433,6 +525,15 @@ private:
      * @return True when it has the plugins of the NPC's reference and base.
      */
     bool HasPluginOf(const Player& acPlayer, const CharacterComponent& acCharacter, entt::entity aEntity) const noexcept;
+
+    /**
+     * Tell whether a game has every plugin another game's record names something of (AuditRules::PluginsNamed).
+     *
+     * @param acPlayer The game.
+     * @param acRecord The other game's record.
+     * @return True when it has them.
+     */
+    bool HasPluginsOf(const Player& acPlayer, const AuditRecord& acRecord) const noexcept;
 
     /**
      * Look for one NPC twice at one spot, run by two games.
@@ -550,8 +651,8 @@ private:
     AuditLedger::Book m_book;
     AuditEvents::Matcher m_events;
     AuditHits::Witness m_hits;
-    //! When each game was last asked about each item, by player id then packed item.
-    TiltedPhoques::Map<uint32_t, TiltedPhoques::Map<uint64_t, uint64_t>> m_itemsAsked;
+    AuditAsks::Questions m_questions;
+    AuditLists::Waiting m_lists;
     //! Events each game dropped this minute before sending them, by player id.
     TiltedPhoques::Map<uint32_t, uint64_t> m_droppedByGames;
     TiltedPhoques::Map<uint32_t, Reports> m_reports;

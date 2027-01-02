@@ -130,6 +130,21 @@ constexpr float kPelvisSittingHighest = 50.f;
 /** A pelvis this low lies. */
 constexpr float kPelvisLying = 15.f;
 
+/** Two games' bodies of one NPC whose sizes differ by no more than this, in AuditKinds::kScaleParts, are of one size. */
+constexpr int64_t kSizeApart = 30;
+
+/** A weapon in a player's copy's hand no farther than this from where its player's own has it sits right, in AuditKinds::kGripUnitParts of a unit: about 4 cm. */
+constexpr int64_t kGripApart = 30;
+
+/** A weapon turned no more than this from how its player's own hand has it, in degrees, points the same way. */
+constexpr int64_t kGripTurnedDegrees = 15;
+
+/** A player's health differs when its share of the most it can have is further apart than this, in hundredths: a fight moves it a little at other times in each game. */
+constexpr int64_t kPlayerHealthApart = 20;
+
+/** A weapon whose size differs by no more than this from its player's own, in AuditKinds::kScaleParts, is of one size. */
+constexpr int64_t kGripSizeApart = 100;
+
 /** Two games' bodies of one dead NPC this close, in game units, lie at one place: about 1.8 m, as each game's own fall settles a little apart. */
 constexpr int64_t kBodyLiesUnits = 128;
 
@@ -150,7 +165,7 @@ constexpr float kBodyReadingApartSeconds = 0.03f;
 constexpr int64_t kFastestJointUnits = 2000;
 
 /**
- * Judge a copy of an NPC against its owner's game, for a kind every game reports for each NPC it shows (AuditKinds::IsCopyAgainstOwner).
+ * Judge a copy of an NPC or a player against its owner's game, for a kind every game reports for each one it shows (AuditKinds::IsCopyAgainstOwner).
  *
  * @param aKind The kind.
  * @param acOwner The owner's game's numbers.
@@ -158,6 +173,36 @@ constexpr int64_t kFastestJointUnits = 2000;
  * @return The verdict; nothing for a kind this does not judge, or numbers too few.
  */
 std::optional<Verdict> JudgeCopyState(uint16_t aKind, const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept;
+
+/**
+ * List the plugins a record names something of: what someone holds, shows or wears, or a race.
+ * A game without such a plugin has nothing to show for it, whatever its copy does.
+ *
+ * @param aKind The kind.
+ * @param acNumbers The record's numbers.
+ * @return The server's ids of the plugins; none for a kind that names no form, and never the game's master nor the mark of a form made at run time.
+ */
+std::vector<uint32_t> PluginsNamed(uint16_t aKind, const std::vector<int64_t>& acNumbers) noexcept;
+
+/**
+ * Tell whether the clothes a copy shows (AuditKinds::kNpcDressed) are to be judged against its owner's.
+ * A copy in other clothes shows others too, which is a difference in what it wears; one that wears something and shows nothing is naked whatever it wears.
+ *
+ * @param acOwnerWorn What the NPC wears in its owner's game (AuditKinds::kNpcWorn).
+ * @param acCopyWorn What the copy wears.
+ * @param acCopyShown What the copy's body shows (AuditKinds::kNpcDressed).
+ * @return True when they are.
+ */
+bool IsDressJudged(const std::vector<int64_t>& acOwnerWorn, const std::vector<int64_t>& acCopyWorn, const std::vector<int64_t>& acCopyShown) noexcept;
+
+/**
+ * Measure how far a weapon is turned in one game's hand from how it is turned in another's.
+ *
+ * @param acOne One game's numbers (AuditKinds::kPlayerGrip).
+ * @param acOther The other's.
+ * @return The degrees between them; none when either has too few numbers or no turn.
+ */
+std::optional<int64_t> GripDegreesBetween(const std::vector<int64_t>& acOne, const std::vector<int64_t>& acOther) noexcept;
 
 /**
  * Judge a party member's game against its leader's, for a kind each game reports of its quests (quest stages, scenes playing, quest items) or its world (doors, locks, containers, puzzles, the war).
@@ -181,10 +226,10 @@ std::optional<Verdict> JudgeAgainstLeader(uint16_t aKind, const std::vector<int6
 bool IsAgainstLeader(uint16_t aKind) noexcept;
 
 /**
- * Tell whether a kind is compared only where both games show it: the doors, containers and puzzles of a cell both players are in, the war once both games run it.
+ * Tell whether a kind is compared only where both games show it: the doors, containers and puzzles of a cell both players are in, the war once both games run it, a quest's objectives once both set a stage of it.
  *
  * @param aKind The kind.
- * @return True for the world's kinds.
+ * @return True for the world's kinds and a quest's objectives.
  */
 bool IsComparedWhereBothShow(uint16_t aKind) noexcept;
 

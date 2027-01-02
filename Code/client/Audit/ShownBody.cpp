@@ -31,6 +31,9 @@ enum NodeIndex : size_t
     kNeck,
     kLeftHand,
     kRightHand,
+    kBodyNodes,
+    kLeftThigh = kBodyNodes,
+    kLeftCalf,
     kFirstSheath,
     kNodeCount = kFirstSheath + NiRead::kRightHandSheaths.size()
 };
@@ -44,7 +47,8 @@ enum NodeIndex : size_t
 const char* NameOfNode(const size_t aIndex) noexcept
 {
     constexpr std::array<const char*, kFirstSheath> cBodyNodes{"NPC Pelvis [Pelv]", "NPC L Foot [Lft ]", "NPC R Foot [Rft ]", "WEAPON",
-                                                               "SHIELD",            "NPC Neck [Neck]",   "NPC L Hand [LHnd]", "NPC R Hand [RHnd]"};
+                                                               "SHIELD",            "NPC Neck [Neck]",   "NPC L Hand [LHnd]", "NPC R Hand [RHnd]",
+                                                               "NPC L Thigh [LThg]", "NPC L Calf [LClf]"};
     return aIndex < kFirstSheath ? cBodyNodes[aIndex] : NiRead::kRightHandSheaths[aIndex - kFirstSheath];
 }
 
@@ -152,7 +156,7 @@ const Nodes* NodesOf(Actor* apActor, void* apRoot) noexcept
     for (size_t i = 0; i < kNodeCount; ++i)
     {
         nodes.pVTables[i] = nodes.pNodes[i] ? *static_cast<void**>(nodes.pNodes[i]) : nullptr;
-        if (i < kFirstSheath && !nodes.pNodes[i])
+        if (i < kBodyNodes && !nodes.pNodes[i])
             nodes.Humanoid = false;
     }
     return nodes.Humanoid ? &nodes : nullptr;
@@ -216,6 +220,11 @@ bool Read(Actor* apActor, Reading& aOut) noexcept
         aOut.FootY[side] = cInPelvis.y;
     }
     aOut.PelvisAboveFoot = aOut.Pelvis.z - std::min(cFeet[0].z, cFeet[1].z);
+    if (pNodes->pNodes[kLeftThigh] && pNodes->pNodes[kLeftCalf])
+    {
+        const glm::vec3 cKnee = ToGlm(WorldOf(pNodes->pNodes[kLeftCalf]).translate);
+        aOut.LegLength = glm::distance(ToGlm(WorldOf(pNodes->pNodes[kLeftThigh]).translate), cKnee) + glm::distance(cKnee, cFeet[0]);
+    }
     aOut.RightHandHolds = HoldsSomething(pNodes->pNodes[kWeapon]);
     aOut.LeftHandHolds = HoldsSomething(pNodes->pNodes[kShield]);
     for (size_t i = kFirstSheath; i < kNodeCount && !aOut.WeaponInSheath; ++i)

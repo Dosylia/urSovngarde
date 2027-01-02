@@ -6,13 +6,12 @@
 #include <vector>
 
 struct World;
-struct TESForm;
 struct Actor;
 
 /**
  * What each NPC with a server id shows in this game, for the sync audit (AuditService sends it).
  * Every reading is the game's own, never a value received from the owner: its cell, its legs and pelvis (ShownBody), what its hands hold, the horse under it, and whether it is thrown down.
- * The armour it wears is what the game says it wears.
+ * The armour it wears is what the game says it wears (ShownGear), and its race and size are those of its own body here (ShownLook).
  * Body readings come only from NPCs this game runs fully (near the player), as a far one's graph may not move.
  * The server compares each with the owner's game at the same report.
  * Used between frames on the main thread only: in a frame the game's jobs change bodies and inventories.
@@ -108,26 +107,22 @@ private:
     static bool IsFullyRun(Actor* apActor) noexcept;
 
     /**
-     * Add the armour an NPC wears: how many pieces, a fingerprint of which, and as many of the pieces as a record holds, so one that differs is named.
+     * Add each NPC this game has shown a while and no other game can know: it has no server id. Each is told once.
      *
-     * @param acNpc The NPC.
-     * @param acWorn The pieces it wears (WornArmour).
      * @param aRecords The report's records.
      */
-    void AddWorn(const ShownNpc& acNpc, const std::vector<const TESForm*>& acWorn, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
-
-    /**
-     * Add which of the pieces an NPC wears its body really shows: the slots where one has its model attached, and a fingerprint of them.
-     * What it wears can be right with no model on the body, and it then stands there naked.
-     * Bare skin and hair fill slots too and are left out, as is the shield, which is told with what it holds.
-     *
-     * @param acNpc The NPC.
-     * @param acWorn The pieces it wears (WornArmour).
-     * @param aRecords The report's records.
-     */
-    void AddDressed(const ShownNpc& acNpc, const std::vector<const TESForm*>& acWorn, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
+    void AddUnshared(TiltedPhoques::Vector<AuditRecord>& aRecords) noexcept;
 
     World& m_world;
+    /** An NPC shown with no server id: since when, and whether the server was told. */
+    struct Unshared
+    {
+        std::chrono::steady_clock::time_point Since{};
+        bool Told{};
+    };
+
+    //! The NPCs shown here with no server id, by form id.
+    TiltedPhoques::Map<uint32_t, Unshared> m_unshared;
     //! Each NPC's legs over the current window, by server id.
     TiltedPhoques::Map<uint32_t, LegSwing> m_legs;
     /** Whether an NPC was dead when last sampled, and when that was. */

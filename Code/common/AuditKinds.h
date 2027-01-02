@@ -103,6 +103,34 @@ enum Kind : uint16_t
     kNpcBody = 43,
     //! How a puzzle's pillar, ring, claw lock or gate stands, in the cell its game's player is in; none that is turning. Subject: its GameId, packed; numbers: its position, 1 when the mod keeps it the same in every game and 0 for a gate left to each.
     kPuzzlePiece = 44,
+    //! The weapon whose model hangs on an NPC's body, in its hand or its sheath: what a player sees on it, whatever the game has equipped. Subject: server id; numbers: the weapon's mod and base (all ones for one made at run time), 0 and 0 for none.
+    kNpcWeaponShown = 45,
+    //! One thing of a list the server asked for in full, as its fingerprint differed from another game's (IsFingerprint). Subject: what the list is of; detail: the thing's GameId, packed, or 0 to say that the list follows; numbers: the kind asked about, how many of the thing.
+    kListed = 46,
+    //! A player's character, or its copy, standing in a game, enabled and with its 3D. Subject: the player's server id; numbers: 1.
+    kPlayerShown = 47,
+    //! The armour a player wears, as kNpcWorn. Subject: the player's server id.
+    kPlayerWorn = 48,
+    //! Which of the pieces a player wears its body shows, as kNpcDressed. Subject: the player's server id.
+    kPlayerDressed = 49,
+    //! What a player has in its hands. Subject: server id; numbers: right item mod and base, left item mod and base, 1 when drawn, 1 when the right one is a weapon, 1 when a hand shows it (a bow hangs in the left one).
+    kPlayerHeld = 50,
+    //! A player's race and sex. Subject: server id; numbers: race mod and base, 1 for a woman.
+    kPlayerLook = 51,
+    //! Whether a player is down, bleeding out or dead. Subject: server id; numbers: 1 when down.
+    kPlayerDown = 52,
+    //! An NPC's race and the size its body is drawn at. Subject: server id; numbers: race mod and base, the size in kScaleParts.
+    kNpcLook = 53,
+    //! An NPC one game shows and never shared, told once by that game alone. Subject: its form id there; numbers: its base's mod and base (all ones for one made at run time).
+    kNpcUnshared = 54,
+    //! A game that drew no frame for a while, out of a loading screen, told by that game alone. Subject 0; numbers: the milliseconds.
+    kStoodStill = 55,
+    //! The objectives a party quest shows, for a quest a stage of which was set this session. Subject: the quest's GameId, packed; numbers: how many it shows or has finished, a fingerprint of which and how.
+    kQuestObjectives = 56,
+    //! How a player's drawn weapon sits in a hand, as the hand sees it. Subject: server id; detail: the hand, 0 left, 1 right; numbers: where it is from the hand (x, y, z in kGripUnitParts of a unit), how it is turned in it (a quaternion's w, x, y, z in kScaleParts), the size it is drawn at in kScaleParts.
+    kPlayerGrip = 57,
+    //! A player's health, as its health bar shows it. Subject: server id; numbers: its health and the most it can have, in whole points.
+    kPlayerHealth = 58,
     //! One past the last kind.
     kCount
 };
@@ -154,12 +182,26 @@ constexpr const char* NameOf(const uint16_t aKind) noexcept
     case kSwitchedOff: return "switched-off";
     case kGroundItems: return "ground-items";
     case kNpcDressed: return "npc-dressed";
+    case kNpcWeaponShown: return "npc-weapon-shown";
     case kNpcBody: return "npc-body";
+    case kListed: return "listed";
     case kPuzzlePiece: return "puzzle-piece";
     case kBodyNeck: return "body-neck";
     case kBodyHands: return "body-hands";
     case kBodyHips: return "body-hips";
     case kBodyFeet: return "body-feet";
+    case kPlayerShown: return "player-shown";
+    case kPlayerWorn: return "player-worn";
+    case kPlayerDressed: return "player-dressed";
+    case kPlayerHeld: return "player-held";
+    case kPlayerLook: return "player-look";
+    case kPlayerDown: return "player-down";
+    case kNpcLook: return "npc-look";
+    case kNpcUnshared: return "npc-unshared";
+    case kStoodStill: return "stood-still";
+    case kQuestObjectives: return "quest-objectives";
+    case kPlayerGrip: return "player-grip";
+    case kPlayerHealth: return "player-health";
     default: return "unknown";
     }
 }
@@ -239,7 +281,11 @@ constexpr size_t kBodyLegsDrivenAt = 3;
 constexpr size_t kBodyOverHipsAt = 4;
 //! Where a body point's numbers hold how it moves, in game units a second along x, y and z.
 constexpr size_t kBodyVelocityAt = 5;
-//! Where the numbers of what an NPC wears begin to name its pieces.
+//! How many parts a size or a turn of 1 is told in (kNpcLook, kPlayerGrip).
+constexpr int64_t kScaleParts = 1000;
+//! How many parts of a game unit a weapon's place in the hand is told in (kPlayerGrip).
+constexpr int64_t kGripUnitParts = 10;
+//! Where the numbers of what an NPC or a player wears begin to name its pieces.
 constexpr size_t kWornPiecesAt = 2;
 
 //! The low bits of a body point's detail that hold its joint; the mark is above them.
@@ -310,14 +356,41 @@ constexpr uint64_t PackGameId(const uint32_t aModId, const uint32_t aBaseId) noe
     return static_cast<uint64_t>(aModId) << 32 | aBaseId;
 }
 
+//! The most things of one list a game sends.
+constexpr size_t kMostListed = 400;
+//! The most lists a game sends in one report.
+constexpr size_t kMostListsPerReport = 16;
+
 /**
- * Tell whether a kind compares a copy of an NPC with its owner's game, record against record at one mark.
+ * Tell whether a kind carries a fingerprint of a list the server can ask for in full (kListed).
  *
  * @param aKind The kind.
- * @return True for the NPC kinds every game reports for each NPC it shows.
+ * @return True for what lies in a cell, what is switched off there, and what a container holds.
+ */
+constexpr bool IsFingerprint(const uint16_t aKind) noexcept
+{
+    return aKind == kContainerContents || aKind == kSwitchedOff || aKind == kGroundItems;
+}
+
+/**
+ * Tell whether a kind is told by one game about itself, with nothing to compare: what it says is the problem.
+ *
+ * @param aKind The kind.
+ * @return True for an NPC it never shared, and for a time it stood still.
+ */
+constexpr bool IsToldAlone(const uint16_t aKind) noexcept
+{
+    return aKind == kNpcUnshared || aKind == kStoodStill;
+}
+
+/**
+ * Tell whether a kind compares a copy of an NPC or a player with its owner's game, record against record at one mark.
+ *
+ * @param aKind The kind.
+ * @return True for the kinds every game reports for each NPC and each player it shows.
  */
 constexpr bool IsCopyAgainstOwner(const uint16_t aKind) noexcept
 {
-    return aKind == kNpcCell || aKind == kNpcDressed || aKind == kNpcBody || (aKind >= kNpcLegs && aKind <= kNpcHeld);
+    return (aKind >= kPlayerWorn && aKind <= kNpcLook) || aKind == kPlayerGrip || aKind == kPlayerHealth || aKind == kNpcCell || aKind == kNpcDressed || aKind == kNpcBody || aKind == kNpcWeaponShown || (aKind >= kNpcLegs && aKind <= kNpcHeld);
 }
 } // namespace AuditKinds

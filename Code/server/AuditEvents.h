@@ -80,7 +80,7 @@ public:
      * @param acShouldSee The games that should see such an event now, by player id; added to those of the event it joins.
      * @param aOutcome What that game said of it (played, refused, launched); 1 for a kind with no such word.
      * @param acValues What that game measured of it, kept for a kind compared by measure (an impact's point); none by default.
-     * @return False when it was dropped: too many events wait.
+     * @return False when it was dropped: too many events wait, or too many under this key.
      */
     bool Add(const Key& acKey, uint32_t aGame, uint64_t aTick, const std::vector<uint32_t>& acShouldSee, int64_t aOutcome = 1, const std::vector<int64_t>& acValues = {}) noexcept;
 
@@ -121,6 +121,8 @@ public:
 
     //! The most events kept waiting: a game that floods is cut, not the server's memory.
     static constexpr size_t kMostPending = 20000;
+    //! The most events of one key kept waiting: one game repeating an event cannot make each sighting of it slower to match.
+    static constexpr size_t kMostOfOneKey = 64;
     //! How long after a game's word that it will not see an event the event can still come, in milliseconds: a shot flies ten seconds at most (ImpactAudit).
     static constexpr uint64_t kExcusedFor = 15000;
 
@@ -150,6 +152,24 @@ private:
      * @return True when it did, up to kExcusedFor before the event or within its window after.
      */
     bool IsExcused(const Pending& acEvent, uint32_t aGame) const noexcept;
+
+    /**
+     * Find the waiting event a game's sighting belongs to: the first inside the window that this game has not told of yet.
+     *
+     * @param aSameKey The events waiting under the sighting's key.
+     * @param aGame The game, by player id.
+     * @param aTick When it saw it.
+     * @return The event; null when the sighting is a new one.
+     */
+    static Pending* FindToJoin(std::vector<Pending>& aSameKey, uint32_t aGame, uint64_t aTick) noexcept;
+
+    /**
+     * Say what came of an event once its window passed.
+     *
+     * @param acEvent The event.
+     * @return Its outcome, with the games that should have seen it and did not.
+     */
+    Outcome OutcomeOf(const Pending& acEvent) const noexcept;
 
     //! The games that said they will not see an event, by its key.
     std::unordered_map<Key, std::vector<Excused>, KeyHash> m_excused;

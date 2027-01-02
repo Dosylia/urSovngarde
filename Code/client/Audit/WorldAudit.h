@@ -2,6 +2,10 @@
 
 #include <Structs/AuditRecord.h>
 
+#include <optional>
+#include <utility>
+#include <vector>
+
 struct World;
 struct TESObjectREFR;
 struct TESObjectCELL;
@@ -29,7 +33,61 @@ public:
      */
     void Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
 
+    /**
+     * Add the lists the server asked for in full, as their fingerprints differ from another game's.
+     * One of a cell the player is no longer in, or of a container not there, is left out.
+     *
+     * @param acAsks What the server asked: each a kind and what the list is of.
+     * @param aRecords The report's records.
+     */
+    void AddLists(const TiltedPhoques::Vector<AuditRecord>& acAsks, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
+
 private:
+    //! Things by packed GameId and how many, one thing possibly more than once.
+    using Counts = std::vector<std::pair<uint64_t, int64_t>>;
+
+    /** The lists of one cell. */
+    struct CellThings
+    {
+        //! The references the leader's scripts switch for the party that are switched off.
+        Counts SwitchedOff{};
+        //! The items lying there that both games should show.
+        Counts Lying{};
+    };
+
+    /**
+     * Find the cell whose objects are compared: the one the player is in.
+     *
+     * @return The cell; null while it is not loaded, and for a player home the server keeps apart.
+     */
+    const TESObjectCELL* AuditedCell() const noexcept;
+
+    /**
+     * List what is switched off and what lies in a cell.
+     *
+     * @param acCell The cell.
+     * @return Both lists.
+     */
+    CellThings ThingsIn(const TESObjectCELL& acCell) const noexcept;
+
+    /**
+     * List what a container holds beyond its form's own list, without quest items.
+     *
+     * @param apContainer The container.
+     * @return The items; nothing at all when its contents were never made in this game.
+     */
+    std::optional<Counts> ContentsOf(const TESObjectREFR* apContainer) const noexcept;
+
+    /**
+     * Find a list the server asks for in full.
+     *
+     * @param acCell The cell the player is in.
+     * @param aKind The kind.
+     * @param aSubject What the list is of.
+     * @return The list; nothing when it is not of this cell.
+     */
+    std::optional<Counts> ListOf(const TESObjectCELL& acCell, uint16_t aKind, uint64_t aSubject) const noexcept;
+
     /**
      * Add the doors and containers of the cell the player is in, and what is switched off and lying there.
      *

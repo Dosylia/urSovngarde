@@ -1,6 +1,7 @@
 #include "AuditRules.h"
 
 #include <AuditKinds.h>
+#include <PlayerCopyHealth.h>
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,10 @@ namespace AuditRules
 {
 namespace
 {
+//! Where a weapon's numbers (AuditKinds::kPlayerGrip) hold its turn, and after it its size.
+constexpr size_t cGripTurnAt = 3;
+constexpr size_t cGripSizeAt = 7;
+
 /**
  * Hold a coordinate a game reported within kFarthestImpactUnits, so a broken report cannot overflow what is worked out from it.
  *
@@ -200,8 +205,16 @@ size_t FewestNumbersOf(const uint16_t aKind) noexcept
     case AuditKinds::kNpcCell: return 4;
     case AuditKinds::kNpcBody: return 3;
     case AuditKinds::kNpcHeld: return 5;
+    case AuditKinds::kPlayerHeld: return 7;
+    case AuditKinds::kPlayerGrip: return 8;
+    case AuditKinds::kPlayerLook:
+    case AuditKinds::kNpcLook: return 3;
+    case AuditKinds::kPlayerWorn:
+    case AuditKinds::kPlayerDressed:
+    case AuditKinds::kPlayerHealth:
     case AuditKinds::kNpcWorn:
     case AuditKinds::kNpcDressed:
+    case AuditKinds::kNpcWeaponShown:
     case AuditKinds::kNpcLegs: return 2;
     default: return 1;
     }
@@ -218,10 +231,137 @@ uint64_t GameIdAt(const std::vector<int64_t>& acNumbers, const size_t aIndex) no
 {
     return static_cast<uint64_t>(static_cast<uint32_t>(acNumbers[aIndex])) << 32 | static_cast<uint32_t>(acNumbers[aIndex + 1]);
 }
+
+/**
+ * Judge what an NPC holds: its hands and sheath alike, and with a weapon in the hand, the same one.
+ * Which weapon is put away is judged by what the body shows (AuditKinds::kNpcWeaponShown): a copy can have none equipped until it draws.
+ *
+ * @param acOwner The owner's game's numbers (AuditKinds::kNpcHeld).
+ * @param acCopy The other game's.
+ * @return The verdict.
+ */
+Verdict JudgeHeld(const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept
+{
+    constexpr size_t cInHandAt = 2;
+    constexpr size_t cEnd = 5;
+    const bool cSameHands = std::equal(acOwner.begin() + cInHandAt, acOwner.begin() + cEnd, acCopy.begin() + cInHandAt);
+    const bool cSameWeapon = GameIdAt(acOwner, 0) == GameIdAt(acCopy, 0);
+    return cSameHands && (cSameWeapon || acOwner[cInHandAt] == 0) ? Verdict::kAgrees : Verdict::kDiffers;
+}
+
+/**
+ * Judge what a player's copy holds: the same item in each hand, drawn or not alike, and a weapon drawn really in its hand.
+ * What the player's own hand node shows is not asked: a headset's own body holds its weapon elsewhere.
+ *
+ * @param acOwner The player's own game's numbers (AuditKinds::kPlayerHeld).
+ * @param acCopy The other game's.
+ * @return The verdict.
+ */
+Verdict JudgePlayerHeld(const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept
+{
+    constexpr size_t cDrawnAt = 4;
+    constexpr size_t cIsWeaponAt = 5;
+    constexpr size_t cHandShowsAt = 6;
+    const bool cSame = std::equal(acOwner.begin(), acOwner.begin() + cDrawnAt + 1, acCopy.begin());
+    const bool cShouldShow = acOwner[cDrawnAt] != 0 && acOwner[cIsWeaponAt] != 0;
+    return cSame && (!cShouldShow || acCopy[cHandShowsAt] != 0) ? Verdict::kAgrees : Verdict::kDiffers;
+}
+
+/**
+ * Work out a player's health as a share of the most it can have, as its health bar shows it.
+ * A copy is kept from going lower than its least health, so less than that counts as that in every game.
+ *
+ * @param acNumbers The record's numbers (AuditKinds::kPlayerHealth).
+ * @return The share in hundredths, at most 100; none when the most is not above 0.
+ */
+std::optional<int64_t> HealthShare(const std::vector<int64_t>& acNumbers) noexcept
+{
+    if (acNumbers[1] <= 0)
+        return std::nullopt;
+    const auto cMost = static_cast<float>(acNumbers[1]);
+    const float cHealth = std::max(static_cast<float>(acNumbers[0]), PlayerCopyHealth::LeastAtStart(cMost));
+    return std::min<int64_t>(std::llround(100.f * cHealth / cMost), 100);
+}
+
+/**
+ * Judge the health of a player's copy: the same share of its bar, but for a little.
+ *
+ * @param acOwner The player's own game's numbers (AuditKinds::kPlayerHealth).
+ * @param acCopy The other game's.
+ * @return The verdict; none when a game gives no most.
+ */
+std::optional<Verdict> JudgePlayerHealth(const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept
+{
+    const auto cOwner = HealthShare(acOwner);
+    const auto cCopy = HealthShare(acCopy);
+    if (!cOwner || !cCopy)
+        return std::nullopt;
+    return std::abs(*cOwner - *cCopy) <= kPlayerHealthApart ? Verdict::kAgrees : Verdict::kDiffers;
+}
+
+/**
+ * Judge how a copy of an NPC looks: the same race, and a body of the same size but for a little.
+ *
+ * @param acOwner The owner's game's numbers (AuditKinds::kNpcLook).
+ * @param acCopy The other game's.
+ * @return The verdict.
+ */
+Verdict JudgeNpcLook(const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept
+{
+    constexpr size_t cSizeAt = 2;
+    return GameIdAt(acOwner, 0) == GameIdAt(acCopy, 0) && std::abs(acOwner[cSizeAt] - acCopy[cSizeAt]) <= kSizeApart ? Verdict::kAgrees : Verdict::kDiffers;
+}
+
+/**
+ * Judge how a weapon sits in the hand of a player's copy: where its player's own hand has it, turned alike and of the same size.
+ *
+ * @param acOwner The player's own game's numbers (AuditKinds::kPlayerGrip).
+ * @param acCopy The other game's.
+ * @return The verdict; none when a turn is missing.
+ */
+std::optional<Verdict> JudgeGrip(const std::vector<int64_t>& acOwner, const std::vector<int64_t>& acCopy) noexcept
+{
+    const std::optional<int64_t> cDegrees = GripDegreesBetween(acOwner, acCopy);
+    if (!cDegrees)
+        return std::nullopt;
+    const bool cInPlace = UnitsBetween(acOwner, acCopy).value_or(0) <= kGripApart;
+    const bool cSameSize = std::abs(acOwner[cGripSizeAt] - acCopy[cGripSizeAt]) <= kGripSizeApart;
+    return cInPlace && cSameSize && *cDegrees <= kGripTurnedDegrees ? Verdict::kAgrees : Verdict::kDiffers;
+}
 } // namespace
 
 /**
- * Judge a copy of an NPC against its owner's game, for a kind every game reports for each NPC it shows (AuditKinds::IsCopyAgainstOwner).
+ * Measure how far a weapon is turned in one game's hand from how it is turned in another's.
+ *
+ * @param acOne One game's numbers (AuditKinds::kPlayerGrip).
+ * @param acOther The other's.
+ * @return The degrees between them; none when either has too few numbers or no turn.
+ */
+std::optional<int64_t> GripDegreesBetween(const std::vector<int64_t>& acOne, const std::vector<int64_t>& acOther) noexcept
+{
+    if (acOne.size() <= cGripSizeAt || acOther.size() <= cGripSizeAt)
+        return std::nullopt;
+    double dot = 0.0;
+    double oneSquared = 0.0;
+    double otherSquared = 0.0;
+    for (size_t i = cGripTurnAt; i < cGripSizeAt; ++i)
+    {
+        const auto cOne = static_cast<double>(acOne[i]);
+        const auto cOther = static_cast<double>(acOther[i]);
+        dot += cOne * cOther;
+        oneSquared += cOne * cOne;
+        otherSquared += cOther * cOther;
+    }
+    if (oneSquared == 0.0 || otherSquared == 0.0)
+        return std::nullopt;
+    // A quaternion and its opposite are the same turn.
+    const double cHalfCosine = std::min(std::abs(dot) / std::sqrt(oneSquared * otherSquared), 1.0);
+    constexpr double cDegreesPerRadian = 57.29577951308232;
+    return std::llround(2.0 * std::acos(cHalfCosine) * cDegreesPerRadian);
+}
+
+/**
+ * Judge a copy of an NPC or a player against its owner's game, for a kind every game reports for each one it shows (AuditKinds::IsCopyAgainstOwner).
  *
  * @param aKind The kind.
  * @param acOwner The owner's game's numbers.
@@ -240,12 +380,77 @@ std::optional<Verdict> JudgeCopyState(const uint16_t aKind, const std::vector<in
     case AuditKinds::kNpcKnock: return (acOwner[0] != 0) == (acCopy[0] != 0) ? Verdict::kAgrees : Verdict::kDiffers;
     // A fingerprint alone could match two different sets by chance; the count goes with it.
     case AuditKinds::kNpcWorn:
-    case AuditKinds::kNpcDressed: return JudgeSame(acOwner, acCopy, 2);
+    case AuditKinds::kNpcDressed:
+    case AuditKinds::kPlayerWorn:
+    case AuditKinds::kPlayerDressed:
+    case AuditKinds::kNpcWeaponShown: return JudgeSame(acOwner, acCopy, 2);
+    case AuditKinds::kPlayerLook: return JudgeSame(acOwner, acCopy, 3);
+    case AuditKinds::kPlayerDown: return JudgeSame(acOwner, acCopy, 1);
+    case AuditKinds::kPlayerHealth: return JudgePlayerHealth(acOwner, acCopy);
+    case AuditKinds::kPlayerHeld: return JudgePlayerHeld(acOwner, acCopy);
+    case AuditKinds::kNpcLook: return JudgeNpcLook(acOwner, acCopy);
+    case AuditKinds::kPlayerGrip: return JudgeGrip(acOwner, acCopy);
     case AuditKinds::kNpcMount: return JudgeSame(acOwner, acCopy, 1);
-    case AuditKinds::kNpcHeld: return JudgeSame(acOwner, acCopy, 5);
+    case AuditKinds::kNpcHeld: return JudgeHeld(acOwner, acCopy);
     case AuditKinds::kNpcBody: return UnitsBetween(acOwner, acCopy).value_or(0) <= kBodyLiesUnits ? Verdict::kAgrees : Verdict::kDiffers;
     default: return std::nullopt;
     }
+}
+
+/**
+ * List the plugins a record names something of: what someone holds, shows or wears, or a race.
+ * A game without such a plugin has nothing to show for it, whatever its copy does.
+ *
+ * @param aKind The kind.
+ * @param acNumbers The record's numbers.
+ * @return The server's ids of the plugins; none for a kind that names no form, and never the game's master nor the mark of a form made at run time.
+ */
+std::vector<uint32_t> PluginsNamed(const uint16_t aKind, const std::vector<int64_t>& acNumbers) noexcept
+{
+    std::vector<uint32_t> plugins;
+    const auto cAdd = [&plugins](const int64_t aPlugin)
+    {
+        // 0 stands for nothing held or worn, and for the game's master, which every game has.
+        if (aPlugin != 0 && static_cast<uint32_t>(aPlugin) != AuditKinds::kMadeAtRunTime)
+            plugins.push_back(static_cast<uint32_t>(aPlugin));
+    };
+    switch (aKind)
+    {
+    case AuditKinds::kPlayerHeld:
+        if (acNumbers.size() > 2)
+            cAdd(acNumbers[2]);
+        [[fallthrough]];
+    case AuditKinds::kNpcHeld:
+    case AuditKinds::kNpcWeaponShown:
+    case AuditKinds::kNpcLook:
+    case AuditKinds::kPlayerLook:
+        if (!acNumbers.empty())
+            cAdd(acNumbers[0]);
+        break;
+    case AuditKinds::kNpcWorn:
+    case AuditKinds::kPlayerWorn:
+        // Each piece is a packed GameId, its plugin in the upper half.
+        for (size_t i = AuditKinds::kWornPiecesAt; i < acNumbers.size(); ++i)
+            cAdd(static_cast<int64_t>(static_cast<uint64_t>(acNumbers[i]) >> 32));
+        break;
+    default: break;
+    }
+    return plugins;
+}
+
+/**
+ * Tell whether the clothes a copy shows (AuditKinds::kNpcDressed) are to be judged against its owner's.
+ * A copy in other clothes shows others too, which is a difference in what it wears; one that wears something and shows nothing is naked whatever it wears.
+ *
+ * @param acOwnerWorn What the NPC wears in its owner's game (AuditKinds::kNpcWorn).
+ * @param acCopyWorn What the copy wears.
+ * @param acCopyShown What the copy's body shows (AuditKinds::kNpcDressed).
+ * @return True when they are.
+ */
+bool IsDressJudged(const std::vector<int64_t>& acOwnerWorn, const std::vector<int64_t>& acCopyWorn, const std::vector<int64_t>& acCopyShown) noexcept
+{
+    const bool cNaked = !acCopyWorn.empty() && acCopyWorn[0] != 0 && !acCopyShown.empty() && acCopyShown[0] == 0;
+    return cNaked || JudgeCopyState(AuditKinds::kNpcWorn, acOwnerWorn, acCopyWorn) == Verdict::kAgrees;
 }
 
 /**
@@ -293,10 +498,10 @@ bool IsAheadInWar(const int64_t aMemberFlags, const int64_t aLeaderFlags) noexce
 }
 
 /**
- * Tell whether a kind is compared only where both games show it: the doors, containers and puzzles of a cell both players are in, the war once both games run it.
+ * Tell whether a kind is compared only where both games show it: the doors, containers and puzzles of a cell both players are in, the war once both games run it, a quest's objectives once both set a stage of it.
  *
  * @param aKind The kind.
- * @return True for the world's kinds.
+ * @return True for the world's kinds and a quest's objectives.
  */
 bool IsComparedWhereBothShow(const uint16_t aKind) noexcept
 {
@@ -309,6 +514,7 @@ bool IsComparedWhereBothShow(const uint16_t aKind) noexcept
     case AuditKinds::kWarObjective:
     case AuditKinds::kSwitchedOff:
     case AuditKinds::kPuzzlePiece:
+    case AuditKinds::kQuestObjectives:
     case AuditKinds::kGroundItems: return true;
     default: return false;
     }

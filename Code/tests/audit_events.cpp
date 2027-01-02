@@ -54,12 +54,48 @@ TEST_CASE("past its cap the matcher drops events and says so", "[audit]")
     REQUIRE(matcher.Waiting() == 0);
 }
 
+TEST_CASE("one event repeated past its own cap is dropped, and other events still go in", "[audit]")
+{
+    AuditEvents::Matcher matcher;
+    for (size_t i = 0; i < AuditEvents::Matcher::kMostOfOneKey; ++i)
+        REQUIRE(matcher.Add(kProbe, 1, 10000 + i, kBoth));
+    REQUIRE_FALSE(matcher.Add(kProbe, 1, 10999, kBoth));
+    REQUIRE(matcher.Add(AuditEvents::Key{AuditKinds::kProbe, 8, 1}, 1, 10999, kBoth));
+    // The other game's sightings still join those waiting.
+    REQUIRE(matcher.Add(kProbe, 2, 10500, kBoth));
+    REQUIRE(matcher.TakeDue(20000).size() == AuditEvents::Matcher::kMostOfOneKey + 1);
+    REQUIRE(matcher.Waiting() == 0);
+}
+
+TEST_CASE("only the events whose window passed are taken, and the rest of their key waits on", "[audit]")
+{
+    AuditEvents::Matcher matcher;
+    matcher.Add(kProbe, 1, 10000, kBoth);
+    matcher.Add(kProbe, 1, 12000, kBoth);
+    REQUIRE(matcher.TakeDue(13001).size() == 1);
+    REQUIRE(matcher.Waiting() == 1);
+    REQUIRE(matcher.TakeDue(15001).size() == 1);
+    REQUIRE(matcher.Waiting() == 0);
+}
+
 TEST_CASE("a game that left is no longer expected to see anything", "[audit]")
 {
     AuditEvents::Matcher matcher;
     matcher.Add(kProbe, 1, 10000, kBoth);
     matcher.ForgetGame(2);
     const auto cDue = matcher.TakeDue(14000);
+    REQUIRE(cDue.size() == 1);
+    REQUIRE(cDue[0].MissedBy.empty());
+}
+
+TEST_CASE("a line spoken a quarter of a minute later in the other game was late, not missed", "[audit]")
+{
+    AuditEvents::Matcher matcher;
+    const AuditEvents::Key cLine{AuditKinds::kLine, 7, 1};
+    matcher.Add(cLine, 1, 100000, kBoth);
+    REQUIRE(matcher.TakeDue(114000).empty());
+    matcher.Add(cLine, 2, 115000, kBoth);
+    const auto cDue = matcher.TakeDue(140000);
     REQUIRE(cDue.size() == 1);
     REQUIRE(cDue[0].MissedBy.empty());
 }

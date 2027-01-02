@@ -10,6 +10,7 @@ struct TESActorBaseData : BaseFormComponent
 {
     enum BaseFlags
     {
+        IS_FEMALE = 1 << 0,
         IS_ESSENTIAL = 1 << 1,
         IS_UNIQUE = 1 << 5,
     };
@@ -41,6 +42,7 @@ struct TESActorBaseData : BaseFormComponent
     };
     static_assert(sizeof(FactionRank) == 0x10);
 
+    bool IsFemale() const noexcept { return actorBaseFlags & BaseFlags::IS_FEMALE; }
     bool IsEssential() const noexcept { return actorBaseFlags & BaseFlags::IS_ESSENTIAL; }
     bool IsUnique() const noexcept { return actorBaseFlags & BaseFlags::IS_UNIQUE; }
     void SetEssential(bool aSet) noexcept

@@ -83,10 +83,40 @@ TEST_CASE("a hit another game saw counts as decided when the deciding game saw t
     REQUIRE(cSecond[0].DecidedBy == 2);
 }
 
+TEST_CASE("the hits of a game that left, and those it was to decide, are forgotten", "[audit]")
+{
+    AuditHits::Witness witness;
+    witness.Add(0x2A, 0x1D, 1, 10000, 2);
+    witness.Add(0x2A, 0x1D, 2, 10000, 1);
+    witness.Add(0x2A, 0x1D, 1, 10000, 3);
+    witness.ForgetGame(2);
+    const auto cDue = witness.TakeDue(20000);
+    REQUIRE(cDue.size() == 1);
+    REQUIRE(cDue[0].DecidedBy == 3);
+}
+
 TEST_CASE("hits between players, and the deciding game's own sightings, are not judged", "[audit]")
 {
     AuditHits::Witness witness;
     witness.Add(0x2A, 0x2B, 1, 10000, 0);
     witness.Add(0x2A, 0x1D, 2, 10000, 2);
     REQUIRE(witness.TakeDue(30000).empty());
+}
+
+TEST_CASE("a hit is not called missed when the sighting that would settle it may have been dropped", "[audit]")
+{
+    AuditHits::Witness witness;
+    REQUIRE(witness.Add(0x1D, 0x2A, 1, 100000, 2));
+    while (witness.Add(0x1E, 0x2A, 1, 100000, 0))
+        ;
+    // The deciding game's own word finds no room.
+    REQUIRE_FALSE(witness.Add(0x1D, 0x2A, 2, 100100, 2));
+    REQUIRE(witness.TakeDue(100000 + AuditHits::kJudgeAfterMs).empty());
+
+    // A hit seen well after the list was full is judged as ever.
+    const uint64_t cLater = 100100 + 10 * AuditHits::kSameHitMs;
+    witness.TakeDue(cLater);
+    REQUIRE(witness.Add(0x1D, 0x2A, 1, cLater, 2));
+    const auto cDue = witness.TakeDue(cLater + AuditHits::kJudgeAfterMs);
+    REQUIRE(cDue.size() == 1);
 }

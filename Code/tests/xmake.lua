@@ -26,6 +26,8 @@ target("TPTests")
     add_files("../server/AuditLedger.cpp")
     add_files("../server/AuditEvents.cpp")
     add_files("../server/AuditRules.cpp")
+    add_files("../server/AuditAsks.cpp")
+    add_files("../server/AuditLists.cpp")
     add_files("../server/AuditHits.cpp")
     -- The server's trade rules.
     add_files("../server/TradeBook.cpp")

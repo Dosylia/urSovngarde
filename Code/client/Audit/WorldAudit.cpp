@@ -34,6 +34,20 @@ bool IsMoving(const TESObjectREFR::OpenState aState) noexcept
 }
 
 /**
+ * Add up how many there are of each thing.
+ *
+ * @param acCounts Each thing's packed GameId and how many, a thing possibly more than once.
+ * @return Each thing once, with how many.
+ */
+std::map<uint64_t, int64_t> TotalsOf(const std::vector<std::pair<uint64_t, int64_t>>& acCounts) noexcept
+{
+    std::map<uint64_t, int64_t> totals;
+    for (const auto& [cThing, cCount] : acCounts)
+        totals[cThing] += cCount;
+    return totals;
+}
+
+/**
  * Make a fingerprint of things and how many of each, whatever order and however split they were found in: a stack of five and five single ones are alike.
  *
  * @param acCounts Each thing's packed GameId and how many, a thing possibly more than once.
@@ -41,9 +55,7 @@ bool IsMoving(const TESObjectREFR::OpenState aState) noexcept
  */
 std::pair<int64_t, uint64_t> FingerprintOfCounts(const std::vector<std::pair<uint64_t, int64_t>>& acCounts) noexcept
 {
-    std::map<uint64_t, int64_t> totals;
-    for (const auto& [cThing, cCount] : acCounts)
-        totals[cThing] += cCount;
+    const std::map<uint64_t, int64_t> totals = TotalsOf(acCounts);
     std::vector<uint64_t> thingsAndCounts;
     for (const auto& [cThing, cCount] : totals)
     {
@@ -108,17 +120,80 @@ void WorldAudit::Collect(TiltedPhoques::Vector<AuditRecord>& aRecords) const noe
 }
 
 /**
+ * Find the cell whose objects are compared: the one the player is in.
+ *
+ * @return The cell; null while it is not loaded, and for a player home the server keeps apart.
+ */
+const TESObjectCELL* WorldAudit::AuditedCell() const noexcept
+{
+    const PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    const TESObjectCELL* pCell = pPlayer ? pPlayer->parentCell : nullptr;
+    if (!pCell || !pCell->IsAttached())
+        return nullptr;
+    return m_world.GetServerSettings().SyncPlayerHomes || !IsPlayerHome(pCell) ? pCell : nullptr;
+}
+
+/**
+ * Add the lists the server asked for in full, as their fingerprints differ from another game's.
+ * One of a cell the player is no longer in, or of a container not there, is left out.
+ *
+ * @param acAsks What the server asked: each a kind and what the list is of.
+ * @param aRecords The report's records.
+ */
+void WorldAudit::AddLists(const TiltedPhoques::Vector<AuditRecord>& acAsks, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
+{
+    const TESObjectCELL* pCell = acAsks.empty() || GameScreens::IsLoading() || GameScreens::IsMainMenu() ? nullptr : AuditedCell();
+    if (!pCell)
+        return;
+    for (const AuditRecord& acAsk : acAsks)
+    {
+        const std::optional<Counts> cList = ListOf(*pCell, acAsk.Kind, acAsk.Subject);
+        if (!cList)
+            continue;
+        const auto cTotals = TotalsOf(*cList);
+        // An empty list is an answer too, so one record always says that the list is here, and how many things it has.
+        aRecords.push_back(AuditRecord{AuditKinds::kListed, acAsk.Subject, 0, 0, {acAsk.Kind, static_cast<int64_t>(cTotals.size())}});
+        size_t sent = 0;
+        for (const auto& [cThing, cCount] : cTotals)
+            if (sent++ < AuditKinds::kMostListed)
+                aRecords.push_back(AuditRecord{AuditKinds::kListed, acAsk.Subject, cThing, 0, {acAsk.Kind, cCount}});
+    }
+}
+
+/**
+ * Find a list the server asks for in full.
+ *
+ * @param acCell The cell the player is in.
+ * @param aKind The kind.
+ * @param aSubject What the list is of.
+ * @return The list; nothing when it is not of this cell.
+ */
+std::optional<WorldAudit::Counts> WorldAudit::ListOf(const TESObjectCELL& acCell, const uint16_t aKind, const uint64_t aSubject) const noexcept
+{
+    const ModSystem& cMods = m_world.GetModSystem();
+    if (aKind == AuditKinds::kContainerContents)
+    {
+        const TiltedPhoques::Set<const TESObjectREFR*> cStashes = GetPlayerStashContainers();
+        for (const TESObjectREFR* pContainer : acCell.GetRefsByFormTypes({FormType::Container}))
+            if (PackedGameIdOf(cMods, pContainer->formID) == aSubject && IsAudited(pContainer, cStashes))
+                return ContentsOf(pContainer);
+        return std::nullopt;
+    }
+    if (PackedGameIdOf(cMods, acCell.formID) != aSubject)
+        return std::nullopt;
+    CellThings things = ThingsIn(acCell);
+    return aKind == AuditKinds::kSwitchedOff ? std::move(things.SwitchedOff) : std::move(things.Lying);
+}
+
+/**
  * Add the doors and containers of the cell the player is in, and what is switched off and lying there.
  *
  * @param aRecords The report's records.
  */
 void WorldAudit::AddCellObjects(TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
 {
-    const PlayerCharacter* pPlayer = PlayerCharacter::Get();
-    const TESObjectCELL* pCell = pPlayer ? pPlayer->parentCell : nullptr;
-    if (!pCell || !pCell->IsAttached())
-        return;
-    if (!m_world.GetServerSettings().SyncPlayerHomes && IsPlayerHome(pCell))
+    const TESObjectCELL* pCell = AuditedCell();
+    if (!pCell)
         return;
     const TiltedPhoques::Set<const TESObjectREFR*> cStashes = GetPlayerStashContainers();
     for (TESObjectREFR* pObject : pCell->GetRefsByFormTypes({FormType::Door, FormType::Container}))
@@ -153,9 +228,23 @@ void WorldAudit::AddSwitchedOffAndLying(const TESObjectCELL& acCell, TiltedPhoqu
     if (!m_world.GetModSystem().GetServerModId(acCell.formID, modId, baseId))
         return;
     const uint64_t cCell = AuditKinds::PackGameId(modId, baseId);
+    const CellThings cThings = ThingsIn(acCell);
+    const auto [cSwitchedOffCount, cSwitchedOffPrint] = FingerprintOfCounts(cThings.SwitchedOff);
+    const auto [cLyingKinds, cLyingPrint] = FingerprintOfCounts(cThings.Lying);
+    aRecords.push_back(AuditRecord{AuditKinds::kSwitchedOff, cCell, 0, 0, {cSwitchedOffCount, static_cast<int64_t>(cSwitchedOffPrint)}});
+    aRecords.push_back(AuditRecord{AuditKinds::kGroundItems, cCell, 0, 0, {cLyingKinds, static_cast<int64_t>(cLyingPrint)}});
+}
+
+/**
+ * List what is switched off and what lies in a cell.
+ *
+ * @param acCell The cell.
+ * @return Both lists.
+ */
+WorldAudit::CellThings WorldAudit::ThingsIn(const TESObjectCELL& acCell) const noexcept
+{
     const DroppedItemService& cDrops = m_world.ctx().at<DroppedItemService>();
-    std::vector<std::pair<uint64_t, int64_t>> switchedOff;
-    std::vector<std::pair<uint64_t, int64_t>> lying;
+    CellThings things;
     for (TESObjectREFR* pRef : acCell.GetRefs())
     {
         if (pRef->IsDeleted())
@@ -163,17 +252,14 @@ void WorldAudit::AddSwitchedOffAndLying(const TESObjectCELL& acCell, TiltedPhoqu
         if (pRef->IsDisabled())
         {
             if (IsSharedSwitchKind(pRef))
-                switchedOff.emplace_back(PackedGameIdOf(m_world.GetModSystem(), pRef->formID), 1);
+                things.SwitchedOff.emplace_back(PackedGameIdOf(m_world.GetModSystem(), pRef->formID), 1);
             continue;
         }
         // A dropped item is a reference of this game only: it is known by what it is, not by its id.
         if (IsItem(pRef) && IsSharedLyingItem(pRef, cDrops))
-            lying.emplace_back(PackedGameIdOf(m_world.GetModSystem(), pRef->baseForm->formID), CountOf(pRef));
+            things.Lying.emplace_back(PackedGameIdOf(m_world.GetModSystem(), pRef->baseForm->formID), CountOf(pRef));
     }
-    const auto [cSwitchedOffCount, cSwitchedOffPrint] = FingerprintOfCounts(switchedOff);
-    const auto [cLyingKinds, cLyingPrint] = FingerprintOfCounts(lying);
-    aRecords.push_back(AuditRecord{AuditKinds::kSwitchedOff, cCell, 0, 0, {cSwitchedOffCount, static_cast<int64_t>(cSwitchedOffPrint)}});
-    aRecords.push_back(AuditRecord{AuditKinds::kGroundItems, cCell, 0, 0, {cLyingKinds, static_cast<int64_t>(cLyingPrint)}});
+    return things;
 }
 
 /**
@@ -231,19 +317,33 @@ void WorldAudit::AddLock(const TESObjectREFR* apObject, const uint64_t aObject, 
  */
 void WorldAudit::AddContents(const TESObjectREFR* apContainer, const uint64_t aObject, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept
 {
+    const std::optional<Counts> cItems = ContentsOf(apContainer);
+    if (!cItems)
+        return;
+    const auto [cKinds, cFingerprint] = FingerprintOfCounts(*cItems);
+    aRecords.push_back(AuditRecord{AuditKinds::kContainerContents, aObject, 0, 0, {cKinds, static_cast<int64_t>(cFingerprint)}});
+}
+
+/**
+ * List what a container holds beyond its form's own list, without quest items.
+ *
+ * @param apContainer The container.
+ * @return The items; nothing at all when its contents were never made in this game.
+ */
+std::optional<WorldAudit::Counts> WorldAudit::ContentsOf(const TESObjectREFR* apContainer) const noexcept
+{
     // A container nobody opened in this game has no contents made yet: it is not compared there.
     const ExtraContainerChanges::Data* pChanges = apContainer->GetContainerChanges();
     if (!pChanges || !pChanges->entries)
-        return;
-    std::vector<std::pair<uint64_t, int64_t>> items;
+        return std::nullopt;
+    Counts items;
     for (ExtraContainerChanges::Entry* pEntry : *pChanges->entries)
     {
         if (!pEntry || !pEntry->form || pEntry->count == 0 || pEntry->IsQuestObject())
             continue;
         items.emplace_back(PackedGameIdOf(m_world.GetModSystem(), pEntry->form->formID), pEntry->count);
     }
-    const auto [cKinds, cFingerprint] = FingerprintOfCounts(items);
-    aRecords.push_back(AuditRecord{AuditKinds::kContainerContents, aObject, 0, 0, {cKinds, static_cast<int64_t>(cFingerprint)}});
+    return items;
 }
 
 /**

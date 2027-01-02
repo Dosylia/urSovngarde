@@ -87,6 +87,14 @@ private:
     void AddQuest(TESQuest* apQuest, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
 
     /**
+     * Add the objectives a party quest shows or has finished, in the journal's terms: which, and how each stands.
+     *
+     * @param apQuest The quest.
+     * @param aRecords The report's records.
+     */
+    void AddObjectives(TESQuest* apQuest, TiltedPhoques::Vector<AuditRecord>& aRecords) const noexcept;
+
+    /**
      * Add each scene of a running party quest that plays here, with its phase.
      *
      * @param apQuest The quest.
