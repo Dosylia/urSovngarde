@@ -40,4 +40,14 @@ bool IsSamePlace(const NotifyPlayerWhereabouts::Entry& acA, const NotifyPlayerWh
  * @return True when the entry's cell or worldspace differs.
  */
 bool IsElsewhere(const NotifyPlayerWhereabouts::Entry& acEntry, const GameId& acCell, const GameId& acWorldSpace) noexcept;
+
+/**
+ * Check if the host only walked over an outdoor cell border, so a bot near them has nowhere to go: no player jumps when another crosses one.
+ *
+ * @param acHostWorldSpace The worldspace the host is in now, empty indoors.
+ * @param acWorldSpace The bot's worldspace, empty indoors.
+ * @param aDistance How far apart the two stand.
+ * @return True when both are outdoors in the same worldspace and near each other.
+ */
+bool IsStillBeside(const GameId& acHostWorldSpace, const GameId& acWorldSpace, float aDistance) noexcept;
 } // namespace HostWhereabouts

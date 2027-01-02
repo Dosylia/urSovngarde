@@ -1,0 +1,48 @@
+# Another player who takes a bow while a sword is drawn is seen with the bow in hand, not on the back, and the other way round.
+#
+#   python Tools\VR\live-check.py live-copy-swaps-to-bow
+#   python Tools\VR\live-check.py --expect-fail live-copy-swaps-to-bow     on a build without the fix: must be RED
+#
+# The game hangs a weapon equipped on a drawn copy where it is put away, and only its equip animation, which a copy never plays, moves it to the hand.
+# The bot keeps telling what its own game shows (audit keep), so the server names a copy whose hand shows nothing.
+# The log is marked before each swap: the server names it within seconds, and the copy may put itself right later.
+# A run counts only when (REQUIRE) the copy had its sword out before, and its bow by the game's own list after.
+log live copy swaps to bow
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 3
+stay
+infront 60
+additem 12EB7 1
+additem 3B562 1
+equip 12EB7
+draw on
+wait 4
+log REQUIRE copy righthand 12EB7
+log REQUIRE copy weapon drawn
+
+log -- a bow, with the sword drawn
+log DO logmark
+audit keep player-held me form:3B562 0 0 1 1 1
+equip 3B562 bow
+wait 5
+log REQUIRE copy righthand 3B562
+wait 12
+log CHECK copy weapon drawn
+log CHECK server absent Audit: differs kind=player-held
+log SHOT bow of copy
+
+log -- and the sword again
+log DO logmark
+audit keep player-held me form:12EB7 0 0 1 1 0
+equip 12EB7
+wait 5
+log REQUIRE copy righthand 12EB7
+wait 12
+log CHECK server absent Audit: differs kind=player-held
+log SHOT sword of copy
+log CHECK game alive
+wait 2
+log done
+stop

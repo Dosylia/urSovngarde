@@ -28,6 +28,10 @@ log REQUIRE ref 1C1B4 near player 6000
 log -- the bot leaves, and the scene begins without it
 disconnect
 wait 3
+# A scene plays only while its quest runs (DA04, Discerning the Transmundane).
+log DO papyrus Quest Start 2D512
+wait 3
+log REQUIRE papyrus Quest IsRunning 2D512 is true
 log DO papyrus Scene Start 2726E
 wait 9
 log DO papyrus Actor EnableAI 1C1B4 b:false

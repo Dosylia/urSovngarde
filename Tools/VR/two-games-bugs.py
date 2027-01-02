@@ -25,6 +25,7 @@ import urllib.error
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import play  # noqa: E402
+from audit_lines import audit_found, audit_text  # noqa: E402
 from pcfolders import client_dir, fus_root  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -1216,7 +1217,7 @@ def t_audit(r, n):
         g.set_ai(True)
 
 
-NPC_KINDS = ('npc-legs', 'npc-posture', 'npc-mount', 'npc-knock', 'npc-worn', 'npc-held', 'npc-dressed')
+NPC_KINDS = ('npc-legs', 'npc-posture', 'npc-mount', 'npc-knock', 'npc-worn', 'npc-held', 'npc-weapon-shown', 'npc-dressed')
 
 
 def t_audit_npcs(r, n):
@@ -1706,6 +1707,56 @@ def t_audit_bodies(r, n):
     n.append('INFO: %d joint difference line(s) without a plant' % len(problems))
     for line in problems[:10]:
         n.append('   ' + line)
+
+
+# Steel for the first player and iron for the second, so a copy in the other's clothes would show.
+PLAYER_OUTFITS = (('13952', '13951', '13954', '13955'), ('12E49', '12E4B', '12E46', '12E4D'))
+PLAYER_WEAPONS = (('0x13989', '0x1397E'), ('0x12EB7', '0x1397E'))
+PLAYER_KINDS = ('player-shown', 'player-down', 'player-look', 'player-worn', 'player-dressed', 'player-held', 'player-grip', 'player-health')
+
+
+def arm_player(game, clothes, hands):
+    """Dress this game's player in those clothes, put a weapon in its right hand and one in its left, and have it draw."""
+    for item in ['0x' + piece for piece in clothes] + list(hands):
+        game.papyrus('ObjectReference', 'AddItem', '0x14', [{'form': item}, 1, True])
+    for piece in clothes:
+        game.papyrus('Actor', 'EquipItem', '0x14', [{'form': '0x' + piece}, False, True])
+    # EquipItemEx takes the hand: 1 right, 2 left.
+    for item, hand in zip(hands, (1, 2)):
+        game.papyrus('Actor', 'EquipItemEx', '0x14', [{'form': item}, hand, False, True])
+    game.papyrus('Actor', 'DrawWeapon', '0x14')
+
+
+def t_audit_players(r, n):
+    """2027-01-02, the sync audit's players: whether each game shows the other player, in its clothes, with its weapons in its hands, of its race, and up.
+    Both players put on armour and draw a weapon in each hand, and then put them away; over two minutes the server must compare every kind and name no difference.
+    Then the second game hides its copy of the first player: it must be named as not seen there.
+    The note says PASS or FAIL for each."""
+    for g in (r.a, r.b):
+        g.tough()
+    r.both_at(gap=200)
+    for g, clothes, hands in zip((r.a, r.b), PLAYER_OUTFITS, PLAYER_WEAPONS):
+        arm_player(g, clothes, hands)
+    time.sleep(12)
+    _, before = server_log_from(0)
+    log, offset = wait_for_server(before, [minute_pattern(kind) for kind in PLAYER_KINDS], 70)
+    for g in (r.a, r.b):
+        g.papyrus('Actor', 'SheatheWeapon', '0x14')
+    later, offset = wait_for_server(offset, [minute_pattern(kind) for kind in PLAYER_KINDS], 70)
+    minutes, problems = world_lines(log + later, PLAYER_KINDS)
+    compared = {re.search(r'kind=([\w-]+)', line).group(1) for line in minutes if re.search(r' agreed=[1-9]', line)}
+    n.append('%s: every kind was compared and agreed (%s)' % ('PASS' if compared == set(PLAYER_KINDS) else 'FAIL', ', '.join(sorted(compared)) or 'none'))
+    n.append('%s: nothing differed while nothing was planted (%d)' % ('FAIL' if problems else 'PASS', len(problems)))
+    for line in problems + minutes:
+        n.append('   ' + line)
+    copies = r.b.copies()
+    if not copies:
+        n.append('NOT RUN: the second game has no copy of the first player to hide')
+        return
+    r.b.papyrus('ObjectReference', 'Disable', copies[0]['form'], [False])
+    log, _ = wait_for_server(offset, [r'Audit: differs kind=player-shown .*should be seen there and is not'], 25)
+    n.append('%s: the player hidden in the second game was named as not seen there' % ('PASS' if 'differs kind=player-shown' in log else 'FAIL'))
+    r.b.papyrus('ObjectReference', 'Enable', copies[0]['form'], [False])
 
 
 PELVIS = 'NPC Pelvis [Pelv]'
@@ -2476,7 +2527,7 @@ def rejoin_walk_steps(r, n, form):
         verdict = 'PASS' if copy_swing <= 8 else 'FAIL'
     n.append('%s: offline the second game ran the NPC (feet swinging %.0f units); 6 s after the reconnect (connected %s) its copy %s\'s feet swing %s units, told a speed of %.0f; its owner\'s stands %s' % (
         verdict, walking, r.b.connected(), copy, ', then '.join('?' if s is None else str(round(s)) for s in swings), graph_speed(r.b, copy), owner_stands))
-    for line in r.b.lines_since(0, 'LostStride: .*%s|Takeover: .*%s' % (copy[-8:].lstrip('0x').upper(), copy[-8:].lstrip('0x').upper()))[-4:]:
+    for line in r.b.lines_since(0, '(CopyStride|LostStride|Takeover): .*%s' % copy[-8:].lstrip('0x').upper())[-4:]:
         n.append('   ' + line[-220:])
 
 
@@ -2590,7 +2641,7 @@ def t_sword_pause(r, n):
     call(drawer, 'SheatheWeapon')
 
 
-TESTS = {'walk-away': t_walk_away, 'rings': t_rings, 'swept-table': t_swept_table, 'blast-in-both': t_blast_in_both, 'table-load': t_table_load, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'audit': t_audit, 'audit-npcs': t_audit_npcs, 'audit-fights': t_audit_fights, 'audit-quests': t_audit_quests, 'audit-impacts': t_audit_impacts, 'audit-world': t_audit_world, 'audit-bodies': t_audit_bodies, 'dead-bodies': t_dead_bodies, 'cleared-room': t_cleared_room, 'puzzles': t_puzzles, 'npc-draw': t_npc_draw, 'npc-sheathe': t_npc_sheathe, 'dead-gear': t_dead_gear, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
+TESTS = {'walk-away': t_walk_away, 'rings': t_rings, 'swept-table': t_swept_table, 'blast-in-both': t_blast_in_both, 'table-load': t_table_load, 'spells-baseline': t_spells_baseline, 'spells': t_spells, 'respawn': t_respawn, 'corpse': t_corpse, 'drops': t_drops, 'reconnect-body': t_reconnect_body, 'door': t_door, 'npc-animation': t_npc_animation, 'brawl': t_brawl, 'sword-pause': t_sword_pause, 'copy-health': t_copy_health, 'audit': t_audit, 'audit-npcs': t_audit_npcs, 'audit-fights': t_audit_fights, 'audit-quests': t_audit_quests, 'audit-impacts': t_audit_impacts, 'audit-world': t_audit_world, 'audit-bodies': t_audit_bodies, 'audit-players': t_audit_players, 'dead-bodies': t_dead_bodies, 'cleared-room': t_cleared_room, 'puzzles': t_puzzles, 'npc-draw': t_npc_draw, 'npc-sheathe': t_npc_sheathe, 'dead-gear': t_dead_gear, 'rejoin-walk': t_rejoin_walk, 'held': t_held}
 
 
 def game_ids():
@@ -2712,6 +2763,7 @@ def main():
             if waited:
                 notes.append('waited %d s for both games to answer first' % waited)
             started = time.time()
+            _, server_from = server_log_from(0)
             error = None
             try:
                 if waited is None:
@@ -2719,6 +2771,9 @@ def main():
                 TESTS[name](run, notes)
             except Exception as e:
                 error = '%s: %s' % (type(e).__name__, e)
+            found = audit_found(server_log_from(server_from)[0])
+            notes.append('the sync audit meanwhile: %s' % audit_text(found))
+            notes += ['   first %s: %s' % (name_of, found[name_of][1][:260]) for name_of in sorted(found)]
             alive = {g.label: bool(g.p.alive()) for g in (a, b)}
             for line in notes:
                 log('   ', line[:400])

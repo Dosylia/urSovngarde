@@ -16,6 +16,33 @@ Then open `build\windows\x64\release\logs\live-report.html`: each script's verdi
 its screenshots. `live-door-script` leaves the player in Helgen's keep like `live-door-motion`, so it runs by name
 after a fresh `up`.
 
+### For a change to the code
+
+```
+python Tools\VR\live-check.py --changed --list
+python Tools\VR\live-check.py --changed
+```
+
+It runs the tests that belong to the files you changed since the last commit (`--changed <commit>`: since that one), and
+names the files no test belongs to. Use it rather than the fix's own test alone: a fix can break the thing beside it. The
+areas and their tests are the table in `tests_for_change.py`; a new test of the default set must be in one.
+
+### Which tests prove nothing yet
+
+```
+python Tools\VR\live-check.py --unproven
+```
+
+It needs no game. It reads the history and lists the tests that never ran, never passed, gave no answer lately, or were
+never seen to fail although their header says they must without their fix.
+
+### What the sync audit found meanwhile
+
+After every test, one game or two, a line `audit: ...` counts what the server's sync audit said while it ran: differences
+between the games, and events one of them missed or refused. Nothing is judged by it, but a test shows with it what it
+does not ask about. A bot tells the audit nothing by itself; `audit keep <kind> me|other|npc[/<detail>] <number ...>` in a
+script has it report a state at every mark as a player's game does, so a copy of it can be compared.
+
 ## What each test catches
 
 | Test | What it does | On 206a1d36 |
@@ -79,8 +106,23 @@ The full forms are in the docstring at the top of `live-check.py`.
 - A bot that has not found the player after 60 s is ended, and the run is INVALID.
 - After a trip or a load, wait for what the next lines need, not for the clock: `wait until 60 ref 4AFD9 near player 1500`
   after a trip to the start, then a few seconds for the area to settle.
-- The bot's script does not wait for the driver's checks. Leave a few seconds (`wait`) after a group of checks before
-  the next action, or the action happens while the driver is still asking.
+- The bot stands still at the end of a group of checks until they are all judged, so its next action never changes what
+  they read. Only a check that watches the bot move (`gait`, `feet`, `steady`) runs beside the lines after it.
+- A check that says something happened is asked again for 8 s before it fails, and says `late:` when that was needed
+  (`check_timing.py`). So a test that must catch something being slow needs a check of the time itself, as `fell within`.
+- A `wait` right before such checks ends once they all hold: for 3.5 s when one is about what is so now, as the mod looks
+  again 1 and 3 s after a change. Write the longest time it may take, not the usual one.
+  It keeps its full length when the checks behind it ask for something that must *not* happen (`game alive`, the bot's
+  `expect`), and when `absent` or `fewer` stands anywhere later, up to the next `log DO logmark`.
+- What is so only on a later try (`late:`) is asked once more after 3.5 s before it passes.
+- `ref <hex> righthand|lefthand|equipped|unequipped <hex>` and `ref <hex> standing|lying|down` ask about an actor of the
+  game's own, as `npc` and `copy` do about the bot's. A reference whose cell is not loaded is not found; some of
+  Whiterun's people (Irileth 1A67F, Anoriath 1A680, Nazeem 1A6A4, Eorlund 1A683) are found from anywhere.
+- A limit in a check belongs well below the good runs and above a build without the fix. `live-body-judged` asked for 80
+  units where good runs gave 49 to 200 and a bad one 0: it failed one run in three for nothing.
+- A character a bot leaves behind is taken out of the game before the next test, so it attacks nobody there.
+- `log DO key w|a|s|d|up|down <ms>` pushes the left controller's stick and `e` pulls the right one's trigger, so they work
+  whatever window has the keyboard. Any other key needs the game's window in front.
 - A `bot logged` pattern must keep a backslash (`info\] Captured the death of`), or it matches the bot's own echo of
   the line and passes whatever happened.
 - DevBench answers about 27 Papyrus calls a second, one per game frame. A quick body sample is 4 calls (about 6 a

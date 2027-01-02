@@ -1,0 +1,112 @@
+# People of this game's own world hold here what they hold in the game that runs them, once this game joins it.
+#
+#   python Tools\VR\live-check.py live-npc-joins-armed
+#
+# Four of Whiterun's people stand by the player while this game is offline, armed as it armed them itself: Irileth, Anoriath, Nazeem and Eorlund.
+# The bot runs the same four, each with a steel dagger in hand and an imperial sword besides.
+# This game then joins, its four become the bot's copies, and each must hold the dagger.
+# While what one carries is taken over, the game arms it by itself, with the best weapon left.
+# Forty gold each, so that a copy never has the same things already, which would leave it as it is.
+# Leather armor and boots each, as a copy without clothes is given its own things back (InventoryService::RunNakedNPCBugChecks).
+# The game keeps these four loaded wherever the player is, so they can be moved here; most guards it does not.
+# The bot leads the party, so that this game does not claim the ones near its player.
+# A run counts only when (REQUIRE) the bot runs all four, and each here has its gold and both weapons.
+party lead
+log live npc joins armed
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 3
+stay
+ownership refuse
+log DO god on
+
+log -- this game goes offline, and the four come to the player
+log DO f6
+wait 6
+log DO papyrus ObjectReference MoveTo 1A67F 14 f:150 f:0 f:0 b:false
+log DO papyrus ObjectReference MoveTo 1A680 14 f:-150 f:0 f:0 b:false
+log DO papyrus ObjectReference MoveTo 1A6A4 14 f:0 f:150 f:0 b:false
+log DO papyrus ObjectReference MoveTo 1A683 14 f:0 f:-150 f:0 b:false
+wait 4
+log REQUIRE ref 1A67F 3d
+log REQUIRE ref 1A680 3d
+log REQUIRE ref 1A6A4 3d
+log REQUIRE ref 1A683 3d
+
+log -- the bot runs the same four, a dagger in hand
+npc 1A67F base 13BB8
+waitfor owned == 1 20
+wait 1
+additem 3619E 1 npc
+additem 13920 1 npc
+additem 135B8 1 npc
+additem 13986 1 npc
+additem F 40 npc
+equip 3619E noslot npc
+equip 13920 noslot npc
+equip 13986 npc
+npc 1A680 base 13B97
+waitfor owned == 2 20
+wait 1
+additem 3619E 1 npc
+additem 13920 1 npc
+additem 135B8 1 npc
+additem 13986 1 npc
+additem F 40 npc
+equip 3619E noslot npc
+equip 13920 noslot npc
+equip 13986 npc
+npc 1A6A4 base 13BBF
+waitfor owned == 3 20
+wait 1
+additem 3619E 1 npc
+additem 13920 1 npc
+additem 135B8 1 npc
+additem 13986 1 npc
+additem F 40 npc
+equip 3619E noslot npc
+equip 13920 noslot npc
+equip 13986 npc
+npc 1A683 base 13B9D
+waitfor owned == 4 20
+wait 1
+additem 3619E 1 npc
+additem 13920 1 npc
+additem 135B8 1 npc
+additem 13986 1 npc
+additem F 40 npc
+equip 3619E noslot npc
+equip 13920 noslot npc
+equip 13986 npc
+wait 1
+
+log -- this game joins, and its four are the bot's copies
+log DO f6
+waitfor known other 60
+wait 12
+log REQUIRE ref 1A67F count F 40
+log REQUIRE ref 1A67F count 135B8 1
+log REQUIRE ref 1A680 count F 40
+log REQUIRE ref 1A680 count 135B8 1
+log REQUIRE ref 1A6A4 count F 40
+log REQUIRE ref 1A6A4 count 135B8 1
+log REQUIRE ref 1A683 count F 40
+log REQUIRE ref 1A683 count 135B8 1
+log CHECK ref 1A67F righthand 13986
+log CHECK ref 1A680 righthand 13986
+log CHECK ref 1A6A4 righthand 13986
+log CHECK ref 1A683 righthand 13986
+wait 2
+
+log -- the four go back where they belong
+log DO papyrus ObjectReference MoveToMyEditorLocation 1A67F
+log DO papyrus ObjectReference MoveToMyEditorLocation 1A680
+log DO papyrus ObjectReference MoveToMyEditorLocation 1A6A4
+log DO papyrus ObjectReference MoveToMyEditorLocation 1A683
+wait 2
+log DO god off
+wait 1
+log done
+stop

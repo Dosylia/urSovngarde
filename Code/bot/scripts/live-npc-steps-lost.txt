@@ -1,0 +1,59 @@
+# An NPC another game runs walks here when it walks there, and stands when it stands there, also when the step that ended its walk never came.
+#
+#   python Tools\VR\live-check.py live-npc-steps-lost
+#
+# An owner's game sends an NPC's place and speed all the time, and the start and the end of its walk once, as an action.
+# A copy that missed the end, or refused it, walks on the spot until the NPC's next start or end.
+# One that missed the start glides with still legs, which is not put right, as the order for it came with a crash (CopyStride).
+# The bot plays a real player's recorded walk on a temporary Anoriath: once without its ends, and once whole.
+# His feet are read against his pelvis.
+# A run counts only when (REQUIRE) the recording holds a start and an end, and his copy is here.
+log live npc steps lost
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO god on
+wait 2
+
+log -- the real player walks five seconds and stands, and the bot records it
+log DO vrswing right 0.25 0.25 1.0 -0.1 300 hold 60000
+wait 1
+log DO key w 5000
+capture other 13
+log REQUIRE bot logged Captured action names of \w+: .*\bmoveStart\b
+log REQUIRE bot logged Captured action names of \w+: .*\bmoveStop\b
+
+log -- the bot's Anoriath, with the player right beside him, facing the way he will walk
+npc temp 13B97
+waitfor owned == 1 20
+wait 5
+log REQUIRE npc exists
+log DO papyrus ObjectReference MoveTo 14 npc f:50 f:0 f:0 b:false
+wait 3
+
+log -- his walk comes without its end
+log DO sleep 2
+log CHECK npc feet moving 2
+log DO sleep 4
+log CHECK npc feet still 3
+replay npc 1 skip moveStop
+wait 2
+
+log -- his walk comes whole
+log DO papyrus ObjectReference MoveTo 14 npc f:50 f:0 f:0 b:false
+wait 3
+log DO sleep 2
+log CHECK npc feet moving 2
+log DO sleep 4
+log CHECK npc feet still 3
+replay npc 1
+wait 2
+
+log DO god off
+wait 2
+log done
+stop

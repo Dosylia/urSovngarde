@@ -1,0 +1,68 @@
+# Someone who sits in this game by his animation gets up once this game joins one where he walks and stands.
+#
+#   python Tools\VR\live-check.py live-npc-joins-seated
+#
+# This game goes offline, and Anoriath is moved to the player and put in the sitting idle of a chair, as a copy of someone seated has it: by its animation, with no chair.
+# In the bot's game he does not sit: there he walks five seconds and then stands, as a recording of the real player did.
+# This game then joins, and its Anoriath becomes the bot's copy while he sits.
+# His body must stand here by the time he stands there.
+# His legs are not looked at while he walks: the start of that walk came while he sat, his graph refused it, and a copy that missed a start glides (live-npc-steps-lost).
+# His clothes come with him, as a copy without clothes is given its own things back (InventoryService::RunNakedNPCBugChecks).
+# The bot leads the party, so that this game does not claim him.
+# A run counts only when (REQUIRE) the recording holds a walk, and his animation had him in the idle before the join.
+party lead
+log live npc joins seated
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 3
+stay
+ownership refuse
+log DO god on
+
+log -- the real player walks five seconds and stands, and the bot records it
+log DO vrswing right 0.25 0.25 1.0 -0.1 300 hold 60000
+wait 1
+log DO key w 5000
+capture other 13
+log REQUIRE bot logged Captured action names of \w+: .*\bmoveStart\b
+
+log -- this game goes offline, and Anoriath sits down by the player
+log DO f6
+wait 6
+log DO papyrus ObjectReference MoveTo 1A680 14 f:200 f:0 f:0 b:false
+wait 4
+log DO papyrus Debug SendAnimationEvent global 1A680 s:IdleChairEnterInstant
+wait 2
+log REQUIRE papyrus ObjectReference GetAnimationVariableBool 1A680 s:bAnimationDriven is true
+
+log -- in the bot's game he stands
+npc 1A680 base 13B97
+waitfor owned == 1 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+wait 1
+
+log -- this game joins, and he is the bot's copy
+log DO f6
+waitfor known other 60
+wait 6
+
+log -- he walks there, then stands
+replay npc 1
+log CHECK ref 1A680 standing
+log CHECK logged CopyIdle: copy 1A680 was down while its owner's game has it up .* to get up
+wait 2
+
+log DO papyrus ObjectReference MoveToMyEditorLocation 1A680
+wait 2
+log DO god off
+wait 1
+log done
+stop

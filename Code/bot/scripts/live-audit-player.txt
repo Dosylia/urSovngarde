@@ -1,0 +1,103 @@
+# The sync audit compares how a player looks to the others with that player's own game: seen at all, held, worn, up or down.
+#
+#   python Tools\VR\live-check.py live-audit-player
+#   python Tools\VR\live-check.py --expect-fail live-audit-player     on a build whose audit leaves players out: must be RED
+#
+# The bot reports what its own game would show of its character, as a player's game does every 2 s (audit keep).
+# First it tells the truth, and the server must name no difference; then it tells something else, one thing at a time, and the server must name each.
+# Last, its copy is switched off in the player's game, and the server must say that the player does not see it.
+# The same goes for an NPC of the bot's that is told to be drawn half as big again.
+# max runtime: 420
+log live audit player
+waitfor connected 45
+collect spawn ownership
+expect known me
+waitfor known other 40
+wait 3
+stay
+ownership refuse
+additem 12EB7 1
+equip 12EB7
+draw on
+wait 2
+log REQUIRE copy righthand 12EB7
+
+log -- the bot's game shows what the player's game shows of it
+log DO logmark
+audit keep player-shown me 1
+audit keep player-shown other 1
+audit keep player-down me 0
+audit keep player-held me form:12EB7 0 0 1 1 0
+wait 14
+log CHECK server absent Audit: differs kind=player-(shown|down|held)
+
+log -- its own game has an iron dagger in that hand
+audit keep player-held me form:1397E 0 0 1 1 0
+wait 12
+log CHECK server logged Audit: differs kind=player-held tick=\d+ actor \w+.* in player \d+ '[^']*''s game: holds \w*12EB7 right
+
+log -- and its own game has it down
+audit keep player-held me form:12EB7 0 0 1 1 0
+audit keep player-down me 1
+wait 12
+log CHECK server logged Audit: agrees again kind=player-held
+log CHECK server logged Audit: differs kind=player-down tick=\d+ actor \w+.* in player \d+ '[^']*''s game: up there, down in
+audit keep player-down me 0
+
+log -- its own game has it at a fifth of its health
+audit keep player-health me 20 100
+wait 12
+log CHECK server logged Audit: differs kind=player-health tick=\d+ actor \w+.* in player \d+ '[^']*''s game: \d+ of \d+ health there, 20 of 100
+audit keep player-health me 100 100
+wait 12
+log CHECK server logged Audit: agrees again kind=player-health
+
+log -- its own game has it in more armour
+audit keep player-worn me pieces:12E49,12E4B,12E46,12E4D
+wait 12
+log CHECK server logged Audit: differs kind=player-worn tick=\d+ actor \w+.* in player \d+ '[^']*''s game: wears \d+ pieces there, 4 in its owner
+
+log -- and in the two pieces the player's game has it in, so no difference is left open for the next test
+audit keep player-worn me pieces:4F912,100E3C
+wait 12
+log CHECK server logged Audit: agrees again kind=player-worn
+
+log -- its own game puts a bow in the drawn hands, and both games have it out: it hangs in the left hand
+additem 3B562 1
+equip 3B562
+draw on
+# A bow takes both hands, so what the left one held comes off in the player's game, and in the bot's own.
+audit keep player-worn me pieces:100E3C
+wait 4
+log DO logmark
+audit keep player-held me form:3B562 0 0 1 1 1
+wait 14
+log CHECK server absent Audit: differs kind=player-held
+audit keep player-held me form:12EB7 0 0 1 1 0
+wait 12
+log CHECK server logged Audit: differs kind=player-held tick=\d+ actor \w+.* in player \d+ '[^']*''s game: holds \w*3B562 right and 0 left, drawn, its right hand showing something
+audit keep player-held me form:3B562 0 0 1 1 1
+wait 12
+log CHECK server logged Audit: agrees again kind=player-held
+
+log -- an NPC of the bot's is half as big again in the bot's game
+npc temp 13B97
+waitfor owned == 1 20
+wait 4
+log REQUIRE npc exists
+audit keep npc-look npc form:13749 1500
+wait 12
+log CHECK server logged Audit: differs kind=npc-look tick=\d+ actor \w+.* in player \d+ '[^']*''s game: race \w*13749, size \d+ there, race \w*13749, size 1500 in its owner
+audit keep npc-look npc form:13749 980
+wait 12
+log CHECK server logged Audit: agrees again kind=npc-look
+
+log -- the player's game shows the bot's character no more
+# It stays that way: a copy the game itself switched off is not asked for again, so nothing here makes it agree once more.
+log DO papyrus ObjectReference Disable copy b:false
+wait 14
+log CHECK server logged Audit: differs kind=player-shown tick=\d+ actor \w+.* in player \d+ '[^']*''s game: player \d+ 'Bot' should be seen there and is not
+audit keep none
+log CHECK game alive
+log done
+stop

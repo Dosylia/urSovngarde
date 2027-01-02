@@ -1,6 +1,6 @@
 """The extra test, not part of the suite: two real games on one PC, on one server, watched side by side.
 
-    powershell -File Tools/VR/headless.ps1 up -AutoConnect -Twin     with %LOCALAPPDATA%/SkyrimTogetherVR/two-games.on present
+    powershell -File Tools/VR/headless.ps1 up -AutoConnect -Twin
     python Tools/VR/two-games.py --minutes 10
 
 It asks the anchor for the second game, takes it into the world, then watches both: are they alive, do frames still come,

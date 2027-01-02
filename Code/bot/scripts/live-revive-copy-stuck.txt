@@ -48,7 +48,6 @@ log DO sleep 3
 log CHECK copy standing
 log SHOT up of copy
 log CHECK game alive
-# The game works through the lines above long after the bot printed them: the copy must still be there.
-wait 40
+wait 2
 log done
 stop

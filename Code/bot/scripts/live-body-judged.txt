@@ -70,7 +70,8 @@ npcmove 0 6 0 posed bones
 wait 0.2
 npcmove 0 6 0 posed bones
 wait 0.2
-log CHECK moved body atleast 80
+log -- nobody dragging it leaves it where it is; dragged, its pelvis ends 49 to 200 units away, as the ragdoll hangs from its hands
+log CHECK moved body atleast 30
 log CHECK logged Referee: body [0-9A-F]+ judged at \d+ frame ends
 log CHECK absent Referee: body [0-9A-F]+ broke
 log SHOT the dragged body

@@ -24,6 +24,7 @@
 
 #include <Messages/AssignCharacterResponse.h>
 #include <Messages/CharacterSpawnRequest.h>
+#include <Structs/AuditRecord.h>
 #include <Structs/GameId.h>
 #include <Structs/GridCellCoords.h>
 #include <Structs/ReferenceUpdate.h>
@@ -324,12 +325,22 @@ private:
     void SendWeaponDrawn(bool aDrawn) noexcept;
     void SendHealth(float aHealth) noexcept;
     /**
-     * Send an audit report a test plants: an hour this bot's game shows, or a test event it saw now.
+     * Send an audit report a test plants: an hour this bot's game shows, or a test event it saw now; or keep a state to report at every mark.
      *
-     * @param acArgs "time <hour>" or "probe <hex subject>".
+     * @param acArgs "time <hour>", "probe <hex subject>", or "keep ..." (KeepAuditState).
      * @return True: the script goes on whatever happened.
      */
     bool RunAuditCommand(const std::vector<std::string>& acArgs) noexcept;
+    /**
+     * Keep a state to report at every mark of the server's clock, as a game does, in place of the one kept of the same kind and subject.
+     *
+     * @param acArgs "none" to keep nothing more, or "<kind> me|other|npc <number ...>": a number, "form:<hex>" for a Skyrim form's mod and base, or "pieces:<hex>,..." for worn pieces.
+     */
+    void KeepAuditState(const std::vector<std::string>& acArgs) noexcept;
+    /**
+     * Report the states kept (KeepAuditState), once at each new mark of the server's clock.
+     */
+    void ReportAuditStates() noexcept;
     void SendPresence() noexcept;
     void SendDeath(bool aDead) noexcept;
     //! An NPC this bot owns dies or comes back to life, as its owner's game reports it (death state and health).
@@ -400,6 +411,7 @@ private:
     uint32_t OtherPlayerIdOrLast() const noexcept;
     /**
      * Move into the cell the host just entered, so a load door does not leave the bot outside.
+     * A bot near a host who only crossed an outdoor cell border stays where it stands, and goes on with its walk.
      *
      * @param acCell The cell the host entered.
      * @param acWorldSpace Its worldspace, empty for an interior.
@@ -475,6 +487,9 @@ private:
     // Unset, the bot sends no presence reports at all.
     std::optional<uint32_t> m_npcFightTarget;
     Clock::time_point m_lastPresence{};
+    //! "audit keep": the states this bot's game reports to the sync audit at every mark, and the last mark it did.
+    std::vector<AuditRecord> m_auditStates;
+    uint64_t m_lastAuditMark{};
     bool m_followHostCell{true}; // false after `stay`
     //! The cell and worldspace the host went into, followed once the host's first position there arrives.
     //! The cell change comes before that position, and following at once put the bot where the host had just been.

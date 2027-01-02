@@ -1,0 +1,48 @@
+# The body of an NPC that comes to the player wears here what it wears in its own game.
+#
+#   python Tools\VR\live-check.py live-body-arrives-dressed
+#
+# The bot runs a dead Anoriath out of the player's range, dresses him in farm clothes and boots, and then brings the body to the player.
+# This game makes the copy, takes the things off that it came with, and puts on those of its owner: on a body as on the living.
+# Forty gold each, so that the copy never has the same things already, which would leave it as it is.
+# A temporary NPC, so that this game, the party's leader, does not claim him.
+# A run counts only when (REQUIRE) the body is here, dead, with the gold.
+log live body arrives dressed
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO god on
+wait 2
+
+log -- a body in its clothes comes to the player
+cell 133C6
+npc temp 13B97 dead
+waitfor owned == 1 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem F 40 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 261C0
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc dead
+log REQUIRE npc count F 40
+log CHECK npc equipped 261C0
+log CHECK npc equipped 13910
+wait 2
+
+log DO god off
+wait 1
+log done
+stop

@@ -20,6 +20,10 @@ log DO console coc WinterholdCollegeArcanaeum
 wait until 60 ref 1C1B4 near player 6000
 wait 10
 log REQUIRE ref 1C1B4 near player 6000
+# A scene plays only while its quest runs (DA04, Discerning the Transmundane).
+log DO papyrus Quest Start 2D512
+wait 3
+log REQUIRE papyrus Quest IsRunning 2D512 is true
 log DO papyrus Scene Start 2726E
 wait 3
 log REQUIRE scene 2726E playing

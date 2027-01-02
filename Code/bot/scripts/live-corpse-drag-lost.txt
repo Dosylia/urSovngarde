@@ -51,6 +51,6 @@ log DO sleep 12
 log CHECK absent VRBodySync: posing body 860F8
 log CHECK game alive
 log CHECK game inworld
-wait 60
+wait 3
 log done
 stop

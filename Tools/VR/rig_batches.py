@@ -33,7 +33,7 @@ _BOT_LEAVES_NOTHING = frozenset((
 # The game's actions that leave nothing for a script's later lines to undo: they pass by themselves, or live-check.py undoes them
 # (the player's place, god mode, combat AI, an actor of "DO place"). One kept as "placed" may be the game's own, so it is not among them.
 _GAME_LEAVES_NOTHING = re.compile(
-    r'(?!.* as placed$)DO (?:(?:god|combat) (?:on|off)|(?:logmark|look|mark|record|sample|sleep|swing|vrswing|until|waitfor|watch)\b|place [0-9A-F]+$'
+    r'(?!.* as placed$)DO (?:(?:god|combat) (?:on|off)|(?:go on|logmark|look|mark|note|record|sample|settle|sleep|swing|vrswing|until|waitfor|watch)\b|place [0-9A-F]+$'
     r'|console (?:coc|cow|player\.(?:additem|moveto|removeitem|stopcombat))\b'
     r'|papyrus (?:ObjectReference MoveTo 14\b|Actor SheatheWeapon 14\b|\S+ (?:Get|Is)\w+ ))', re.IGNORECASE)
 _F6 = 'DO f6'

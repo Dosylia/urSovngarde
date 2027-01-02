@@ -33,8 +33,19 @@ log REQUIRE papyrus ObjectReference GetAnimationVariableBool npc s:bAnimationDri
 
 log -- he is near, and this game takes him over
 infront 5000
+# An owner's game reports on and on, and a claim waits until two reports say how fast a seated NPC goes: one that rides is left alone.
 npcmove here
-wait 8
+wait 0.4
+npcmove 0 0 0
+wait 0.4
+npcmove 0 0 0
+wait 0.4
+npcmove 0 0 0
+wait 0.4
+npcmove 0 0 0
+wait 0.4
+npcmove 0 0 0
+wait 6
 log REQUIRE logged Gained ownership of actor \w+ \(form 1C1A1\)
 log CHECK logged Takeover: NPC 1C1A1 (sat in its furniture as a copy here by its graph alone|lost its seat to this game's AI after the gain, its graph still in the furniture's idle); its graph took '\w+' to leave it
 log CHECK papyrus ObjectReference GetAnimationVariableBool npc s:bAnimationDriven is false

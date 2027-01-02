@@ -2,6 +2,12 @@
 
 namespace HostWhereabouts
 {
+namespace
+{
+// How near the host a bot still stands beside them, in units: well inside one outdoor cell, which is 4096 wide.
+constexpr float kBesideWithin = 2000.f;
+} // namespace
+
 /**
  * The host's entry: the lowest player id other than this bot's, as the host connected first.
  *
@@ -45,5 +51,18 @@ bool IsSamePlace(const NotifyPlayerWhereabouts::Entry& acA, const NotifyPlayerWh
 bool IsElsewhere(const NotifyPlayerWhereabouts::Entry& acEntry, const GameId& acCell, const GameId& acWorldSpace) noexcept
 {
     return !(acEntry.CellId == acCell && acEntry.WorldSpaceId == acWorldSpace);
+}
+
+/**
+ * Check if the host only walked over an outdoor cell border, so a bot near them has nowhere to go: no player jumps when another crosses one.
+ *
+ * @param acHostWorldSpace The worldspace the host is in now, empty indoors.
+ * @param acWorldSpace The bot's worldspace, empty indoors.
+ * @param aDistance How far apart the two stand.
+ * @return True when both are outdoors in the same worldspace and near each other.
+ */
+bool IsStillBeside(const GameId& acHostWorldSpace, const GameId& acWorldSpace, const float aDistance) noexcept
+{
+    return acHostWorldSpace != GameId{} && acHostWorldSpace == acWorldSpace && aDistance < kBesideWithin;
 }
 } // namespace HostWhereabouts

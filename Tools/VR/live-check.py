@@ -3,6 +3,8 @@
     python Tools/VR/live-check.py live-copy [live-npc ...]
     python Tools/VR/live-check.py --all            the default suite (ALL), in that order: over an hour
     python Tools/VR/live-check.py --sync           the sync and animation set (SYNC; Tools/VR/README-rig-checks.md)
+    python Tools/VR/live-check.py --changed        the tests that belong to what changed since the last commit, or since --changed <commit>; with --list only their names
+    python Tools/VR/live-check.py --unproven       the tests that prove nothing so far: never run, never ok, no answer lately, or never seen to fail without their fix (no game needed)
     python Tools/VR/live-check.py --trade          the trading set (TRADE): every trade, through the client's calls and the trade window
     python Tools/VR/live-check.py --expect-fail live-x   on a build without the fix live-x guards: it must fail
     python Tools/VR/live-check.py --flat live-x    the checks ask the flat rig game instead (Tools/Flat/flat-rig.ps1 up, DevBench on 8922)
@@ -76,12 +78,15 @@ Checks:
                                                                           pelvis: it must stay within limit units of
                                                                           its place (default 15)
     ref <hex> feet still <s> [<limit>] | ref <hex> feet moving <s>        the same for an actor of the game's own
+    ref <hex> righthand|lefthand|equipped|unequipped <hex>                what an actor of the game's own holds or wears
+    ref <hex> standing|lying|down                                         how high the body of an actor of the game's own
+                                                                          is drawn over its feet
 
 A form in a `log DO` line, or the item of `equipped` and `unequipped`, can be written as `<plugin>:<its id in that plugin>`, as `Dragonborn.esm:02173B`: the driver writes it as the
 form id the game loaded it under, as modlists load the same plugin at different places (Dragonborn.esm is 02 in FUS's game, 04 in MGO's).
 A line `log DO console <command>` runs that console command in the game at that point of the script, and
-`log DO f6` presses F6, which connects or disconnects the game. `log DO key <name> <ms>` holds a key down in the game for that long (DevBench's keyboard input; `w` walks the player
-forward even in VR), `log DO look <degrees> <ms> [hold <ms>] [back]` turns the virtual headset that far over that time
+`log DO f6` presses F6, which connects or disconnects the game. `log DO key <name> <ms>` holds a key down in the game for that long. In VR, w, a, s, d, up, down
+and e are done on the controllers instead (CONTROLS), which the game takes whatever window has the keyboard, `log DO look <degrees> <ms> [hold <ms>] [back]` turns the virtual headset that far over that time
 while both hands rest still at the sides (positive turns left; `back` returns it), and `log DO load last` loads the save the session started from (while connected, which is the point of asking), from the journal as a player does and with a yes to the question about missing mods; `log DO load save <name>` loads that save. `log DO combat on` and
 `log DO combat off` switch combat AI (off is the run's default, so a creature a test spawns just stands there; on makes
 it come for the player, which is how it is made to move). `log DO god on` and
@@ -132,7 +137,7 @@ A rule it reports broken while a script runs fails that script, unless the heade
 `log CHECK smooth all|<kind> ...|except <kind> ...` passes when the client logged none of those kinds of jank since the script
 began (JANK: corpse-jump, died-early, point-jump, getup-jump, stuck-down, refused, no-reports, ragdoll-apart, door-differs, copy-lost-3d).
 "all" and "except" leave out corpse-jump, which is judged only when named.
-After every script the jank it found is printed and kept in the history, judged or not.
+After every script the jank it found is printed and kept in the history, judged or not, and so is what the server's sync audit said meanwhile (audit_lines.py).
 `log CHECK view copy|npc [away]` passes when the headset sees that actor, or with "away" does not: the client's own view test, on the real heading.
 The bot's script line `report` prints what the bot knows of the world. `log CHECK desync all` compares its last report with the game:
 each NPC copy's life and place, no placed reference of the game's own drawn beside its copy, and each door and lock the bot knows.
@@ -180,7 +185,12 @@ The game's start-up is checked the same way once, as the first row of the table,
 Each result in the history carries the modlist and the Mod Organizer profile it ran on (SKYRIM_FUS_ROOT picks the modlist, as for headless.ps1;
 with --flat, SKYRIM_FLAT_ROOT, as for flat-rig.ps1), and the game: vr or flat.
 
-Checks are asked while the script carries on, so a script puts a wait after each group of them.
+A check that says something happened, or is now so, is asked again for a few seconds before it fails (check_timing.py); one that came late says so.
+`log CHECK at once <check>` is asked only once, after the whole wait in front of it: for a script about how soon something comes.
+One that held before its wait and no longer does fails at once, and so does one that says nothing happened.
+The bot stands still at the end of a group of checks until all are judged, except beside one that watches it move.
+A fixed wait of 3 s or more right before such checks ends as soon as they have all come to hold, for 3.5 s when one is about what is so now.
+It keeps its full length when anything behind it says that something did not happen, "game alive" and the bot's own checks (expect) among them.
 """
 import contextlib, hashlib, io, json, math, os, queue, re, shutil, subprocess, sys, threading, time, urllib.request
 
@@ -193,9 +203,15 @@ from save_load_watch import SAVE_LOAD_LIMIT, is_in_save_load, load_save, wait_fo
 from journey_steps import Steps  # noqa: E402
 from referee_lines import breaks_in, nothing_judged, read_allowed_rules, read_proving_rules, watched_in  # noqa: E402
 from script_gate import GATE_FILE, add_gates  # noqa: E402
+from audit_lines import audit_found, audit_text  # noqa: E402
+import check_timing  # noqa: E402
+from controls import CONTROLS, path_with_control  # noqa: E402
+from left_behind import left_behind  # noqa: E402
 from other_bots import OtherBots  # noqa: E402
 from perf_lines import read_perf  # noqa: E402
 import rig_batches  # noqa: E402
+import tests_for_change  # noqa: E402
+import unproven_tests  # noqa: E402
 from script_tickets import code_hash, merge_tickets, read_ticket_header  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -258,6 +274,7 @@ CAPTURES = os.path.join(GAME_ROOT, 'overwrite', 'SKSE', 'Plugins', 'devbench', '
 # Order matters: live-world-object leaves the player on a ledge by Mistwatch, and the scripts after it start with a MoveTo to the rig's start.
 ALL = ['live-copy', 'live-npc', 'live-walk', 'live-equip',
        'live-journey', 'live-hand-height', 'live-load-inventory', 'live-offhand-bow', 'live-spell-drawn', 'live-body-judged',
+       'live-npc-joins-armed', 'live-npc-joins-seated', 'live-npc-arrives-armed', 'live-npc-shield-away', 'live-copy-swaps-to-bow', 'live-temp-rejoin',
        'live-copy-quiet', 'live-copy-removed', 'live-copy-bleedout', 'live-copy-knockdown', 'live-protected-copy-dies', 'live-protected-kill',
        'live-death', 'live-dead-stays-dead', 'live-corpse-moving', 'live-corpse-owner-alive', 'live-body-owner', 'live-body-take', 'live-body-hold',
        'live-pvp-spell-perks', 'live-pvp-spell-elements', 'live-spell-hand-art', 'live-spell-heal-light', 'live-spell-swap-hand', 'live-sword-from-spell', 'live-sword-copy-arrived-drawn', 'live-audit-time', 'live-audit-probe', 'live-audit-quiet', 'live-revive-giveup', 'live-loss-playback', 'live-menu-hold', 'live-rename-load',
@@ -280,9 +297,44 @@ TRADE = ['live-trade-basic', 'live-trade-decline', 'live-trade-stale', 'live-tra
 
 
 def tool(name, body, timeout=6):
+    """
+    Ask DevBench in the running game for something, and ask once more when the game took no connection: then the first request never reached it.
+
+    @param name The DevBench tool.
+    @param body What it is asked, as a dict.
+    @param timeout How long to wait for the answer, in seconds.
+    @return Its answer, as a dict.
+    """
     req = urllib.request.Request(DEVBENCH + name, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+    try:
+        answer = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ConnectionRefusedError):
+            raise
+        time.sleep(1)
+        answer = urllib.request.urlopen(req, timeout=timeout)
+    with answer:
+        return json.loads(answer.read().decode())
+
+
+def reason_of(error):
+    """
+    Say why a request to DevBench failed, with the reason it gave itself, so a refused action says what was wrong with it.
+
+    @param error The exception tool() raised.
+    @return One short text.
+    """
+    if not isinstance(error, urllib.error.HTTPError):
+        return ('%s %s' % (type(error).__name__, getattr(error, 'reason', ''))).strip()
+    try:
+        text = error.read().decode(errors='replace')
+    except Exception:
+        text = ''
+    try:
+        reason = json.loads(text).get('error', '')
+    except ValueError:
+        reason = text
+    return 'HTTPError %d%s' % (error.code, (': ' + str(reason)[:160]) if reason else '')
 
 
 def checked_game_pid():
@@ -415,18 +467,8 @@ def papyrus(script, function, form, args=None):
         # A deleted reference is refused with "self form ... not found"; any other refusal says nothing about it.
         if e.code == 504:
             return TIMED_OUT
-        try:
-            text = e.read().decode(errors='replace')
-        except Exception:
-            text = ''
-        if re.search(r"self form '[^']*' not found", text):
-            return NOT_FOUND
-        # DevBench's own reason, so a refused call says why (a missing function, a wrong argument).
-        try:
-            reason = json.loads(text).get('error', '')
-        except ValueError:
-            reason = text
-        return 'ERR HTTPError %d%s' % (e.code, (': ' + str(reason)[:160]) if reason else '')
+        reason = reason_of(e)
+        return NOT_FOUND if re.search(r"self form '[^']*' not found", reason) else 'ERR ' + reason
     except Exception as e:
         return 'ERR ' + type(e).__name__
 
@@ -458,7 +500,7 @@ def papyrus_global(script, function, args=None):
         return tool('papyrus', body).get('returned')
     except urllib.error.HTTPError as e:
         # A 504 proves nothing about the call, so a check that meets it is INVALID rather than failed, as with papyrus().
-        return TIMED_OUT if e.code == 504 else 'ERR HTTPError'
+        return TIMED_OUT if e.code == 504 else 'ERR ' + reason_of(e)
     except Exception as e:
         return 'ERR ' + type(e).__name__
 
@@ -912,6 +954,8 @@ BOT_GONE_PAUSE = 2
 BOT_ENDED_PAUSE = 12
 # How long a bot may look for the player before its script is given up, in seconds: it needs about one, and never finds a player who is indoors.
 BOT_JOIN_LIMIT = 60
+# The pause between two asks of a check that can come late, in seconds.
+ASK_AGAIN = 0.25
 # What the bot says when it has joined the player.
 BOT_JOINED = 'In the world: our character is'
 
@@ -1101,6 +1145,12 @@ def ensure(command, wanted):
 
 # The control tokens of the headset and controller paths queued since they were last stopped.
 QUEUED_PATHS = []
+# The frames of the path queued last, none once it was stopped, and when it started, as time.monotonic() counts.
+LAST_PATH = {'frames': [], 'started': 0.0}
+# When each controller's stick or trigger that stood in for a key is let go, by key.
+LET_GO_AT = {}
+# How long a control rests between two presses in seconds: without it the game sees one long press.
+BETWEEN_PRESSES = 0.15
 
 
 def queue_path(frames):
@@ -1112,14 +1162,24 @@ def queue_path(frames):
     @return DevBench's answer.
     """
     stop_paths()
-    answer = tool('input', {'action': 'sequence', 'device': 'vrTrackedSet', 'frames': frames, 'owner': 'live-check'}, timeout=15)
+    asked = {'action': 'sequence', 'device': 'vrTrackedSet', 'frames': frames, 'owner': 'live-check'}
+    try:
+        answer = tool('input', asked, timeout=15)
+    except urllib.error.HTTPError as e:
+        if e.code == 504:
+            raise
+        # A refused path was not queued: the one stopped just before can still be ending.
+        time.sleep(0.5)
+        answer = tool('input', asked, timeout=15)
     if answer.get('controlToken'):
         QUEUED_PATHS.append(answer['controlToken'])
+    LAST_PATH.update(frames=frames, started=time.monotonic())
     return answer
 
 
 def stop_paths():
     """Stop every path queued since the last call: a held hand must not last into the next script."""
+    LAST_PATH['frames'] = []
     while QUEUED_PATHS:
         try:
             tool('input', {'action': 'stop', 'device': 'vrTrackedSet', 'controlToken': QUEUED_PATHS.pop(), 'owner': 'live-check'})
@@ -1179,6 +1239,23 @@ def hand_path(side, waypoints):
         frames.append(f)
     set_velocities(frames, side)
     return queue_path(frames)
+
+
+def use_controls(key, ms):
+    """
+    Do on a controller what a key does, the headset and hands going on with the path they are on (controls.py).
+    A second press of the same key waits until the first is let go.
+
+    @param key One of CONTROLS.
+    @param ms For how long.
+    @return DevBench's answer.
+    """
+    time.sleep(max(0.0, LET_GO_AT.get(key, 0.0) + BETWEEN_PRESSES - time.monotonic()))
+    seen = tool('input', {'action': 'observe', 'device': 'vrTrackedSet'})['frame']
+    elapsed = (time.monotonic() - LAST_PATH['started']) * 1000
+    answer = queue_path(path_with_control(seen, LAST_PATH['frames'], elapsed, key, ms))
+    LET_GO_AT[key] = time.monotonic() + ms / 1000
+    return answer
 
 
 def both_grips(ms):
@@ -1260,6 +1337,9 @@ def changed_share(path_a, path_b, region=None):
 
 
 class Run:
+    # How many of the session's client lines were searched for characters a bot left here (take_away_left_behind).
+    looked_to = 0
+
     def __init__(self, script):
         self.script = script
         self.drop_mark = None
@@ -1284,6 +1364,12 @@ class Run:
         self.stuck_in_save_load = False
         # When the bot started, was in the world and ended, for the history.
         self.times = {}
+        # The checks that held as the wait in front of them began: one that no longer holds after it fails at once (check_timing).
+        self.held_before = set()
+        # The checks that came late, with how many seconds after they were asked, the seconds spent asking again, and those the settled waits saved.
+        self.late = []
+        self.late_spent = 0.0
+        self.saved = 0.0
         # The bot's output so far, for "bot logged".
         self.bot_lines = []
         # The menu page's debugging connection, for "DO page" and "CHECK page"; page() makes it at the first.
@@ -1535,7 +1621,7 @@ class Run:
         @param retried True when the line is asked again after a save load ended: it is not asked a third time.
         @return Nothing; the answer goes to the run's results or its invalid list.
         """
-        words = text.split()
+        words = text.removeprefix(check_timing.AT_ONCE).split()
         who, what = words[0], words[1]
         # "ref npc ..." and "ref copy ...": this game's copy of the bot's NPC, or of the bot, whatever id it got here.
         # With no such copy yet, the check runs on no reference and fails, and its detail says why.
@@ -1543,6 +1629,11 @@ class Run:
         if who == 'ref' and what in ('npc', 'copy'):
             words[1] = self.subject(what)[0] or '0'
             no_copy = "this game has no copy of the bot's %s yet" % ('NPC' if what == 'npc' else 'character') if words[1] == '0' else ''
+        # "ref <hex> righthand <hex>" and the like: what an actor of the game's own holds or wears, asked as of a copy.
+        own_actor = None
+        if who == 'ref' and len(words) > 2 and words[2] in COPY_CHECKS_OF_REFS:
+            own_actor, words = words[1], words[1:]
+            who, what = words[0], words[1]
         ok, detail = False, ''
         try:
             if who == 'game':
@@ -1702,8 +1793,10 @@ class Run:
             elif who == 'ref':
                 # "ref <hex> alive|dead": a reference of the game's own, asked directly.
                 form, state = words[1], words[2]
+                if state not in ('alive', 'dead'):
+                    raise ValueError(NO_SUCH_CHECK)
                 dead = papyrus('Actor', 'IsDead', form)
-                ok = state in ('alive', 'dead') and isinstance(dead, bool) and dead is (state == 'dead')
+                ok = isinstance(dead, bool) and dead is (state == 'dead')
                 detail = 'reference %s, IsDead %s' % (form, dead)
             elif who in ('moved', 'near'):
                 # "moved <name> atleast|atmost <units>", "near <name> <units>": against what "DO mark <name>" noted.
@@ -2005,7 +2098,7 @@ class Run:
                     detail = '%s.%s on %s answered %s (wanted %s)' % (words[1], words[2], words[3], returned, wanted)
             elif who == 'page' and what in ('shows', 'hides') and len(words) >= 3:
                 # "page shows|hides <selector> [text]": the menu page shows an element the selector matches that holds the text, or shows none.
-                selector, target_text = page_target(text.split(None, 2)[2])
+                selector, target_text = page_target(text.removeprefix(check_timing.AT_ONCE).split(None, 2)[2])
                 found = self.ask_page(selector, target_text, False)
                 ok = found is not None and bool(found) == (what == 'shows')
                 detail = 'the menu page does not answer' if found is None else ('shown' if found else 'not shown')
@@ -2093,6 +2186,11 @@ class Run:
                 median = gaps[len(gaps) // 2] if gaps else None
                 ok = median is not None and median <= float(words[2])
                 detail = ('%d hand(s) measured, median %.1f units, worst %.1f' % (len(gaps), median, gaps[-1])) if gaps else 'no hand measurement logged'
+                # A copy the headset does not see is not posed, so nothing was measured: that says nothing about its hands.
+                form = self.subject('copy')[0] if not gaps else None
+                seen, where = in_view(form) if form else (None, '')
+                if seen is False:
+                    self.invalid.append('%s: the copy is out of view, %s' % (text, where))
             elif who == 'player' and what == 'has':
                 # "player has <hex>": the local player carries at least one of that item.
                 count = papyrus('ObjectReference', 'GetItemCount', '14', [{'form': '0x' + words[2]}])
@@ -2209,7 +2307,9 @@ class Run:
                     detail = 'health %.0f -> %.0f, dropped %.0f (wanted %s)' % (self.mark, health, dropped, words[2])
             else:
                 # "placed" also takes these checks, for the actor the last "DO console player.placeatme" made.
-                form, why = (getattr(self, 'placed', None), 'nothing placed') if who == 'placed' else self.subject(who)
+                if not own_actor and who not in ('copy', 'npc', 'placed'):
+                    raise ValueError(NO_SUCH_CHECK)
+                form, why = (own_actor, None) if own_actor else (getattr(self, 'placed', None), 'nothing placed') if who == 'placed' else self.subject(who)
                 if not form:
                     ok, detail = False, why
                 elif what in ('exists', 'gone'):
@@ -2422,7 +2522,7 @@ class Run:
                         form, ('%.1f' % value) if isinstance(value, (int, float)) else value, wanted,
                         ('%.0f' % base) if isinstance(base, (int, float)) else base)
                 else:
-                    detail = 'unknown check'
+                    raise ValueError(NO_SUCH_CHECK)
         except Exception as e:
             timed_out = isinstance(e, urllib.error.HTTPError) and e.code == 504
             ok, detail = False, UNASKED if timed_out else '%s: %s %s' % (COULD_NOT_ASK, type(e).__name__, e)
@@ -2452,6 +2552,112 @@ class Run:
         # A skipped check ran into nothing to judge: it is neither a pass nor a failure (None).
         self.results.append((None if skipped else bool(ok), text, detail))
         print('   %s  %-24s %s' % ('SKIP' if skipped else ('PASS' if ok else 'FAIL'), text, detail), flush=True)
+
+    def holds(self, text):
+        """
+        Ask the game one check without recording or printing its answer.
+
+        @param text The line after CHECK.
+        @return True when it holds now.
+        """
+        results, invalid = len(self.results), len(self.invalid)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.check(text)
+        held = len(self.results) > results and self.results[-1][0] is True
+        del self.results[results:], self.invalid[invalid:]
+        return held
+
+    def ask_once(self, text, require, results, invalid):
+        """
+        Ask the game one CHECK or REQUIRE line, in place of the answer it gave before.
+
+        @param text The line after CHECK or REQUIRE.
+        @param require True for a REQUIRE line.
+        @param results How many results there were before the line was first asked.
+        @param invalid How many broken conditions there were then.
+        @return Whether it holds, and what it printed.
+        """
+        del self.results[results:], self.invalid[invalid:]
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.check(text, require)
+        held = len(self.invalid) == invalid and not any(ok is False for ok, _, _ in self.results[results:])
+        return held, said.getvalue()
+
+    def judge(self, text, require=False):
+        """
+        Ask the game one CHECK or REQUIRE line, again for a while when what it asks for can come late (check_timing), and record the last answer.
+        What is so only after it was asked again must still be so a while later, as the game or the mod can put it back.
+
+        @param text The line after CHECK or REQUIRE.
+        @param require True for a REQUIRE line.
+        """
+        asks_again = check_timing.can_come_late(text) and plugin_forms(text) not in self.held_before and self.late_spent < check_timing.LATE_IN_ALL
+        limit = check_timing.LATE_LIMIT if asks_again else 0
+        results, invalid = len(self.results), len(self.invalid)
+        started = time.time()
+        late = None
+        while True:
+            held, said = self.ask_once(text, require, results, invalid)
+            waited = time.time() - started
+            if held and late is not None and not check_timing.stays_so(text):
+                time.sleep(check_timing.STATE_HOLDS_FOR)
+                held, said = self.ask_once(text, require, results, invalid)
+            # A game that is gone, or stuck in a save load, gives no better answer later.
+            if held or waited >= limit or self.stuck_in_save_load or (late is None and not checked_game_pid()):
+                break
+            late = waited
+            time.sleep(ASK_AGAIN)
+        if late is not None and not held:
+            self.late_spent += waited
+        print(said, end='', flush=True)
+        # The next line that asks the same belongs to a wait of its own.
+        self.held_before.discard(plugin_forms(text))
+        if held and late is not None:
+            self.late.append((text, round(waited, 1)))
+            print('   (late: it came %.1f s after it was asked)' % waited, flush=True)
+
+    def settle(self, seconds, checks, said_at):
+        """
+        Wait in front of a group of checks, and let the bot go on as soon as all of them have come to hold.
+        When they held from the start there is nothing to see coming, so the wait keeps its full length.
+
+        @param seconds The wait the script asks for.
+        @param checks The checks behind it, all of which can come late.
+        @param said_at When the bot said the line: a driver that was still busy then does not wait longer for it.
+        """
+        ends = said_at + seconds
+        self.note(checks)
+        came, hold_since = False, None
+        while not came and len(self.held_before) < len(checks) and time.time() < ends:
+            if not all(map(self.holds, checks)):
+                hold_since = None
+            elif hold_since is None:
+                hold_since = time.time()
+            came = hold_since is not None and time.time() - hold_since >= check_timing.holds_for(checks)
+            if not came:
+                time.sleep(min(ASK_AGAIN, max(0.0, ends - time.time())))
+        left = max(0.0, ends - time.time())
+        if came:
+            self.saved += left
+            print('   (settled after %.1f s of %.0f)' % (seconds - left, seconds), flush=True)
+        else:
+            time.sleep(left)
+        self.let_bot_go_on()
+
+    def note(self, checks):
+        """
+        Note which checks hold as the wait in front of them begins.
+
+        @param checks The checks.
+        """
+        self.held_before = {check for check in checks if self.holds(check)}
+
+    @staticmethod
+    def let_bot_go_on():
+        """Open the gate the bot stands at (script_gate, check_timing)."""
+        with io.open(os.path.join(RELEASE, GATE_FILE), 'a', encoding='utf-8') as f:
+            f.write('end\n')
 
     def settle_check_in_save_load(self, text, require, retried):
         """
@@ -2512,10 +2718,12 @@ class Run:
             if os.path.exists(os.path.join(os.environ['LOCALAPPDATA'], 'SkyrimTogetherSE' if FLAT else 'SkyrimTogetherVR', 'connect.txt')):
                 self.invalid.append('the player has a connect file: this script needs %s' % (r'none in %LOCALAPPDATA%\SkyrimTogetherSE' if FLAT else 'headless.ps1 up -ListServer'))
         print('== %s' % self.script, flush=True)
+        self.take_away_left_behind()
         hands = player_hands()
         self.log_start = len(session_lines())
         self.log_from = self.log_start
         self.server_from = server_log_size()
+        self.server_start = self.server_from
         self.bot_env = script_bot_env(self.script)
         # The bot reads the gate from its start, so a run begins with none.
         with contextlib.suppress(FileNotFoundError):
@@ -2533,7 +2741,7 @@ class Run:
             for line in proc.stdout:
                 if BOT_JOINED in line:
                     joined.set()
-                output.put(line)
+                output.put((time.time(), line))
             output.put(None)
 
         def end_a_bot_that_does_not_join():
@@ -2544,7 +2752,7 @@ class Run:
         threading.Thread(target=read_bot, daemon=True).start()
         if not re.search(r'^unseen\b', self.script_text(), re.MULTILINE):
             threading.Thread(target=end_a_bot_that_does_not_join, daemon=True).start()
-        for line in iter(output.get, None):
+        for said_at, line in iter(output.get, None):
             log.write(line)
             # As it comes, so a driver beside the script can read it (live-pvp-hand.py).
             log.flush()
@@ -2553,11 +2761,14 @@ class Run:
             m = re.search(BOT_JOINED + r' ([0-9A-F]+)', line)
             if m:
                 self.bot_id = m.group(1)
+                # Once more: the server can hand the last bot's NPCs over a moment after that bot left.
+                if 'bot in world' not in self.times:
+                    self.take_away_left_behind()
                 self.times.setdefault('bot in world', now())
             m = re.search(r'NPC registered as actor ([0-9A-Fa-f]+)', line)
             if m:
                 self.npc_id = m.group(1)
-            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO vrswing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO waitfor inworld \d+|DO until \d+ .*|DO papyrus .*|DO pickup own|DO logmark|DO export .*|DO page .*|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|DO bots .*|DO measure .*|SHOT .*|--.*|done)$', line.rstrip())
+            m = re.search(r'\[script\] (CHECK .*|REQUIRE .*|DO face .*|DO console .*|DO key .*|DO f6|DO look .*|DO swing .*|DO vrswing .*|DO load last|DO load save .*|DO server restart.*|DO sleep \d+|DO waitfor inworld \d+|DO until \d+ .*|DO settle .*|DO note .*|DO go on|DO papyrus .*|DO pickup own|DO logmark|DO export .*|DO page .*|DO place .*|DO drop .*|DO grab .*|DO grip both \d+|DO release (?:left|right)|DO reach .*|DO hold .*|DO walk .*|DO bring .*|DO sample .*|DO watch (?:npc|copy) \d+|DO record .*|DO mark .*|DO menu .*|DO god on|DO god off|DO combat on|DO combat off|DO bots .*|DO measure .*|SHOT .*|--.*|done)$', line.rstrip())
             if m:
                 text = m.group(1)
                 if text.startswith('DO '):
@@ -2579,10 +2790,10 @@ class Run:
                         self.end_early(proc)
                         break
                 elif text.startswith('CHECK '):
-                    self.check(text[6:].strip())
+                    self.judge(text[6:].strip())
                 elif text.startswith('REQUIRE '):
                     reasons = len(self.invalid)
-                    self.check(text[8:].strip(), require=True)
+                    self.judge(text[8:].strip(), require=True)
                     if len(self.invalid) > reasons and self.can_end_here():
                         self.end_early(proc)
                         break
@@ -2680,7 +2891,7 @@ class Run:
                             self.results.append((False, text.strip(), 'not queued'))
                     except Exception as e:
                         print('   FAIL  swing: %s' % type(e).__name__, flush=True)
-                        self.results.append((False, text.strip(), type(e).__name__))
+                        self.results.append((False, text.strip(), reason_of(e)))
                 elif text.startswith('DO look '):
                     # "DO look <degrees> <ms> [hold <ms>] [back]": the headset turns from straight ahead to that yaw (positive
                     # turns left) over <ms>, holds, and with "back" turns straight ahead again over <ms>.
@@ -2734,7 +2945,7 @@ class Run:
                                                                               'queued' if r.get('queued') else r), flush=True)
                     except Exception as e:
                         print('   FAIL  look: %s' % type(e).__name__, flush=True)
-                        self.results.append((False, text.strip(), type(e).__name__))
+                        self.results.append((False, text.strip(), reason_of(e)))
                 elif text.strip() == 'DO f6':
                     # "DO f6": presses F6, which connects or disconnects the game.
                     # The client reads it with GetAsyncKeyState, which DevBench's keys do not reach, so it is pressed at the Windows level, as headless.ps1 does.
@@ -2745,6 +2956,16 @@ class Run:
                     print('   (F6 pressed)', flush=True)
                 elif text.startswith('DO key '):
                     parts = text.split()
+                    if not FLAT and parts[2] in CONTROLS:
+                        hand, what = CONTROLS[parts[2]]
+                        try:
+                            r = use_controls(parts[2], int(parts[3]))
+                            print("   (the %s controller's %s is used as key %s for %s ms: %s)" % (hand, 'trigger' if what == 'trigger' else 'stick', parts[2], parts[3],
+                                                                                              'queued' if r.get('queued') else r), flush=True)
+                        except Exception as e:
+                            print('   FAIL  key %s: %s' % (parts[2], type(e).__name__), flush=True)
+                            self.results.append((False, text.strip(), reason_of(e)))
+                        continue
                     pid, title = focused_window()
                     if pid is None or pid != checked_game_pid():
                         # The game ignores a key while another window has the focus, so whatever the key was to do does not happen.
@@ -2757,7 +2978,7 @@ class Run:
                         print('   (key %s held for %s ms: %s)' % (parts[2], parts[3], 'accepted' if r.get('accepted') else r), flush=True)
                     except Exception as e:
                         print('   FAIL  key %s: %s' % (parts[2], type(e).__name__), flush=True)
-                        self.results.append((False, text.strip(), type(e).__name__))
+                        self.results.append((False, text.strip(), reason_of(e)))
                 elif text.startswith('DO papyrus '):
                     # "DO papyrus <Script> <Function> <self> [form ...]": a native function called on a reference,
                     # with forms as its arguments (hex ids).
@@ -2804,6 +3025,13 @@ class Run:
                 elif text.startswith('DO until '):
                     words = text.split(' ', 3)
                     self.open_gate(int(words[2]), words[3])
+                elif text.startswith(check_timing.SETTLE):
+                    self.settle(*check_timing.read_settle(text), said_at)
+                elif text.startswith(check_timing.NOTE):
+                    self.note(check_timing.read_note(text))
+                elif text == check_timing.GO_ON:
+                    self.held_before = set()
+                    self.let_bot_go_on()
                 elif text.startswith('DO waitfor inworld '):
                     # "DO waitfor inworld <seconds>": the driver waits until the player is in the world again after a load or a travel.
                     # A game still loading answers only its health, so a check asked then times out and proves nothing.
@@ -2981,6 +3209,7 @@ class Run:
                         is_left = not is_left
                         print('   (the other hand can: grabbing with the %s)' % ('left' if is_left else 'right'), flush=True)
                         can = True
+                    lines_before = len(session_lines())
                     grab = papyrus_global('HiggsVR', 'GrabObject', [{'form': '0x' + ref}, is_left]) if ref else 'nothing dropped'
                     # HIGGS pulls the object to the hand first and holds it only on arrival, so one far off takes longer
                     # than one at hand: a single reading after 1 s said "holds None" of a bear still on its way.
@@ -2991,6 +3220,9 @@ class Run:
                         # An empty hand may answer with no form at all, or with an empty one.
                         held_id = held.get('formId') if isinstance(held, dict) else None
                         ok = bool(ref) and bool(held_id) and int(held_id, 16) & 0xFFFFFFFF == int(ref, 16) & 0xFFFFFFFF
+                    # HIGGS lets a living NPC go again within a second, which can fall between two readings; the client logs each hold.
+                    if ref and not ok and any(re.search(r'HeldActor: 0*%s \(.*\) is in this player' % ref.lstrip('0'), line, re.I) for line in session_lines()[lines_before:]):
+                        ok, held = True, 'it for a moment, as the client logged'
                     print('   (HIGGS: can grab %s, grab %s, after %.1f s holds %s)' % (can, grab, time.time() - t0, held), flush=True)
                     # A hand that did not close says nothing about what the script guards: the run is INVALID, not failed.
                     if not pull_only and ok:
@@ -3294,6 +3526,9 @@ class Run:
         # What looked wrong on screen while it ran, after every script: reported here, judged only by "CHECK smooth".
         self.jank = jank(session_lines()[self.log_start:])
         print('   jank: %s' % jank_text(self.jank), flush=True)
+        # What the server's sync audit said meanwhile, judged only by "CHECK server logged | absent Audit: ...": a test shows what it does not ask about.
+        self.audit = audit_found('\n'.join(server_lines_from(self.server_start)))
+        print('   audit: %s' % audit_text(self.audit), flush=True)
         # The bot's own checks ("expect ..."), which the game is not asked about: its verdict is the last word of its log.
         # Without this a script that only uses them -- live-sender, the real game as the sender -- read as "not run".
         with io.open(os.path.join(RELEASE, 'logs', self.script + '-bot.log'), encoding='utf-8', errors='replace') as f:
@@ -3302,7 +3537,7 @@ class Run:
         # "no clash relayed yet"): what follows then tests something else, often nothing.
         for line in text.splitlines():
             if re.search(r'\[(warning|error)\] (Line \d+:|\[script\] (?!FAILED line|\d+ of \d+ checks failed))', line) and 'checks failed' not in line:
-                self.invalid.append('bot: ' + line.split('] ', 2)[-1].strip())
+                self.invalid.append('bot: ' + check_timing.name_source_lines(self.script_text(), line.split('] ', 2)[-1].strip()))
         verdict = re.findall(r'\[script\] all (\d+) checks passed|\[script\] (\d+) of (\d+) checks failed', text)
         if verdict:
             passed_all, failed, of = verdict[-1]
@@ -3325,6 +3560,25 @@ class Run:
             if self.ended_early:
                 self.undo_what_ended_early()
         return self.results
+
+    def take_away_left_behind(self):
+        """Take the characters the bots before left in this game out of it, so they attack nobody in this script."""
+        lines = session_lines()
+        # A game started again since begins its log anew.
+        looked_to = Run.looked_to if Run.looked_to <= len(lines) else 0
+        unread = False
+        for form, name in left_behind(lines, looked_to).items():
+            shown = papyrus('ObjectReference', 'GetDisplayName', form)
+            unread |= shown is None
+            # The game can have given the id to another character since: one of another name is left alone.
+            if shown != name:
+                continue
+            papyrus('ObjectReference', 'Disable', form, [False])
+            papyrus('ObjectReference', 'Delete', form)
+            print('   (%s %s, left here by a bot before, was taken away)' % (name, form), flush=True)
+        # One the game did not answer about is asked after again, before the next script.
+        if not unread:
+            Run.looked_to = len(lines)
 
     def can_end_here(self):
         """
@@ -3390,19 +3644,14 @@ class Run:
         @param seconds How long to wait at most.
         @param check The line after CHECK that is waited for; it records no pass or failure.
         """
-        results, invalid = len(self.results), len(self.invalid)
         started = time.time()
         passed = False
         while not passed and time.time() - started < seconds:
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.check(check)
-            passed = len(self.results) > results and self.results[-1][0] is True
-            del self.results[results:], self.invalid[invalid:]
+            passed = self.holds(check)
             if not passed:
-                time.sleep(0.25)
+                time.sleep(ASK_AGAIN)
         print('   (waited %.1f s for %s%s)' % (time.time() - started, check, '' if passed else ': it did not happen'), flush=True)
-        with io.open(os.path.join(RELEASE, GATE_FILE), 'a', encoding='utf-8') as f:
-            f.write('end\n')
+        self.let_bot_go_on()
 
     def has_done_line(self):
         """Whether the script marks its end with "log done"."""
@@ -3435,6 +3684,10 @@ class Run:
 
 # What a check says when the game did not answer.
 COULD_NOT_ASK = 'could not ask the game'
+# What a check this file does not know says: the script asks nothing with it, so its run is INVALID and not a failure.
+NO_SUCH_CHECK = 'there is no such check'
+# The checks of a copy that a "ref <hex>" line can ask of an actor of the game's own too.
+COPY_CHECKS_OF_REFS = ('lefthand', 'righthand', 'equipped', 'unequipped', 'standing', 'lying', 'down')
 # Result rows that are not checks: what an action of the script reported when it could not be done.
 ACTION_ROWS = ('DO ', 'screenshot ', 'console ', 'server restart', 'load last', 'load save ')
 
@@ -3443,6 +3696,17 @@ ACTION_ROWS = ('DO ', 'screenshot ', 'console ', 'server restart', 'load last', 
 RED_ENV = {'live-loss-playback': 'STBOT_RELIABLE_MOVEMENT'}
 # Scripts that start with the game offline: the bot has no player to clone, so it stands far off with an empty body, which the game never has to draw.
 OFFLINE_START = {'live-connect-default'}
+
+
+def late_text(run):
+    """
+    Name the checks that passed only after they were asked again, so a pass that came late is not taken for one in time.
+
+    @param run The run.
+    @return What to put behind the verdict, or nothing when every check held at once.
+    """
+    late = getattr(run, 'late', [])
+    return ' (late: %s)' % ', '.join('%s after %.1f s' % (check, waited) for check, waited in late) if late else ''
 
 
 def verdict(run, results, expect_fail):
@@ -3493,7 +3757,7 @@ def verdict(run, results, expect_fail):
         return 'failed', 'FAILED: ' + '; '.join(bad)
     if skipped:
         return 'inconclusive', 'INCONCLUSIVE: nothing to judge in ' + '; '.join(skipped)
-    return 'ok', 'ok'
+    return 'ok', 'ok' + late_text(run)
 
 
 def write_report(rows, setup):
@@ -3596,17 +3860,41 @@ def run_script(name, expect_fail, facts):
     lines = session_lines()
     fps, network = run_conditions(lines[getattr(run, 'log_start', 0):], getattr(run, 'bot_env', os.environ))
     record(dict({'time': started, 'script': name, 'build': client_build(lines), 'verdict': kind, 'expect_fail': expect_fail,
-                 'times': dict(run.times, checked=now()), 'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
+                 'times': dict(run.times, checked=now()), 'late': run.late, 'saved': round(run.saved, 1), 'fps': fps, 'network': network, 'invalid': run.invalid, 'jank': {kind: count for kind, (count, _, _) in getattr(run, 'jank', {}).items()},
+                 'audit': {name: count for name, (count, _) in getattr(run, 'audit', {}).items()},
                  'checks': [{'result': 'skip' if ok is None else ('pass' if ok else 'fail'), 'check': text, 'detail': str(detail)[:300]}
                             for ok, text, detail in results]}, **facts))
     time.sleep(BOT_ENDED_PAUSE if run.ended_early else BOT_GONE_PAUSE)
     return run, results, kind, note
 
 
+def print_unproven():
+    """Print the live scripts that prove nothing so far, by the history of their runs."""
+    folder = os.path.join(ROOT, 'Code', 'bot', 'scripts')
+    scripts = {}
+    for name in os.listdir(folder):
+        if name.startswith('live-') and name.endswith('.txt'):
+            with io.open(os.path.join(folder, name), encoding='utf-8', errors='replace') as f:
+                scripts[name[:-len('.txt')]] = f.read()
+    print('\n'.join(unproven_tests.explain(unproven_tests.unproven(scripts, unproven_tests.read_history(HISTORY)), len(scripts))))
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != '--flat']
     if args == ['--list']:
         print('\n'.join(ALL))
+        return 0
+    # --changed [<commit>]: the scripts that belong to what changed since that commit, or since the last one; --list only names them.
+    if args[:1] == ['--changed']:
+        only_list = '--list' in args
+        commit = next((a for a in args[1:] if not a.startswith('--')), None)
+        picked, areas, unknown = tests_for_change.tests_for(tests_for_change.changed_files(commit), ALL)
+        print('\n'.join(tests_for_change.explain(picked, areas, unknown)), flush=True)
+        if only_list or not picked:
+            return 0
+        args = picked
+    if args == ['--unproven']:
+        print_unproven()
         return 0
     if args[:1] == ['--sessions']:
         print_sessions(args[1:] or ALL)
@@ -3649,7 +3937,7 @@ def main():
         if rig_batches.comes_by_chance(data.decode('utf-8', errors='replace')):
             by_chance.add(name)
         with io.open(os.path.join(RELEASE, 'scripts', name + '.txt'), 'wb') as f:
-            f.write(add_gates(data.decode('utf-8')).encode('utf-8'))
+            f.write(add_gates(check_timing.add_holds(data.decode('utf-8'), GATE_FILE)).encode('utf-8'))
 
     if not ensure('tcai', 'is Off'):
         print('Could not switch combat AI off; wildlife may attack the player during the run.')

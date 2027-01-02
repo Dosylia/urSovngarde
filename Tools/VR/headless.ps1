@@ -943,8 +943,9 @@ try {
     if ($WithPlayer) {
         $playerSaveName = Copy-PlayerSave $playerProfileDir
         if ($playerSaveName -eq $Save) { Write-Host 'Both games load the same save: the two characters have the same name.' -ForegroundColor Yellow }
-        if (-not (Test-Path -LiteralPath $twoGamesMarker)) { New-Item -ItemType File -Force -Path $twoGamesMarker | Out-Null; Add-RunState 'markerMade' $true }
     }
+    # Without the marker the second game closes at once, as it finds the first one's window.
+    if ($Twin -and -not (Test-Path -LiteralPath $twoGamesMarker)) { New-Item -ItemType File -Force -Path $twoGamesMarker | Out-Null; Add-RunState 'markerMade' $true }
     Set-RigConnect
 
     if (-not $playersSteamVr) {

@@ -44,6 +44,7 @@ wait 3
 
 # A right-handed player's copy holds the sword in its right hand (live-weapon-grip-left is the left-handed case).
 log REQUIRE copy 3d
+log REQUIRE view copy
 # Where the copy's sword node was drawn, as the client logs it: the game rebuilds it from the animation before a node check can read it.
 # Within 15 units of the right hand, and 20 to 99 from the left one.
 log CHECK logged VRBodySync: actor \w+ holds its weapons right-handed: WEAPON [2-9]\d\.\d units from the left hand and (\d|1[0-4])\.\d from the right
@@ -54,7 +55,12 @@ log CHECK logged GripDiag: copy [0-9A-F]+ right hand .* attach node at \((.+?)\)
 log CHECK logged GripDiag: copy [0-9A-F]+ right hand holds .*\(scales: hand [\d.]+, weapon 1\.00;
 log CHECK logged PhysicsProbe: actor [0-9A-F]+ right weapon drawn at .*its blade reaches (5[89]|6\d);
 log SHOT grip of copy
-wait 4
+# The sync audit compares that grip with the one its player's own game tells: here the bot tells of a sword 35 units over its hand, and the server must name the difference.
+audit keep player-held me form:12EB7 0 0 1 1 0
+audit keep player-grip me/1 0 0 350 1000 0 0 0 1000
+wait 12
+log CHECK server logged Audit: differs kind=player-grip tick=\d+ weapon in the right hand of actor \w+.*: sits [2-9]\d cm off and turned \d+ degrees there from how .*'s own hand has it, size 1000 there
+audit keep none
 log CHECK game alive
 wait 3
 log done

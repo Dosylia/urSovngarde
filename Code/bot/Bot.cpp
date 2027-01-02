@@ -1,4 +1,5 @@
 #include "Bot.h"
+#include "AuditPlant.h"
 #include "BotParse.h"
 #include <filesystem>
 #include "../common/BuildVersion.h"
@@ -543,13 +544,18 @@ void Bot::ApplyFakeNetwork() noexcept
 }
 
 /**
- * Send an audit report a test plants: an hour this bot's game shows, or a test event it saw now.
+ * Send an audit report a test plants: an hour this bot's game shows, or a test event it saw now; or keep a state to report at every mark.
  *
- * @param acArgs "time <hour>" or "probe <hex subject>".
+ * @param acArgs "time <hour>", "probe <hex subject>", or "keep ..." (KeepAuditState).
  * @return True: the script goes on whatever happened.
  */
 bool Bot::RunAuditCommand(const std::vector<std::string>& acArgs) noexcept
 {
+    if (!acArgs.empty() && acArgs[0] == "keep")
+    {
+        KeepAuditState({acArgs.begin() + 1, acArgs.end()});
+        return true;
+    }
     RequestAuditReport report{};
     report.SampleTick = GetClock().GetCurrentTick();
     // Without the server's clock a probe would read as a state, and a state as of no moment.
@@ -566,12 +572,67 @@ bool Bot::RunAuditCommand(const std::vector<std::string>& acArgs) noexcept
         report.Records.push_back(AuditRecord{AuditKinds::kProbe, subject, 0, report.SampleTick, {}});
     else
     {
-        spdlog::error("[script] audit needs 'time <hour>' or 'probe <hex subject>'");
+        spdlog::error("[script] audit needs 'time <hour>', 'probe <hex subject>' or 'keep <kind> me|other|npc <number ...>'");
         return true;
     }
     SendMsg(report);
     spdlog::info("[script] audit {} sent at tick {}", acArgs[0], report.SampleTick);
     return true;
+}
+
+/**
+ * Keep a state to report at every mark of the server's clock, as a game does, in place of the one kept of the same kind, subject and detail.
+ *
+ * @param acArgs "none" to keep nothing more, or "<kind> me|other|npc[/<detail>] <number ...>": a number, "form:<hex>" for a Skyrim form's mod and base, or "pieces:<hex>,..." for worn pieces.
+ */
+void Bot::KeepAuditState(const std::vector<std::string>& acArgs) noexcept
+{
+    if (!acArgs.empty() && acArgs[0] == "none")
+    {
+        m_auditStates.clear();
+        spdlog::info("[script] audit: no state kept any more");
+        return;
+    }
+    uint16_t kind = acArgs.size() >= 2 ? AuditKinds::kNone + 1 : AuditKinds::kCount;
+    while (kind < AuditKinds::kCount && acArgs[0] != AuditKinds::NameOf(kind))
+        ++kind;
+    // "me/1": the record's second key, as the hand of a weapon (AuditKinds::kPlayerGrip), goes after the one it is of.
+    const std::string cOfWhom = acArgs.size() >= 2 ? acArgs[1].substr(0, acArgs[1].find('/')) : "";
+    const uint64_t cDetail = acArgs.size() >= 2 && cOfWhom.size() < acArgs[1].size() ? std::strtoull(acArgs[1].c_str() + cOfWhom.size() + 1, nullptr, 10) : 0;
+    uint32_t subject = cOfWhom == "me" ? m_serverId : 0;
+    for (const auto& actor : m_actors)
+    {
+        const bool cIsOwnNpc = actor.OwnedByUs && !actor.IsPlayer && actor.ServerId != m_serverId;
+        const bool cIsOther = actor.IsPlayer && actor.ServerId != m_serverId;
+        if ((cOfWhom == "npc" && cIsOwnNpc) || (cOfWhom == "other" && cIsOther))
+            subject = actor.ServerId;
+    }
+    AuditRecord record{kind, subject, cDetail, 0, {}};
+    const bool cIsRead = kind < AuditKinds::kCount && subject != 0 && AuditPlant::ReadNumbers({acArgs.begin() + std::min<size_t>(acArgs.size(), 2), acArgs.end()}, m_skyrimModId, record.Numbers);
+    if (!cIsRead)
+    {
+        spdlog::error("[script] audit keep: a kind this build does not know, nobody to tell it of, or a number it cannot read");
+        return;
+    }
+    std::erase_if(m_auditStates, [&record](const AuditRecord& acKept) { return acKept.Kind == record.Kind && acKept.Subject == record.Subject && acKept.Detail == record.Detail; });
+    m_auditStates.push_back(std::move(record));
+    spdlog::info("[script] audit: {} of {:X} is reported at every mark from now on", acArgs[0], subject);
+}
+
+/**
+ * Report the states kept (KeepAuditState), once at each new mark of the server's clock.
+ */
+void Bot::ReportAuditStates() noexcept
+{
+    const uint64_t cTick = GetClock().GetCurrentTick();
+    const uint64_t cMark = AuditKinds::MarkOf(cTick);
+    if (cTick == 0 || m_auditStates.empty() || cMark == m_lastAuditMark)
+        return;
+    m_lastAuditMark = cMark;
+    RequestAuditReport report{};
+    report.SampleTick = cTick;
+    report.Records.assign(m_auditStates.begin(), m_auditStates.end());
+    SendMsg(report);
 }
 
 // The NPCs this bot runs, as a game reports what it has loaded, with whom they fight ("npc fights").
@@ -683,6 +744,7 @@ void Bot::Tick() noexcept
             UpdateSpeech(now);
         if (m_npcFightTarget && now - m_lastPresence >= 2s)
             SendPresence();
+        ReportAuditStates();
         if (m_healthRestorePending && now >= m_healthRestoreAt)
         {
             m_healthRestorePending = false;
@@ -1066,6 +1128,7 @@ void Bot::FollowHostOnceThere(const KnownPlayer& acPlayer) noexcept
 
 /**
  * Move into the cell the host just entered, so a load door does not leave the bot outside.
+ * A bot near a host who only crossed an outdoor cell border stays where it stands, and goes on with its walk.
  *
  * @param acCell The cell the host entered.
  * @param acWorldSpace Its worldspace, empty for an interior.
@@ -1079,6 +1142,14 @@ void Bot::FollowHostIntoCell(const GameId& acCell, const GameId& acWorldSpace) n
     const KnownPlayer* pHost = Host();
     if (!pHost)
         return;
+
+    if (HostWhereabouts::IsStillBeside(acWorldSpace, m_worldSpace, glm::distance(pHost->Position, m_position)))
+    {
+        const glm::vec3 cWalkTarget = m_walkTarget;
+        EnterCellAt(acCell, acWorldSpace, m_position);
+        m_walkTarget = cWalkTarget;
+        return;
+    }
 
     // Beside the host rather than inside them, and at their height: an interior has no terrain to stand on and
     // the exterior z the bot was carrying would put it through the floor or in the sky.
@@ -2767,6 +2838,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
     // owns, at the pace it arrived and starting from where that body stands now. With "noactions", only movement, variables
     // and pose go out: the recording's own moveStart cannot start a copy that something else should have started.
     // With "skip <event>", the actions of that name are left out, as a copy that refused that one action.
+    // Played on an NPC, a player's headset pose is left out: a game sends none for an NPC that no hand holds, and it would bend the copy's legs in place of its walk.
     // A death the recording holds kills the NPC it is played on at the same moment (live-death-replay).
     if (name == "replay")
     {
@@ -2864,6 +2936,8 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
                 message.Tick = cTick;
                 ReferenceUpdate& update = message.Updates[m_replayTarget];
                 update = captured.Update;
+                if (asNpc)
+                    update.UpdatedVRPose = {};
                 if (m_hasHandTargets && update.UpdatedVRPose.HasData)
                 {
                     update.UpdatedVRPose.HasHandCheck = true;
@@ -4050,6 +4124,8 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
 
     // "audit time <hour>": this bot's game shows that hour, as a game's audit report says it (RequestAuditReport), so the server's hour check is tested.
     // "audit probe <hex subject>": this bot saw a test event now, which no other game sees, so the server names the games that missed it.
+    // "audit keep <kind> me|other|npc[/<detail>] <number ...>": this bot's game reports that state at every mark, as a player's game does, so a copy of it here is compared.
+    // "audit keep none": it reports none any more.
     if (name == "audit")
         return RunAuditCommand(args);
 

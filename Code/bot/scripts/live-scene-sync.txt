@@ -28,8 +28,14 @@ wait 10
 log REQUIRE logged CharacterSpawnRequest, server id: \w+, form id: 1C1B4,
 
 log -- the scene begins here, with Urag a copy
+# A scene plays only while its quest runs (DA04, Discerning the Transmundane).
+log DO papyrus Quest Start 2D512
+wait 3
+log REQUIRE papyrus Quest IsRunning 2D512 is true
 log DO papyrus Scene Start 2726E
-wait 50
+wait 4
+log REQUIRE scene 2726E playing
+wait 46
 log REQUIRE scene 2726E playing
 log CHECK logged SceneSync: scene 2726E has stood in phase 0 for 45 s, waiting on package action 1 of 1C1B4, run by another game
 log CHECK absent SceneSync: package action 1 of scene 2726E set complete here

@@ -4,28 +4,33 @@
 #
 # Lurker, Netch and Seeker have their own replacer folders since 2026-09-30/10-01, and the game picks them up; what
 # was left open is whether a copy of one on the *other* player's screen then moves its legs, which needed two real
-# games. One game and this bot will do: the game spawns the creature and lets it attack the player (combat AI on,
-# god mode on), this bot records the stream the server relays for it, registers a creature of the same kind itself,
-# and plays the stream back. The game's copy of that creature is then asked whether its animation graph has a speed
-# while it travels ("gait").
+# games. One game and this bot will do: the game spawns the creature and makes it walk to the player, this bot records
+# the stream the server relays for it, registers a creature of the same kind itself, and plays the stream back.
+# The game's copy of that creature is then asked whether its animation graph has a speed while it travels ("gait").
+# Each is put 2400 units off, far enough to walk for the whole recording, and made peaceful: one that fights stops to cast.
+# The recording starts after that move, or the jump would count as its way; one that covers little ground judges nothing.
+# The recorded creature is switched off before its like is brought, as two of a kind side by side are what a doubled NPC looks like.
 log live creatures
 waitfor connected 45
 collect spawn ownership
 expect known me
 waitfor known other 40
 wait 6
-log DO god on
-wait 2
-log DO combat on
-wait 2
 
-log -- seeker: the game spawns one, and it comes for the player
-log DO console player.placeatme Dragonborn.esm:01EEC9 1
-wait 6
+log -- seeker: the game spawns one, and it walks to the player
+log DO place Dragonborn.esm:01EEC9
+wait 4
+log DO papyrus Actor SetActorValue placed s:Aggression f:0
+log DO papyrus Actor StopCombat placed
+log DO papyrus Actor KeepOffsetFromActor placed 14 f:0 f:0 f:0 f:0 f:0 f:0 f:300 f:150
+log DO papyrus ObjectReference MoveTo placed 14 f:2400 f:0 f:0 b:false
+wait 3
 capture base 1EEC9 12
+log REQUIRE bot absent Captured \d+ updates of .* [0-5]?\d?\d units travelled
+log DO papyrus ObjectReference Disable placed b:false
 log -- a creature of the same kind, brought by this bot, plays that back
 npc captured
-waitfor owned == 1 20
+waitfor ownedby mynpc me 20
 wait 6
 log CHECK npc exists
 log CHECK npc gait walking 9
@@ -33,13 +38,20 @@ replay npc 2
 log SHOT seeker of npc
 wait 4
 
-log -- lurker: the game spawns one, and it comes for the player
-log DO console player.placeatme Dragonborn.esm:014494 1
-wait 6
+log -- lurker: the game spawns one, and it walks to the player
+log DO place Dragonborn.esm:014494
+wait 4
+log DO papyrus Actor SetActorValue placed s:Aggression f:0
+log DO papyrus Actor StopCombat placed
+log DO papyrus Actor KeepOffsetFromActor placed 14 f:0 f:0 f:0 f:0 f:0 f:0 f:300 f:150
+log DO papyrus ObjectReference MoveTo placed 14 f:2400 f:0 f:0 b:false
+wait 3
 capture base 14494 12
+log REQUIRE bot absent Captured \d+ updates of .* [0-5]?\d?\d units travelled
+log DO papyrus ObjectReference Disable placed b:false
 log -- a creature of the same kind, brought by this bot, plays that back
 npc captured
-waitfor owned == 2 20
+waitfor ownedby mynpc me 20
 wait 6
 log CHECK npc exists
 log CHECK npc gait walking 9
@@ -47,13 +59,20 @@ replay npc 2
 log SHOT lurker of npc
 wait 4
 
-log -- netch: the game spawns one, and it comes for the player
-log DO console player.placeatme Dragonborn.esm:02173B 1
-wait 6
+log -- netch: the game spawns one, and it walks to the player
+log DO place Dragonborn.esm:02173B
+wait 4
+log DO papyrus Actor SetActorValue placed s:Aggression f:0
+log DO papyrus Actor StopCombat placed
+log DO papyrus Actor KeepOffsetFromActor placed 14 f:0 f:0 f:0 f:0 f:0 f:0 f:300 f:150
+log DO papyrus ObjectReference MoveTo placed 14 f:2400 f:0 f:0 b:false
+wait 3
 capture base 2173B 12
+log REQUIRE bot absent Captured \d+ updates of .* [0-5]?\d?\d units travelled
+log DO papyrus ObjectReference Disable placed b:false
 log -- a creature of the same kind, brought by this bot, plays that back
 npc captured
-waitfor owned == 3 20
+waitfor ownedby mynpc me 20
 wait 6
 log CHECK npc exists
 log CHECK npc gait walking 9
@@ -61,9 +80,5 @@ replay npc 2
 log SHOT netch of npc
 wait 4
 
-log DO combat off
-wait 2
-log DO god off
-wait 2
 log done
 stop

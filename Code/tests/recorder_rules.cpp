@@ -124,3 +124,13 @@ TEST_CASE("a recording piece is named by its local start time, sortable and uniq
     start.tm_sec = 3;
     REQUIRE(RecordingChunks::ChunkName(start) == "session-2026-12-08-090503");
 }
+
+TEST_CASE("a bot stays where it stands when the host crosses an outdoor cell border near it, and follows them anywhere else", "[bot]")
+{
+    const GameId cTamriel(0, 0x3C);
+    const GameId cOther(0, 0x1691D);
+    REQUIRE(HostWhereabouts::IsStillBeside(cTamriel, cTamriel, 200.f));
+    REQUIRE_FALSE(HostWhereabouts::IsStillBeside(cTamriel, cTamriel, 9000.f));
+    REQUIRE_FALSE(HostWhereabouts::IsStillBeside(cOther, cTamriel, 200.f));
+    REQUIRE_FALSE(HostWhereabouts::IsStillBeside(GameId{}, GameId{}, 200.f));
+}

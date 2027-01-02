@@ -4,6 +4,7 @@
 #
 # The player stands at the rig's start for two minutes; the bot plants nothing.
 # The minute's game-time line must show the player's reports compared and none differing, and no "Audit: differs" line may open.
+# A "still differed" line is not looked for: it closes a difference opened before this script, such as one the test before it planted.
 log live audit quiet
 waitfor connected 45
 expect known me
@@ -15,7 +16,6 @@ wait 130
 log CHECK server logged Audit: minute tick=\d+ kind=game-time compared=[1-9]\d* agreed=[1-9]\d* differed=0
 log CHECK server logged Audit: minute tick=\d+ kind=clock player=\d+ reports=[1-9]\d* leastms=-?\d+ medianms=-?\d+ mostms=-?\d+
 log CHECK server absent Audit: differs
-log CHECK server absent Audit: still differed
 log CHECK game alive
 log done
 stop

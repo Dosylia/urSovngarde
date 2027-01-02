@@ -1,7 +1,9 @@
 # A unique NPC that died here only as a copy stands up again when this game takes it over: its owner had it alive.
 #
 #   python Tools\VR\live-check.py live-takeover-copy-death
-#   python Tools\VR\live-check.py --expect-fail live-takeover-copy-death     on a build without the change: must be RED
+#
+# known red: T-402
+# The game that takes him over still keeps him dead for everyone: the change that stands him up is not written.
 #
 # In the Helgen intro, Lokir's copy died in one game during the cart ride while its owner's game had him alive.
 # That game later took him over and kept him dead for everyone, which would break the execution scene (play, 2026-12-12).

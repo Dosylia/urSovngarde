@@ -1,0 +1,261 @@
+# An NPC that comes to the player holds here what it holds in its own game, eight times in a row.
+#
+#   python Tools\VR\live-check.py live-npc-arrives-armed
+#
+# The bot runs each Anoriath out of the player's range, gives him his things and a weapon in hand, and then brings him to the player.
+# This game makes the copy, takes the things off that it came with, and puts on those of its owner.
+# He holds a hunting bow, the weapon the copy comes with: taken off and put back in one go, the game empties the hand a frame later.
+# In the last round he holds a steel dagger and carries an imperial sword, a better weapon, which the game would take up by itself.
+# Forty gold each, so that the copy never has the same things already, which would leave it as it is.
+# Eight in a row, as a weapon is lost only when the game's other jobs still run at that moment: about one in three without the fix.
+# A temporary NPC, so that this game, the party's leader, does not claim him.
+# A round counts only when (REQUIRE) the bot had him hold the weapon before he came, and his copy is here with both weapons.
+log live npc arrives armed
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+log DO god on
+wait 2
+
+log -- round 1: a bow, the weapon his copy comes with
+cell 133C6
+npc temp 13B97
+waitfor owned == 1 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 13985 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13985 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13985
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log CHECK npc righthand 13985
+log CHECK npc equipped 13985
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log -- round 2: a bow, the weapon his copy comes with
+cell 133C6
+npc temp 13B97
+waitfor owned == 2 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 13985 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13985 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13985
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log CHECK npc righthand 13985
+log CHECK npc equipped 13985
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log -- round 3: a bow, the weapon his copy comes with
+cell 133C6
+npc temp 13B97
+waitfor owned == 3 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 13985 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13985 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13985
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log CHECK npc righthand 13985
+log CHECK npc equipped 13985
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log -- round 4: a bow, the weapon his copy comes with
+cell 133C6
+npc temp 13B97
+waitfor owned == 4 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 13985 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13985 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13985
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log CHECK npc righthand 13985
+log CHECK npc equipped 13985
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log -- round 5: a bow, the weapon his copy comes with
+cell 133C6
+npc temp 13B97
+waitfor owned == 5 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 13985 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13985 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13985
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log CHECK npc righthand 13985
+log CHECK npc equipped 13985
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log -- round 6: a bow, the weapon his copy comes with
+cell 133C6
+npc temp 13B97
+waitfor owned == 6 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 13985 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13985 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13985
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log CHECK npc righthand 13985
+log CHECK npc equipped 13985
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log -- round 7: a bow, the weapon his copy comes with
+cell 133C6
+npc temp 13B97
+waitfor owned == 7 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 13985 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13985 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13985
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log CHECK npc righthand 13985
+log CHECK npc equipped 13985
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log -- round 8: a dagger in hand, and a sword he carries
+cell 133C6
+npc temp 13B97
+waitfor owned == 8 20
+wait 1
+additem 261C0 1 npc
+additem 13910 1 npc
+additem 13912 1 npc
+additem F 40 npc
+additem 135B8 1 npc
+additem 13986 1 npc
+wait 1
+equip 261C0 noslot npc
+equip 13910 noslot npc
+equip 13912 noslot npc
+equip 13986 npc
+wait 1
+log REQUIRE bot logged \[script\] NPC \w+ equips 13986
+cell back
+wait 1
+npcmove here
+wait 6
+log REQUIRE npc exists
+log REQUIRE npc count F 40
+log REQUIRE npc count 135B8 1
+log CHECK npc righthand 13986
+log CHECK npc equipped 13986
+wait 2
+npcmove 0 0 0 cell 133C6
+wait 2
+
+log DO god off
+wait 1
+log done
+stop

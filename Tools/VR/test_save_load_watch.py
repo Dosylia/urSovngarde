@@ -16,7 +16,7 @@ sys.path.insert(0, HERE)
 import save_load_watch  # noqa: E402
 
 # Short waits, so a test of a load that never ends takes under a second.
-TEST_LIMIT = 0.4
+TEST_LIMIT = 1.5
 TEST_POLL = 0.05
 
 

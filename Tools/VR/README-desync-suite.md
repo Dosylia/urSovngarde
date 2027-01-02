@@ -47,12 +47,12 @@ An extra test, not part of `--all`: two real games on this PC, one server, each 
 Everything it needs is off unless asked for: the marker file for the first three lines below, the variable `TWO_GAMES_SECOND`, set by the anchor, for the second game's SteamVR role.
 
 ```
-create the empty file %LOCALAPPDATA%\SkyrimTogetherVR\two-games.on
 powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 up -AutoConnect -Twin
 python Tools\VR\two-games.py --minutes 10
 powershell -ExecutionPolicy Bypass -File Tools\VR\headless.ps1 down            twice: the second puts the saves back
-delete the marker file
 ```
+
+`up -Twin` makes the marker file `%LOCALAPPDATA%\SkyrimTogetherVR\two-games.on`, and `down` takes it away again.
 
 Results are in `build\desync\two-games`: `watch.json` and a picture from each game; the script prints the rest.
 On a server elsewhere, add `-ServerAddress <address:port> -ServerPassword <password>` to `up`: no local server starts, and the password goes only into the connect file, which `down` puts back.

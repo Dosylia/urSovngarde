@@ -26,11 +26,13 @@ stay
 # Combat AI is off for the whole run (live-check.py sees to it), so the Seeker stands there.
 log -- 1. a creature the game spawns itself, next to the player
 log DO console player.placeatme 0201EEC9 1
+# One rolled from a level list, whose base the game makes at run time: the server sends the list it came from, not that base.
+log DO console player.placeatme BEDE5 1
 wait 10
 
 log -- 2. the game goes offline; this bot is given the creature
 log DO f6
-waitfor owned >= 1 60
+waitfor owned >= 2 60
 wait 5
 log REQUIRE bot logged Actor \w+ is now player \d+'s at epoch
 
@@ -39,8 +41,9 @@ log DO logmark
 log DO f6
 wait 12
 log CHECK game alive
-# Its own Seeker is the bot's character again, and is not announced as a new one.
-log CHECK logged HandedAway: server character \w+ is this game's own actor \w+ come back
+# Its own Seeker and refugee are the bot's characters again, and are not announced as new ones.
+log CHECK atleast 2 HandedAway: server character \w+ is this game's own actor \w+ come back
+log CHECK absent HandedAway: .* is another creature now
 log CHECK absent Entity: local actor FF[0-9A-F]+ has server id
 log done
 stop

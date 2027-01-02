@@ -26,6 +26,9 @@ log CHECK logged NpcHitDiag: \w+ \([^)]*\) now fights player \d+ \(this player\)
 
 log -- the player unseen, the bear is set on the bot's character
 log DO console tdetect
+# Still in its fight, the game leaves it on the one it has.
+log DO papyrus Actor StopCombat placed
+wait 1
 log DO papyrus Actor StartCombat placed copy
 wait 6
 log REQUIRE placed fights copy

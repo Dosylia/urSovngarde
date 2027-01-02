@@ -58,6 +58,7 @@ holdpose on
 replay me 3
 wait 6
 log REQUIRE copy 3d
+log REQUIRE view copy
 # Where the copy's attach nodes were drawn, as the client logs them: the game rebuilds them from the animation before a node check can read them.
 # Each node within 15 units of the hand that holds it, and 20 to 99 from the other one.
 log CHECK logged VRBodySync: actor \w+ holds its weapons left-handed: WEAPON (\d|1[0-4])\.\d units from the left hand and [2-9]\d\.\d from the right, SHIELD [2-9]\d\.\d units from the left hand and (\d|1[0-4])\.\d from the right

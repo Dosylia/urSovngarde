@@ -24,6 +24,10 @@ waitfor owned == 1 20
 wait 3
 
 log -- his scene starts a line, which waits
+# A scene plays only while its quest runs (MQ102, Before the Storm).
+log DO papyrus Quest Start 4E50D
+wait 3
+log REQUIRE papyrus Quest IsRunning 4E50D is true
 log DO papyrus Scene ForceStart D50F3
 wait 2
 log REQUIRE scene D50F3 playing
