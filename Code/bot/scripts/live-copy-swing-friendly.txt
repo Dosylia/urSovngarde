@@ -1,0 +1,55 @@
+# Another player's swing that reaches a friendly NPC only in this game starts no fight.
+#
+#   python Tools\VR\live-check.py live-copy-swing-friendly
+#   python Tools\VR\live-check.py --flat live-copy-swing-friendly            the same on the flat rig
+#   python Tools\VR\live-check.py --expect-fail live-copy-swing-friendly     on a build without the fix: "placed fights none" must fail
+# ticket: T-396
+#
+# The other player's copy swings with them, and this game reckons the blow by its own reach.
+# It can land on an NPC the player's own game missed: a Jarl took such a blow for an attack, and his hold turned on that player.
+# An Anoriath stands ahead of the player, and the bot's character between the two strikes at him with a sword.
+# The bot tells nobody that it hit him, so he must not fight.
+# That the sword reached him shows in the line about a blow left out, which only a build with the fix writes.
+# Then the bot does say that it hit him, and he must fight it: a real attack still counts.
+log live copy swing friendly
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO god on
+log DO combat on
+
+log -- a friendly NPC ahead, and the bot's character between him and the player, sword in hand
+additem 12EB7
+equip 12EB7
+draw on
+log DO place 13B97
+wait 3
+log DO papyrus Actor SetDontMove placed b:true
+infront 20
+wait 5
+log CHECK placed fights none
+wait 2
+
+log -- the bot's character strikes, and its game hits nobody
+swing
+wait 2
+swing
+wait 2
+swing
+wait 3
+log CHECK placed fights none
+log CHECK logged CopyBlow: player copy \w+ struck \w+, no enemy of theirs
+wait 2
+
+log -- now its game does hit him
+hit base:13B97 -5
+wait 4
+log CHECK placed fights copy
+log DO papyrus ObjectReference Disable placed b:false
+log CHECK game alive
+log DO combat off
+log DO god off
+wait 2
+log done
+stop

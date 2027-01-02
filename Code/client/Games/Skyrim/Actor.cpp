@@ -16,6 +16,7 @@
 #include <Games/Memory.h>
 #include <Combat/CombatController.h>
 #include <CrashHandler.h>
+#include <Copies/CopyBlow.h>
 #include <Copies/FrameStartKills.h>
 #include <Copies/NpcHitDiag.h>
 #include <Copies/RecentModelChanges.h>
@@ -1551,16 +1552,27 @@ static TDamageActor* RealDamageActor = nullptr;
 // On another player's copy that is the hit sent to their game; on this player, from their copy, it is only seen.
 static thread_local uint32_t s_damagingSpell = 0;
 
-#ifdef SKYRIMVR
 TP_THIS_FUNCTION(THitTarget, void, Actor, Actor* apTarget, void* apProjectile, bool aIsOffhand);
 static THitTarget* RealHitTarget = nullptr;
 
-// A swing that lands on the other player's sword is a clash, not a hit on him.
-// PLANCK counts the copy's weapon body as part of the copy and runs the game's whole melee hit: body sound, blood, reaction.
-// So that hit is cancelled before any of it when it landed where his weapon was just touched or where a blade stop holds.
-// Our own clash keeps its block sound, sparks and buzz; a hit on his body goes through as before.
+/**
+ * The game's whole hit: sound, blood, damage, crime and reaction. Two hits are let go before any of it:
+ * - one another player's copy lands here on a friendly NPC (CopyBlow);
+ * - in VR, a swing of this player's that lands on the other player's sword, which is a clash and not a hit on them.
+ * PLANCK counts a copy's weapon as part of the copy, so a swing into it arrives here as a hit on the body.
+ * The clash keeps its own sound, sparks and buzz, and a hit on the body goes through.
+ *
+ * @param apThis Who strikes.
+ * @param apTarget Who is struck.
+ * @param apProjectile The arrow or bolt that struck; null for a melee hit.
+ * @param aIsOffhand Whether the left hand struck.
+ */
 void TP_MAKE_THISCALL(HookHitTarget, Actor, Actor* apTarget, void* apProjectile, bool aIsOffhand)
 {
+    if (CopyBlow::IsLeftOut(apThis, apTarget))
+        return;
+
+#ifdef SKYRIMVR
     if (apThis == PlayerCharacter::Get() && !apProjectile && apTarget)
     {
         const ActorExtension* pTarget = apTarget->GetExtension();
@@ -1576,9 +1588,9 @@ void TP_MAKE_THISCALL(HookHitTarget, Actor, Actor* apTarget, void* apProjectile,
             }
         }
     }
+#endif
     TiltedPhoques::ThisCall(RealHitTarget, apThis, apTarget, apProjectile, aIsOffhand);
 }
-#endif
 
 /**
  * Whether a hit lands on an NPC copy whose owner's game has said it died, and which lies dead here too.
@@ -2363,10 +2375,10 @@ static TiltedPhoques::Initializer s_actorHooks(
         RealCharacterConstructor2 = s_characterCtor2.Get();
         RealSpawnActorInWorld = s_SpawnActorInWorld.Get();
         RealDamageActor = s_damageActor.Get();
-#ifdef SKYRIMVR
         // Character::HitTarget, the same function PLANCK calls for a melee hit (VR 0x631AF0).
-        POINTER_SKYRIMSE(THitTarget, s_hitTarget, 37673, 37673);
+        POINTER_SKYRIMSE(THitTarget, s_hitTarget, 38627, 37673);
         RealHitTarget = s_hitTarget.Get();
+#ifdef SKYRIMVR
         POINTER_SKYRIMSE(TCanBeKilledBy, s_canBeKilledBy, 0, 36247);
         RealCanBeKilledBy = s_canBeKilledBy.Get();
 #endif
@@ -2390,8 +2402,8 @@ static TiltedPhoques::Initializer s_actorHooks(
         TP_HOOK(&RealCharacterConstructor2, HookCharacterConstructor2);
         TP_HOOK(&RealSpawnActorInWorld, HookSpawnActorInWorld);
         TP_HOOK(&RealDamageActor, HookDamageActor);
-#ifdef SKYRIMVR
         TP_HOOK(&RealHitTarget, HookHitTarget);
+#ifdef SKYRIMVR
         TP_HOOK(&RealCanBeKilledBy, HookCanBeKilledBy);
         HookNonFiniteGuards();
 #endif
