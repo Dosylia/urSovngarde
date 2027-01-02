@@ -43,6 +43,19 @@ TESObjectARMO* WornShield(const Inventory& acInventory) noexcept
     }
     return nullptr;
 }
+
+/**
+ * Check whether an equipment list has something worn that does not exist in this game, as from a mod only the other player has.
+ *
+ * @param acInventory The equipment list.
+ * @return True when it has.
+ */
+bool HasUnknownWornItem(const Inventory& acInventory) noexcept
+{
+    auto& modSystem = World::Get().GetModSystem();
+    return std::any_of(acInventory.Entries.begin(), acInventory.Entries.end(),
+                       [&modSystem](const Inventory::Entry& acEntry) { return acEntry.IsWorn() && !TESForm::GetById(modSystem.GetGameId(acEntry.BaseId)); });
+}
 } // namespace
 
 namespace NpcEquipmentCheck
@@ -193,8 +206,9 @@ bool GiveIfMissing(Actor* apCopy, TESForm* apItem) noexcept
 }
 
 /**
- * Make an NPC's copy wear the shield its owner wears, or none, from an equipment snapshot.
+ * Make a copy wear the shield its owner's game has on it, or none.
  * A shield the copy lacks is added to its inventory first; when that fails, the copy keeps its own.
+ * It keeps its own too when something worn there does not exist in this game: that may be the shield.
  *
  * @param apActor The copy.
  * @param acOwnerEquipment The equipment its owner's game sent.
@@ -204,6 +218,8 @@ void ApplyShield(Actor* apActor, const Inventory& acOwnerEquipment) noexcept
     TESObjectARMO* pWanted = WornShield(acOwnerEquipment);
     TESObjectARMO* pWorn = WornShield(apActor->GetWornArmor());
     if (pWanted == pWorn)
+        return;
+    if (!pWanted && HasUnknownWornItem(acOwnerEquipment))
         return;
 
     if (pWanted && !GiveIfMissing(apActor, pWanted))

@@ -263,6 +263,116 @@ void InventoryService::OnNotifyInventoryChanges(const NotifyInventoryChanges& ac
     pObject->AddOrRemoveItem(acMessage.Item);
 }
 
+/**
+ * Put on, or take off, the one item an equipment change names, on the character it is about.
+ *
+ * @param apActor The character; it has an AI process, which the game's equip code reads.
+ * @param acChange The change, with its item.
+ */
+static void ApplyItemChange(Actor* apActor, const NotifyEquipmentChanges& acChange) noexcept
+{
+    auto& modSystem = World::Get().GetModSystem();
+
+    spdlog::info("Equipment sync: remote actor {:X} {} {:X}:{:X} (spell: {}, shout: {}, slot {:X}:{:X})", apActor->formID, acChange.Unequip ? "unequips" : "equips", acChange.ItemId.ModId, acChange.ItemId.BaseId, acChange.IsSpell, acChange.IsShout, acChange.EquipSlotId.ModId, acChange.EquipSlotId.BaseId);
+
+    uint32_t itemId = modSystem.GetGameId(acChange.ItemId);
+    TESForm* pItem = TESForm::GetById(itemId);
+
+    if (!pItem)
+    {
+        spdlog::error("Could not find inventory item {:X}:{:X}", acChange.ItemId.ModId, acChange.ItemId.BaseId);
+        return;
+    }
+
+    uint32_t equipSlotId = modSystem.GetGameId(acChange.EquipSlotId);
+    TESForm* pEquipSlot = TESForm::GetById(equipSlotId);
+
+    uint32_t slotId = 0;
+    if (pEquipSlot == DefaultObjectManager::Get().rightEquipSlot)
+        slotId = 1;
+
+    auto* pEquipManager = EquipManager::Get();
+
+    if (acChange.IsSpell)
+    {
+        if (acChange.Unequip)
+            pEquipManager->UnEquipSpell(apActor, pItem, slotId);
+        else
+            pEquipManager->EquipSpell(apActor, pItem, slotId);
+
+        return;
+    }
+    else if (acChange.IsShout)
+    {
+        if (acChange.Unequip)
+            pEquipManager->UnEquipShout(apActor, pItem);
+        else
+            pEquipManager->EquipShout(apActor, pItem);
+
+        return;
+    }
+
+    // TODO: ExtraData necessary? probably
+    if (acChange.Unequip)
+    {
+        pEquipManager->UnEquip(apActor, pItem, nullptr, acChange.Count, pEquipSlot, false, true, false, false, nullptr);
+        NoteHandItem(apActor, pItem, pEquipSlot == DefaultObjectManager::Get().leftEquipSlot, false);
+    }
+    else
+    {
+        // A weapon already in that hand is not equipped again.
+        // Re-equipping it empties the copy's hand while the game still reports it equipped (`live-equip-twice`).
+        if (pItem->formType != FormType::Armor)
+        {
+            const uint32_t hand = pEquipSlot == DefaultObjectManager::Get().leftEquipSlot ? 0 : 1;
+            if (apActor->GetEquippedWeapon(hand) == pItem)
+            {
+                spdlog::info("Equipment sync: remote actor {:X} already holds {:X} in the {} hand; equip skipped", apActor->formID, pItem->formID, hand == 0 ? "left" : "right");
+                return;
+            }
+        }
+
+        // Unequip all armor first, since the game won't auto unequip armor
+        Inventory wornArmor{};
+        if (pItem->formType == FormType::Armor)
+        {
+            if (!NpcEquipmentCheck::GiveIfMissing(apActor, pItem))
+                spdlog::warn("Equipment sync: remote actor {:X} could not be given {:X}, which its owner put on", apActor->formID, pItem->formID);
+            wornArmor = apActor->GetWornArmor();
+            for (const auto& armor : wornArmor.Entries)
+            {
+                uint32_t armorId = modSystem.GetGameId(armor.BaseId);
+                TESForm* pArmor = TESForm::GetById(armorId);
+                if (pArmor)
+                    pEquipManager->UnEquip(apActor, pArmor, nullptr, 1, pEquipSlot, false, true, false, false, nullptr);
+            }
+        }
+
+        pEquipManager->Equip(apActor, pItem, nullptr, acChange.Count, pEquipSlot, false, true, false, false);
+        NoteHandItem(apActor, pItem, pEquipSlot == DefaultObjectManager::Get().leftEquipSlot, true);
+
+        // The owner's game took off what the new armor replaces without a change of its own, so that piece stays off here.
+        // Put back on, it would take its slot back: a shield or helmet changed for another would show the old one.
+        // Only when the copy has the new piece: an equip of one it lacks does nothing, and the slot would stay empty.
+        const auto* pNewArmor = apActor->GetItemCountInInventory(pItem) > 0 ? Cast<TESObjectARMO>(pItem) : nullptr;
+        for (const auto& armor : wornArmor.Entries)
+        {
+            uint32_t armorId = modSystem.GetGameId(armor.BaseId);
+            TESForm* pArmor = TESForm::GetById(armorId);
+            const auto* pOldArmor = Cast<TESObjectARMO>(pArmor);
+            if (pNewArmor && pOldArmor && pOldArmor != pNewArmor && (pOldArmor->slotType & pNewArmor->slotType) != 0)
+                continue;
+            if (pArmor)
+                pEquipManager->Equip(apActor, pArmor, nullptr, 1, pEquipSlot, false, true, false, false);
+        }
+    }
+}
+
+/**
+ * Make a character another game runs wear what its owner's game says: the one item that changed, or its hands for a message without one, then the shield.
+ *
+ * @param acMessage The change, with the owner's list of worn items.
+ */
 void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& acMessage) noexcept
 {
     auto view = m_world.view<RemoteComponent, FormIdComponent>(entt::exclude<LocalComponent>);
@@ -292,111 +402,16 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
     }
 
     // No item: an equipment snapshot (see RunEquipmentSnapshotUpdates).
-    if (!acMessage.ItemId)
-    {
-        if (pActor->GetExtension()->IsRemote())
-        {
-            ApplyHandEquipment(pActor, acMessage.CurrentInventory);
-            NpcEquipmentCheck::ApplyShield(pActor, acMessage.CurrentInventory);
-        }
-        return;
-    }
+    const bool cIsSnapshot = !acMessage.ItemId;
+    const bool cIsCopy = pActor->GetExtension()->IsRemote();
+    if (!cIsSnapshot)
+        ApplyItemChange(pActor, acMessage);
+    else if (cIsCopy)
+        ApplyHandEquipment(pActor, acMessage.CurrentInventory);
 
-    auto& modSystem = World::Get().GetModSystem();
-
-    spdlog::info("Equipment sync: remote actor {:X} {} {:X}:{:X} (spell: {}, shout: {}, slot {:X}:{:X})", pActor->formID, acMessage.Unequip ? "unequips" : "equips", acMessage.ItemId.ModId, acMessage.ItemId.BaseId, acMessage.IsSpell, acMessage.IsShout, acMessage.EquipSlotId.ModId, acMessage.EquipSlotId.BaseId);
-
-    uint32_t itemId = modSystem.GetGameId(acMessage.ItemId);
-    TESForm* pItem = TESForm::GetById(itemId);
-
-    if (!pItem)
-    {
-        spdlog::error("Could not find inventory item {:X}:{:X}", acMessage.ItemId.ModId, acMessage.ItemId.BaseId);
-        return;
-    }
-
-    uint32_t equipSlotId = modSystem.GetGameId(acMessage.EquipSlotId);
-    TESForm* pEquipSlot = TESForm::GetById(equipSlotId);
-
-    uint32_t slotId = 0;
-    if (pEquipSlot == DefaultObjectManager::Get().rightEquipSlot)
-        slotId = 1;
-
-    auto* pEquipManager = EquipManager::Get();
-
-    if (acMessage.IsSpell)
-    {
-        if (acMessage.Unequip)
-            pEquipManager->UnEquipSpell(pActor, pItem, slotId);
-        else
-            pEquipManager->EquipSpell(pActor, pItem, slotId);
-
-        return;
-    }
-    else if (acMessage.IsShout)
-    {
-        if (acMessage.Unequip)
-            pEquipManager->UnEquipShout(pActor, pItem);
-        else
-            pEquipManager->EquipShout(pActor, pItem);
-
-        return;
-    }
-
-    // TODO: ExtraData necessary? probably
-    if (acMessage.Unequip)
-    {
-        pEquipManager->UnEquip(pActor, pItem, nullptr, acMessage.Count, pEquipSlot, false, true, false, false, nullptr);
-        NoteHandItem(pActor, pItem, pEquipSlot == DefaultObjectManager::Get().leftEquipSlot, false);
-    }
-    else
-    {
-        // A weapon already in that hand is not equipped again.
-        // Re-equipping it empties the copy's hand while the game still reports it equipped (`live-equip-twice`).
-        if (pItem->formType != FormType::Armor)
-        {
-            const uint32_t hand = pEquipSlot == DefaultObjectManager::Get().leftEquipSlot ? 0 : 1;
-            if (pActor->GetEquippedWeapon(hand) == pItem)
-            {
-                spdlog::info("Equipment sync: remote actor {:X} already holds {:X} in the {} hand; equip skipped", pActor->formID, pItem->formID, hand == 0 ? "left" : "right");
-                return;
-            }
-        }
-
-        // Unequip all armor first, since the game won't auto unequip armor
-        Inventory wornArmor{};
-        if (pItem->formType == FormType::Armor)
-        {
-            if (!NpcEquipmentCheck::GiveIfMissing(pActor, pItem))
-                spdlog::warn("Equipment sync: remote actor {:X} could not be given {:X}, which its owner put on", pActor->formID, pItem->formID);
-            wornArmor = pActor->GetWornArmor();
-            for (const auto& armor : wornArmor.Entries)
-            {
-                uint32_t armorId = modSystem.GetGameId(armor.BaseId);
-                TESForm* pArmor = TESForm::GetById(armorId);
-                if (pArmor)
-                    pEquipManager->UnEquip(pActor, pArmor, nullptr, 1, pEquipSlot, false, true, false, false, nullptr);
-            }
-        }
-
-        pEquipManager->Equip(pActor, pItem, nullptr, acMessage.Count, pEquipSlot, false, true, false, false);
-        NoteHandItem(pActor, pItem, pEquipSlot == DefaultObjectManager::Get().leftEquipSlot, true);
-
-        // The owner's game took off what the new armor replaces without a change of its own, so that piece stays off here.
-        // Put back on, it would take its slot back: a shield or helmet changed for another would show the old one.
-        // Only when the copy has the new piece: an equip of one it lacks does nothing, and the slot would stay empty.
-        const auto* pNewArmor = pActor->GetItemCountInInventory(pItem) > 0 ? Cast<TESObjectARMO>(pItem) : nullptr;
-        for (const auto& armor : wornArmor.Entries)
-        {
-            uint32_t armorId = modSystem.GetGameId(armor.BaseId);
-            TESForm* pArmor = TESForm::GetById(armorId);
-            const auto* pOldArmor = Cast<TESObjectARMO>(pArmor);
-            if (pNewArmor && pOldArmor && pOldArmor != pNewArmor && (pOldArmor->slotType & pNewArmor->slotType) != 0)
-                continue;
-            if (pArmor)
-                pEquipManager->Equip(pActor, pArmor, nullptr, 1, pEquipSlot, false, true, false, false);
-        }
-    }
+    // The owner's game can have put its shield away or taken it up without a change of its own, as for a torch before the server knew the NPC.
+    if (cIsCopy)
+        NpcEquipmentCheck::ApplyShield(pActor, acMessage.CurrentInventory);
 }
 
 /**

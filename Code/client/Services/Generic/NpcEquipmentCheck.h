@@ -67,8 +67,9 @@ void Run(World& aWorld, TransportService& aTransport) noexcept;
 bool GiveIfMissing(Actor* apCopy, TESForm* apItem) noexcept;
 
 /**
- * Make an NPC's copy wear the shield its owner wears, or none, from an equipment snapshot.
+ * Make a copy wear the shield its owner's game has on it, or none.
  * A shield the copy lacks is added to its inventory first; when that fails, the copy keeps its own.
+ * It keeps its own too when something worn there does not exist in this game: that may be the shield.
  *
  * @param apActor The copy.
  * @param acOwnerEquipment The equipment its owner's game sent.

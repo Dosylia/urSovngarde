@@ -1,0 +1,43 @@
+# An NPC whose game put its shield away unseen loses it here with its next change of gear.
+#
+#   python Tools\VR\live-check.py live-npc-shield-away
+#   python Tools\VR\live-check.py --expect-fail live-npc-shield-away     on a build without the fix: must be RED
+# ticket: T-395
+#
+# A guard that takes a torch puts its shield away, and that can happen before the server knows the guard, so no game is told.
+# What it wears comes with its next change, and the shield is missing there.
+# Before, this game applied that one change only, and the guard went on with torch and shield.
+# The bot runs an Anoriath with an iron shield, then puts a sword in his hand and leaves the shield out of what he wears.
+# A run counts only when (REQUIRE) his copy here wore the shield first.
+log live npc shield away
+waitfor connected 45
+collect spawn ownership equipment
+expect known me
+waitfor known other 40
+wait 5
+stay
+ownership refuse
+
+log -- the bot runs an Anoriath next to the player, with an iron shield
+npc temp 13B97
+waitfor owned == 1 20
+wait 6
+log REQUIRE npc exists
+additem 12EB6 1 npc
+additem 12EB7 1 npc
+wait 3
+equip 12EB6 noslot npc
+wait 6
+log REQUIRE npc equipped 12EB6
+# The game is asked while this script goes on, so the next step waits for the answer.
+wait 3
+
+log -- he takes a sword, and the shield is gone from what he wears
+equip 12EB7 npc without 12EB6
+wait 6
+log CHECK npc equipped 12EB7
+log CHECK npc unequipped 12EB6
+wait 2
+log CHECK game alive
+log done
+stop

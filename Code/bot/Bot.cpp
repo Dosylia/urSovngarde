@@ -2460,6 +2460,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         bool spell = false;
         bool npc = false;
         bool bow = false;
+        uint32_t goneBaseId = 0;
         for (size_t i = 1; i < args.size(); ++i)
         {
             if (args[i] == "left")
@@ -2477,6 +2478,8 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
                 slot = kSlotBoth;
                 bow = true;
             }
+            else if (args[i] == "without" && i + 1 < args.size())
+                ParseHex(args[++i], goneBaseId);
         }
         if (!npc)
         {
@@ -2485,6 +2488,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         }
 
         // "equip <base> [left|noslot] npc": the NPC this bot owns equips it, as its owner's game reports it; "noslot" sends no slot, as for arrows.
+        // "without <base>" leaves an item out of what it wears with no change of its own, as when the game put its shield away unseen.
         const KnownActor* pNpc = nullptr;
         for (const auto& actor : m_actors)
             if (actor.OwnedByUs && !actor.IsPlayer && actor.ServerId != m_serverId)
@@ -2503,7 +2507,7 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         request.Unequip = name == "unequip";
         request.IsSpell = spell;
         // The server takes the worn flags of the whole inventory from each change, so everything the NPC wears goes along.
-        std::erase_if(m_npcWorn, [baseId](const auto& acWorn) { return acWorn.first == baseId; });
+        std::erase_if(m_npcWorn, [baseId, goneBaseId](const auto& acWorn) { return acWorn.first == baseId || acWorn.first == goneBaseId; });
         if (name == "equip")
             m_npcWorn.emplace_back(baseId, slot == kSlotLeft);
         for (const auto& [cWorn, cLeft] : m_npcWorn)
@@ -4060,6 +4064,32 @@ bool Bot::StepCommand(const Command& acCommand, const bool aFirstTick) noexcept
         m_drawSetByScript = true;
         SendWeaponDrawn(cDrawn);
         spdlog::info("[script] weapon {}", cDrawn ? "drawn" : "sheathed");
+        return true;
+    }
+
+    // "swing": this character strikes with its right hand, as a client reports a player's attack; "draw on" first.
+    // What the strike lands on is up to each game that shows it: this bot tells nobody that it hit.
+    if (name == "swing")
+    {
+        if (!m_hasCharacter)
+            return true;
+        // The game's ActionRightAttack and the plain attack's idle, with the state bits of a character that holds its weapon out.
+        constexpr uint32_t cRightAttack = 0x13005;
+        constexpr uint32_t cAttackIdle = 0x13215;
+        constexpr uint32_t cWeaponOut = 0x106860;
+        constexpr uint32_t cPerformedByPlayerOrAi = 2;
+        ActionEvent swing{};
+        swing.Tick = GetClock().GetCurrentTick();
+        swing.ActorId = m_serverId;
+        swing.ActionId = cRightAttack;
+        swing.IdleId = cAttackIdle;
+        swing.State2 = cWeaponOut;
+        swing.Type = cPerformedByPlayerOrAi;
+        swing.EventName = "attackStart";
+        RequestActionEvents actions{};
+        actions.Actions[m_serverId].push_back(swing);
+        SendMsg(actions);
+        spdlog::info("[script] swings its weapon");
         return true;
     }
 
