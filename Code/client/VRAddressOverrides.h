@@ -3081,6 +3081,7 @@ static constexpr VRAddressOverrideEntry kVRAddressOverrides[] = {
     { 51909u, 0x0903080u }, // FadeOutGame
     { 51911u, 0x0903370u }, // SendUIMessage::SendInventoryUpdateMessage
     { 52050u, 0x0908170u }, // DebugNotification
+    { 53209u, 0x0965fe0u }, // SkyrimVM::DumpStacks
     { 56227u, 0x09e90e0u }, // TESObjectREFR::MoveTo
     { 60094u, 0x0aa6fe0u }, // hkpEntity::AddContactListener
     { 60095u, 0x0aa7080u }, // hkpEntity::RemoveContactListener

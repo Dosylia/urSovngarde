@@ -1,0 +1,23 @@
+# A list of waiting scripts that the game writes nowhere no longer hangs it.
+#
+#   python Tools\VR\live-check.py live-script-list
+#   python Tools\VR\live-check.py --expect-fail live-script-list     on a build without the fix: must be RED
+# ticket: T-72
+#
+# When many scripts wait, the game stops every script, for up to 30 seconds without a frame, to write a list of them to the script log.
+# With script logging off, as on the rig, that list goes nowhere.
+# The console command DumpPapyrusStacks asks for the same list, so the test needs no overloaded game.
+# Before, the game made the list every time; now it is left out, and the log says so.
+log live script list
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO logmark
+log DO console DumpPapyrusStacks
+wait 5
+log CHECK logged ScriptListDump: the game.s list of waiting scripts is left out
+log CHECK game alive
+wait 2
+log done
+stop
