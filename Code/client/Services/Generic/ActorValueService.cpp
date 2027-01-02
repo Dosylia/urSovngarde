@@ -6,6 +6,7 @@
 #include <Services/ActorValueService.h>
 #include <Services/CombatService.h>
 #include <World.h>
+#include <PlayerCopyHealth.h>
 #include <Forms/ActorValueInfo.h>
 #include <Forms/TESNPC.h>
 #include <Games/References.h>
@@ -52,10 +53,6 @@ ActorValueService::ActorValueService(World& aWorld, entt::dispatcher& aDispatche
     m_dispatcher.sink<ClashEvent>().connect<&ActorValueService::OnClash>(this);
     m_dispatcher.sink<NotifyDeathStateChange>().connect<&ActorValueService::OnDeathStateChange>(this);
 }
-
-// The least health a remote player's copy is ever given (see StandingValues in CharacterService).
-// A copy at 1 health goes down on the next hit and stops being drawn.
-constexpr float kRemotePlayerHealthFloor = 25.f;
 
 // The least health an NPC copy is given: only its owner's death word kills it.
 constexpr float kNpcCopyHealthFloor = 1.f;
@@ -698,10 +695,10 @@ void ActorValueService::ApplyHealthChange(const NotifyHealthChangeBroadcast& acM
 
     // A player's copy is essential and goes down at zero, but only its owner's game decides when that player is down.
     // So the copy keeps a margin above zero, enough to take another hit.
-    if (pActor->GetExtension() && pActor->GetExtension()->IsRemotePlayer() && newHealth < kRemotePlayerHealthFloor)
+    if (pActor->GetExtension() && pActor->GetExtension()->IsRemotePlayer() && newHealth < PlayerCopyHealth::kLeastHealth)
     {
-        spdlog::info("Remote player {:X} copy kept at {:.0f} health instead of {:.0f}; its owner decides", pActor->formID, kRemotePlayerHealthFloor, newHealth);
-        newHealth = kRemotePlayerHealthFloor;
+        spdlog::info("Remote player {:X} copy kept at {:.0f} health instead of {:.0f}; its owner decides", pActor->formID, PlayerCopyHealth::kLeastHealth, newHealth);
+        newHealth = PlayerCopyHealth::kLeastHealth;
     }
     // Nor does a health value alone kill an NPC copy: its owner's death word does (OnDeathStateChange).
     // Killed here while its owner's actor lived on, the copy lay dead where it fell while the real one fought on.
@@ -842,10 +839,10 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
 
             // The owner's death arrives as health at or below zero, which would put the copy into an unrecoverable bleedout.
             // A copy never goes down: the owner's game decides, and the respawn replaces the copy.
-            if (value < kRemotePlayerHealthFloor)
+            if (value < PlayerCopyHealth::kLeastHealth)
             {
-                spdlog::info("Remote player {:X} copy kept at {:.0f} health instead of the owner's {:.0f}; a copy never goes down", pActor->formID, kRemotePlayerHealthFloor, value);
-                value = kRemotePlayerHealthFloor;
+                spdlog::info("Remote player {:X} copy kept at {:.0f} health instead of the owner's {:.0f}; a copy never goes down", pActor->formID, PlayerCopyHealth::kLeastHealth, value);
+                value = PlayerCopyHealth::kLeastHealth;
             }
         }
 

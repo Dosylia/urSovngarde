@@ -890,7 +890,6 @@ std::optional<MatchingStack> FindMatchingStack(TESObjectREFR* apRef, TESBoundObj
 
 /**
  * Find the weapons an actor already holds just as an inventory about to be set has them: the same item in the same hand, with the same extra data.
- * One of which the actor has a second copy is left out, as removing the other copy may take the one in hand.
  * They are to stay in hand: while other game jobs run, the game queues what taking a weapon off leaves to do.
  * That queued job empties the hand if it finds the same weapon there, so a weapon taken off and put back in one go can be lost.
  *
@@ -912,9 +911,9 @@ Vector<TESObjectREFR::KeptWeapon> FindWeaponsToKeep(TESObjectREFR* apRef, const 
         const uint32_t cHand = entry.ExtraWorn ? 1 : 0;
         if (!pItem || pItem->formType != FormType::Weapon || pActor->GetEquippedWeapon(cHand) != pItem)
             continue;
-        const std::optional<MatchingStack> cStack = FindMatchingStack(apRef, pItem, entry);
-        if (cStack && cStack->pList && apRef->GetItemCountInInventory(pItem) == 1)
-            kept.push_back(TESObjectREFR::KeptWeapon{&entry, pItem, cStack->pList});
+        const std::optional<MatchingStack> cHeld = FindMatchingStack(apRef, pItem, entry);
+        if (cHeld && cHeld->pList)
+            kept.push_back(TESObjectREFR::KeptWeapon{&entry, pItem, cHeld->pList});
     }
     return kept;
 }
@@ -1689,21 +1688,21 @@ bool TESObjectREFR::IsItemInInventory(uint32_t aFormID) const noexcept
  * Empty this inventory and fill it with another, what is worn in it equipped.
  *
  * @param acInventory The inventory to set.
- * @param aAsOwner Whether the actor is this game's own from now on: its worn items are equipped as the game equips them (AddOrRemoveItem), and a weapon it already holds stays in hand.
+ * @param aIsNpc Whether this is an NPC: its worn items are equipped as the game equips them (AddOrRemoveItem), and a weapon it already holds stays in hand.
  */
-void TESObjectREFR::SetInventory(const Inventory& acInventory, const bool aAsOwner) noexcept
+void TESObjectREFR::SetInventory(const Inventory& acInventory, const bool aIsNpc) noexcept
 {
     spdlog::debug("Setting inventory for {:X}", formID);
 
     ScopedInventoryOverride _;
 
-    const Vector<KeptWeapon> cKept = aAsOwner ? FindWeaponsToKeep(this, acInventory) : Vector<KeptWeapon>{};
+    const Vector<KeptWeapon> cKept = aIsNpc ? FindWeaponsToKeep(this, acInventory) : Vector<KeptWeapon>{};
     RemoveAllItems(cKept);
 
     for (const Inventory::Entry& entry : acInventory.Entries)
     {
         if (entry.Count != 0 && !KeepsWeaponFor(this, cKept, entry))
-            AddOrRemoveItem(entry, true, false, aAsOwner);
+            AddOrRemoveItem(entry, true, false, aIsNpc);
     }
 
     // Once for the whole set: RemoveAllItems freed every entry an open container menu's list shows.
@@ -1734,12 +1733,31 @@ Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory
             continue;
         }
 
-        const bool cKept = std::any_of(acKept.begin(), acKept.end(), [&entry](const KeptWeapon& acWeapon) { return acWeapon.pWanted->CanBeMerged(entry); });
+        // The weapon in hand is an entry of its own; others like it go.
+        const auto cIsInHand = [&entry](const KeptWeapon& acWeapon)
+        {
+            const Inventory::Entry& cWanted = *acWeapon.pWanted;
+            return cWanted.BaseId == entry.BaseId && cWanted.ExtraWorn == entry.ExtraWorn && cWanted.ExtraWornLeft == entry.ExtraWornLeft;
+        };
+        const bool cKept = std::any_of(acKept.begin(), acKept.end(), cIsInHand);
         if (entry.Count <= 0 || cKept)
             continue;
 
         entry.Count = -entry.Count;
         AddOrRemoveItem(entry, true);
+    }
+
+    // Asked for a loose twin, the game can take the weapon in hand: what it left goes too, as both are then added again.
+    for (const KeptWeapon& weapon : acKept)
+    {
+        const bool cIsQuestItem = std::find(questEntries.begin(), questEntries.end(), weapon.pItem->formID) != questEntries.end();
+        if (cIsQuestItem || KeepsWeaponFor(this, acKept, *weapon.pWanted))
+            continue;
+        Inventory::Entry left{};
+        left.BaseId = weapon.pWanted->BaseId;
+        left.Count = -static_cast<int32_t>(GetItemCountInInventory(weapon.pItem));
+        if (left.Count < 0)
+            AddOrRemoveItem(left, true);
     }
 
     return questEntries;
@@ -1750,16 +1768,16 @@ Vector<uint32_t> TESObjectREFR::RemoveNonQuestItems(Inventory& aCurrentInventory
  *
  * @param aCurrentInventory What this inventory holds; the count of each entry removed is made negative.
  * @param acSourceInventory The inventory to set.
- * @param aAsOwner Whether the actor is this game's own from now on, as for SetInventory.
+ * @param aIsNpc Whether this is an NPC, as for SetInventory.
  */
-void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, const bool aAsOwner) noexcept
+void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, const bool aIsNpc) noexcept
 {
     spdlog::debug("Setting inventory for {:X}", formID);
 
     ScopedInventoryOverride _;
 
     // Remove all non-quest items first
-    const Vector<KeptWeapon> cKept = aAsOwner ? FindWeaponsToKeep(this, acSourceInventory) : Vector<KeptWeapon>{};
+    const Vector<KeptWeapon> cKept = aIsNpc ? FindWeaponsToKeep(this, acSourceInventory) : Vector<KeptWeapon>{};
     Vector<uint32_t> questItemIds = RemoveNonQuestItems(aCurrentInventory, cKept);
     auto& modSystem = World::Get().GetModSystem();
 
@@ -1771,7 +1789,7 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
         if (std::find(questItemIds.begin(), questItemIds.end(), gameId) == questItemIds.end())
         {
             if (entry.Count != 0 && !KeepsWeaponFor(this, cKept, entry))
-                AddOrRemoveItem(entry, true, false, aAsOwner);
+                AddOrRemoveItem(entry, true, false, aIsNpc);
         }
     }
 
@@ -1779,7 +1797,7 @@ void TESObjectREFR::SetInventoryRetainingQuestItems(Inventory& aCurrentInventory
     ContainerMenuRefresh::RefreshIfShowing(this);
 }
 
-void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory, bool aPickedUp, const bool aAsOwner) noexcept
+void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory, bool aPickedUp, const bool aEquipWorn) noexcept
 {
     // A brew already in this game is handed back by the game, so adding and removing it reach the same item.
     const BrewedItem cBrew(arEntry.BrewedPotion);
@@ -1798,10 +1816,13 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
     // A whole inventory set again is noted once, by Actor::SetActorInventory.
     if (!aIsSettingInventory)
         NoteActorChange(this, RecentModelChanges::Kind::ItemsChanged);
-    // An actor this game takes over gets its worn items as the game equips them: added unworn, then marked worn by the equip below (live-equip-while-away).
+    // An NPC gets its worn items as the game equips them: added unworn, then marked worn by the equip below (live-equip-while-away, live-npc-arrives-armed).
     // Added already marked worn, that equip takes them off again: clothes at once, a weapon out of its hand a frame later.
+    // An actor without a loaded AI process cannot be equipped below, so its items are added marked worn.
+    const Actor* pSelf = Cast<Actor>(this);
+    const bool cEquipsWorn = aEquipWorn && pSelf && pSelf->HasLoadedProcess();
     std::optional<Inventory::Entry> unworn;
-    if (aAsOwner)
+    if (cEquipsWorn)
     {
         unworn = arEntry;
         unworn->ExtraWorn = false;
@@ -1828,13 +1849,16 @@ void TESObjectREFR::AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSet
         // The game's equip code reads the actor's AI process, and an actor not loaded here has none.
         if (Actor* pWearer = Cast<Actor>(this); pWearer && pWearer->HasLoadedProcess())
         {
-            TESForm* pRightSlot = aAsOwner ? EquipManager::HandSlot(pObject, false) : DefaultObjectManager::Get().rightEquipSlot;
+            TESForm* pRightSlot = cEquipsWorn ? EquipManager::HandSlot(pObject, false) : DefaultObjectManager::Get().rightEquipSlot;
             // Added unworn, the item's own stack is named, or the game may equip a plain twin of a tempered or enchanted copy; null names the loose copies.
             ExtraDataList* pWornList = nullptr;
             if (unworn && arEntry.IsWorn())
             {
                 if (const std::optional<MatchingStack> cStack = FindMatchingStack(this, pObject, cAdded))
                     pWornList = cStack->pList;
+                // An enchantment a player made has another id in each game, so its stack matches nothing: it is the one just added.
+                else if (HoldsList(ExtraContainerChanges::FindEntry(GetContainerChanges(), pObject), pExtraDataList))
+                    pWornList = pExtraDataList;
             }
             if (arEntry.ExtraWorn)
                 EquipManager::Get()->Equip(pWearer, pObject, pWornList, arEntry.Count, pRightSlot, false, true, false, false);

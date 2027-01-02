@@ -71,7 +71,7 @@ void MoveWeaponOutOfSheath(Actor* apActor, Wanted& aWanted, const ActorState::We
     constexpr uint32_t cMostMoves = 3;
     const bool cWatched = aWanted.Drawn && apActor && apActor->GetNiNode() && apActor->GetExtension()->IsRemotePlayer() && !aDown &&
                           aState == ActorState::WeaponState::Drawn;
-    const bool cStuckInSheath = cWatched && VRBodySync::HasWeaponInSheath(apActor);
+    const bool cStuckInSheath = cWatched && VRBodySync::HasHeldWeaponInSheath(apActor);
     if (!cStuckInSheath)
     {
         aWanted.InSheathSince = {};

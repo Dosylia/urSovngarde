@@ -335,21 +335,21 @@ struct TESObjectREFR : TESForm
      * Empty this inventory and fill it with another, what is worn in it equipped.
      *
      * @param acInventory The inventory to set.
-     * @param aAsOwner Whether the actor is this game's own from now on: its worn items are equipped as the game equips them (AddOrRemoveItem), and a weapon it already holds stays in hand.
+     * @param aIsNpc Whether this is an NPC: its worn items are equipped as the game equips them (AddOrRemoveItem), and a weapon it already holds stays in hand.
      */
-    void SetInventory(const Inventory& acInventory, bool aAsOwner = false) noexcept;
+    void SetInventory(const Inventory& acInventory, bool aIsNpc = false) noexcept;
 
     /**
      * Set this inventory as SetInventory does, but leave the quest items it holds.
      *
      * @param aCurrentInventory What this inventory holds; the count of each entry removed is made negative.
      * @param acSourceInventory The inventory to set.
-     * @param aAsOwner Whether the actor is this game's own from now on, as for SetInventory.
+     * @param aIsNpc Whether this is an NPC, as for SetInventory.
      */
-    void SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, bool aAsOwner = false) noexcept;
+    void SetInventoryRetainingQuestItems(Inventory& aCurrentInventory, const Inventory& acSourceInventory, bool aIsNpc = false) noexcept;
     //! aPickedUp: the change came from its owner's pick-up of a reference in the world, which reached the copy already when replayed.
-    //! aAsOwner: the actor is this game's own from now on: a worn item is added unworn and then equipped, a bow or a two-handed weapon in both hands.
-    void AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory = false, bool aPickedUp = false, bool aAsOwner = false) noexcept;
+    //! aEquipWorn: a worn item is added unworn and then equipped as the game equips it, a bow or a two-handed weapon in both hands.
+    void AddOrRemoveItem(const Inventory::Entry& arEntry, bool aIsSettingInventory = false, bool aPickedUp = false, bool aEquipWorn = false) noexcept;
     void UpdateItemList(TESForm* pUnkForm) noexcept;
 
     BSHandleRefObject handleRefObject;

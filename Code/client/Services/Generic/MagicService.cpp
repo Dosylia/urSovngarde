@@ -338,6 +338,12 @@ void MagicService::OnNotifySpellCast(const NotifySpellCast& acMessage) const noe
     spdlog::debug("Successfully casted remote spell");
 }
 
+/**
+ * Tell the server that a character this game runs stopped casting.
+ * A character the server does not know, or that another game runs, is left out.
+ *
+ * @param acEvent Who stopped casting, and from which hand or source.
+ */
 void MagicService::OnInterruptCastEvent(const InterruptCastEvent& acEvent) const noexcept
 {
     if (!m_transport.IsConnected())
@@ -348,11 +354,9 @@ void MagicService::OnInterruptCastEvent(const InterruptCastEvent& acEvent) const
     auto view = m_world.view<FormIdComponent, LocalComponent>();
     const auto cCasterEntity = Utils::FindById<FormIdComponent>(view, formId);
 
+    // Not logged: the game interrupts every caster of a cell as it loads, before the server knows them, and thousands of lines stall the frame.
     if (!cCasterEntity)
-    {
-        spdlog::warn("{}: could not find caster, form id {:X}", __FUNCTION__, formId);
         return;
-    }
 
     auto& localComponent = view.get<LocalComponent>(*cCasterEntity);
 

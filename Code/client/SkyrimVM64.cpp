@@ -1,3 +1,5 @@
+#include <Copies/CopyIdle.h>
+#include <Copies/CopyStride.h>
 #include <Copies/FrameStartKills.h>
 #include <Games/Skyrim/VR/VRBodySync.h>
 #include <Games/Skyrim/Watches/BoneHold.h>
@@ -109,7 +111,7 @@ int TP_MAKE_THISCALL(HookVMUpdate, GameVM, float a2)
 }
 
 /**
- * Do our work that reads many characters at once, between frames: the sync audit's report, and the watch for models that stop loading.
+ * Do our work that reads many characters at once, between frames: the sync audit's report, the watch for models that stop loading, and the copies' idles and walk.
  */
 static void ReadWorldBetweenFrames() noexcept
 {
@@ -120,6 +122,8 @@ static void ReadWorldBetweenFrames() noexcept
         return;
     World::Get().ctx().at<AuditService>().ReportBetweenFrames();
     SlowLoadWatch::Update();
+    CopyIdle::Update();
+    CopyStride::Update();
 }
 
 short TP_MAKE_THISCALL(HookMainUpdate, Main)

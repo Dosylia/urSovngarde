@@ -66,6 +66,7 @@ enum class PerfCounter : uint8_t
     kActorSpawn,     // creating a remote actor
     kEquipmentSnapshot, // the once-a-second read of the local player's worn items (large modlist inventories)
     kAudit,             // the sync audit's readings, between frames
+    kCopyRepairs,       // the copies' legs and idles read to put them right, between frames
     kCount
 };
 

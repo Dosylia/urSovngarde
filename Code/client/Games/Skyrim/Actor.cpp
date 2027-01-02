@@ -999,11 +999,12 @@ int32_t Actor::GetGoldAmount() const noexcept
 /**
  * Give this actor the items of an inventory, worn ones worn, and its spells in hand; an NPC keeps its quest items as well.
  * The items are left alone when the actor already has exactly these.
+ * An NPC's worn items are equipped as the game equips them, a weapon in hand that stays is left there, and the game equips nothing of its own meanwhile.
+ * A player's copy gets its worn items marked worn, and its hands from InventoryService::ApplyHandEquipment.
  *
  * @param acInventory The items to have.
- * @param aAsOwner True when the actor is this game's own from now on: its worn items are equipped as the game equips them, a weapon in hand that stays is left there, and the game equips nothing of its own meanwhile.
  */
-void Actor::SetActorInventory(const Inventory& acInventory, const bool aAsOwner) noexcept
+void Actor::SetActorInventory(const Inventory& acInventory) noexcept
 {
     PerfCounterScope perfScope(PerfCounter::kInventoryApply);
     spdlog::debug("Setting inventory for actor {:X}", formID);
@@ -1032,14 +1033,15 @@ void Actor::SetActorInventory(const Inventory& acInventory, const bool aAsOwner)
     if (!cUnchanged)
     {
         RecentModelChanges::Note(this, RecentModelChanges::Kind::ItemsChanged);
-        std::optional<ScopedOwnerInventoryOverride> ownerInventory;
-        if (aAsOwner)
-            ownerInventory.emplace();
         const ActorExtension* pSelfExtension = this->GetExtension();
-        if (pSelfExtension && !pSelfExtension->IsPlayer() && currentInventory.ContainsQuestItems())
-            SetInventoryRetainingQuestItems(currentInventory, acInventory, aAsOwner);
+        const bool cIsNpc = pSelfExtension && !pSelfExtension->IsPlayer();
+        std::optional<ScopedNpcInventoryOverride> npcInventory;
+        if (cIsNpc)
+            npcInventory.emplace();
+        if (cIsNpc && currentInventory.ContainsQuestItems())
+            SetInventoryRetainingQuestItems(currentInventory, acInventory, cIsNpc);
         else
-            SetInventory(acInventory, aAsOwner);
+            SetInventory(acInventory, cIsNpc);
     }
 
     SetMagicEquipment(acInventory.CurrentMagicEquipment);

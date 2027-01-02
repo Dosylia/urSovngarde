@@ -244,6 +244,27 @@ void StopLostStride(Actor* apActor) noexcept
                  std::chrono::duration_cast<std::chrono::milliseconds>(cNow - watched->second.Since).count(), cTaken ? "taken" : "not taken");
     s_lostStrides.erase(watched);
 }
+
+/**
+ * Read a copy's velocity from its owner's two newest reports.
+ *
+ * @param aFormId The copy's form id.
+ * @param acInterpolationComponent Its owner's reports.
+ * @return Units a second along each axis; none with too few reports, or for a copy that went quiet and was stopped.
+ */
+glm::vec3 ReportedVelocity(const uint32_t aFormId, const InterpolationComponent& acInterpolationComponent) noexcept
+{
+    const auto& points = acInterpolationComponent.TimePoints;
+    if (points.size() < 2 || s_quietStopped.find(aFormId) != s_quietStopped.end())
+        return {};
+
+    const auto& last = points.back();
+    const auto& before = *std::prev(points.end(), 2);
+    if (last.Tick <= before.Tick)
+        return {};
+
+    return (last.Position - before.Position) * 1000.f / static_cast<float>(last.Tick - before.Tick);
+}
 } // namespace
 
 /**
@@ -272,18 +293,28 @@ float InterpolationSystem::FootSpeed(Actor* apActor) noexcept
     return IsOnFoot(apActor) ? LegSpeed(apActor) : 0.f;
 }
 
+/**
+ * Tell how fast a copy's owner last reported it going, up and down included.
+ *
+ * @param aFormId The copy's form id.
+ * @param acInterpolationComponent Its owner's reports.
+ * @return Units a second; 0 with too few reports, or for a copy that went quiet and was stopped.
+ */
 float InterpolationSystem::ReportedSpeed(const uint32_t aFormId, const InterpolationComponent& acInterpolationComponent) noexcept
 {
-    const auto& points = acInterpolationComponent.TimePoints;
-    if (points.size() < 2 || s_quietStopped.find(aFormId) != s_quietStopped.end())
-        return 0.f;
+    return glm::length(ReportedVelocity(aFormId, acInterpolationComponent));
+}
 
-    const auto& last = points.back();
-    const auto& before = *std::prev(points.end(), 2);
-    if (last.Tick <= before.Tick)
-        return 0.f;
-
-    return glm::distance(last.Position, before.Position) * 1000.f / static_cast<float>(last.Tick - before.Tick);
+/**
+ * Tell how fast a copy's owner last reported it going across the ground, as a lift or a fall is no walk.
+ *
+ * @param aFormId The copy's form id.
+ * @param acInterpolationComponent Its owner's reports.
+ * @return Units a second; 0 with too few reports, or for a copy that went quiet and was stopped.
+ */
+float InterpolationSystem::ReportedGroundSpeed(const uint32_t aFormId, const InterpolationComponent& acInterpolationComponent) noexcept
+{
+    return glm::length(glm::vec2(ReportedVelocity(aFormId, acInterpolationComponent)));
 }
 
 uint64_t InterpolationSystem::GetPlaybackTick(const InterpolationComponent& acInterpolationComponent) noexcept

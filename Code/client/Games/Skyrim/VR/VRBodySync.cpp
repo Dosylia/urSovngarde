@@ -2,6 +2,7 @@
 
 #include <Games/Skyrim/VR/VRBodySync.h>
 #include <Audit/BodyAudit.h>
+#include <Audit/GripAudit.h>
 #include <Games/Skyrim/VR/BodyScale.h>
 #include <Games/Skyrim/VR/HavokCalls.h>
 #include <Games/Skyrim/VR/PoseKeepDiag.h>
@@ -35,6 +36,7 @@
 #include <Components/BGSBipedObjectForm.h>
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESObjectARMO.h>
+#include <Forms/TESObjectWEAP.h>
 #include <Forms/TESNPC.h>
 #include <NetImmerse/NiNode.h>
 #include <NetImmerse/NiTransform.h>
@@ -1944,6 +1946,19 @@ bool DescribeHeld(void* apAttach, const NiTransform& acHand, GripDiag::Held& aOu
 }
 
 /**
+ * Measure a held weapon as the hand that holds it sees it, for the sync audit.
+ *
+ * @param acHeld The weapon and the hand.
+ * @return The weapon in the hand's own frame; its size is the one it is drawn at, whatever the hand's.
+ */
+GripAudit::Grip GripOf(const GripDiag::Held& acHeld) noexcept
+{
+    const glm::mat3 cIntoHand = glm::transpose(acHeld.Hand.Rotation);
+    const float cHandScale = std::max(acHeld.Hand.Scale, 0.05f);
+    return {cIntoHand * (acHeld.Weapon.At - acHeld.Hand.At) / cHandScale, glm::normalize(glm::quat_cast(cIntoHand * acHeld.Weapon.Rotation)), acHeld.Weapon.Scale};
+}
+
+/**
  * TEMPORARY (GripDiag): log each weapon PlaceWeapons has just put in a copy's hands, in the words of its owner's own line.
  *
  * @param aFormId The copy.
@@ -1962,7 +1977,10 @@ void NoteCopyGrips(const uint32_t aFormId, const Rig& acRig, const RemotePose& a
         if (!acPose.WeaponHeld[side] || !attach.pNode || (!hand.pNode && !hand.pEntry))
             continue;
         if (GripDiag::Held held; DescribeHeld(attach.pNode, hand.World(), held))
+        {
             GripDiag::NoteCopy(aFormId, side, held);
+            GripAudit::Note(aFormId, side, GripOf(held));
+        }
     }
 }
 
@@ -5542,7 +5560,7 @@ bool IsRigParked(const PlayerCharacter* apPlayer) noexcept
  * @param apActor The actor.
  * @return True when such a sheath's first slot holds a weapon; false without one, or without 3D.
  */
-bool HasWeaponInSheath(Actor* apActor) noexcept
+static bool HasWeaponInSheath(Actor* apActor) noexcept
 {
     void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
     if (!pRoot)
@@ -5559,10 +5577,23 @@ bool HasWeaponInSheath(Actor* apActor) noexcept
  * @param apActor The actor.
  * @return True when it does; false without one, or without 3D.
  */
-bool HasBowInSheath(Actor* apActor) noexcept
+static bool HasBowInSheath(Actor* apActor) noexcept
 {
     void* pRoot = apActor ? apActor->GetNiNode() : nullptr;
     return pRoot && NiRead::HoldsWeaponFirst(FindShallowest(pRoot, NiRead::kBowSheath));
+}
+
+/**
+ * Whether the weapon an actor's right hand has, by the game's own list, still hangs where it is put away: a bow on its own node, any other in a right-hand weapon's sheath.
+ *
+ * @param apActor The actor.
+ * @return True when it does; false without one, or without 3D.
+ */
+bool HasHeldWeaponInSheath(Actor* apActor) noexcept
+{
+    const TESForm* pHeld = apActor ? apActor->GetEquippedWeapon(1) : nullptr;
+    const bool cIsBow = pHeld && pHeld->formType == FormType::Weapon && static_cast<const TESObjectWEAP*>(pHeld)->IsBow();
+    return cIsBow ? HasBowInSheath(apActor) : HasWeaponInSheath(apActor);
 }
 
 std::string DescribeBody(Actor* apActor) noexcept
@@ -6821,6 +6852,9 @@ void CaptureWeapons(PlayerCharacter* apPlayer, void* apRoot, const BoneNodes& ac
             void* pFirstHand = FirstPersonHand(apPlayer, side);
             const GripDiag::Frame cFirst = pFirstHand ? FrameOf(At<NiTransform>(pFirstHand, kWorldOffset)) : GripDiag::Frame{};
             GripDiag::NoteOwn(side, own, pFirstHand ? &cFirst : nullptr);
+            // As drawn and sent: turned where a blade rests on another.
+            own.Weapon.Rotation = gripRotation * glm::transpose(ToGlm(grip.rotate)) * own.Weapon.Rotation;
+            GripAudit::Note(apPlayer->formID, side, GripOf(own));
         }
     }
 

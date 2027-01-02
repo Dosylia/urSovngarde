@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 struct World;
 struct Actor;
 struct InterpolationComponent;
@@ -78,6 +80,23 @@ void NoteGainedInFurniture(Actor* apActor, const InterpolationComponent* apInter
  * @return True when its graph holds a furniture's idle the game does not know of.
  */
 bool SitsByGraphAlone(Actor* apActor) noexcept;
+
+/**
+ * Read whether an NPC's graph is driven by its animation, as in a furniture's idle.
+ *
+ * @param apActor The NPC.
+ * @return The graph's bAnimationDriven; nothing when its graph has no such variable.
+ */
+std::optional<bool> GraphAnimationDriven(Actor* apActor) noexcept;
+
+/**
+ * Send an NPC's graph the events that leave a furniture's idle, until one is taken.
+ *
+ * @param apActor The NPC.
+ * @return The event its graph took; null when it took none.
+ */
+const char* LeaveFurnitureIdle(Actor* apActor) noexcept;
+
 //! Each frame: the stops, resets and readings that are due.
 void Run(World& aWorld) noexcept;
 } // namespace Takeover

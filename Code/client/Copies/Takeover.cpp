@@ -94,7 +94,10 @@ struct GainedInFurniture
     std::optional<std::chrono::steady_clock::time_point> HeldSince{};
 };
 TiltedPhoques::Vector<GainedInFurniture> s_gainedInFurniture;
+} // namespace
 
+namespace Takeover
+{
 /**
  * Read whether an NPC's graph is driven by its animation, as in a furniture's idle.
  *
@@ -110,10 +113,6 @@ std::optional<bool> GraphAnimationDriven(Actor* apActor) noexcept
     return driven;
 }
 
-} // namespace
-
-namespace Takeover
-{
 /**
  * Check whether an NPC sits in its furniture by its graph alone: its graph is animation-driven while the game has no sit state.
  * A copy sent to a game late sits so, put straight into the idle its owner last reported.
@@ -135,6 +134,10 @@ namespace
 constexpr std::array<const char*, 8> kFurnitureExitEvents{"IdleFurnitureExit", "idleSleepHoleExitStart", "idleSleepHoleExitMediumStart", "idleSleepHoleExitSmallStart",
                                                          "IdleSleepSarcExitStart", "AmbushIdleStop", "idleLeanExitStart", "IdleForceDefaultState"};
 
+} // namespace
+
+namespace Takeover
+{
 /**
  * Send an NPC's graph the events that leave a furniture's idle, until one is taken.
  *
@@ -151,7 +154,10 @@ const char* LeaveFurnitureIdle(Actor* apActor) noexcept
     }
     return nullptr;
 }
+} // namespace Takeover
 
+namespace
+{
 /**
  * Send the other games an event this game gave an NPC's graph itself, as they get the actions of its AI.
  * The server then also forgets the idle it would replay on the next copy, if it counts the event as an exit.
@@ -185,7 +191,7 @@ void SendGraphEvent(Actor* apActor, const char* acpEvent) noexcept
  */
 void TakeOutOfIdle(Actor* apActor, const char* acpHow) noexcept
 {
-    const char* cpTaken = LeaveFurnitureIdle(apActor);
+    const char* cpTaken = Takeover::LeaveFurnitureIdle(apActor);
     if (cpTaken)
         SendGraphEvent(apActor, cpTaken);
     spdlog::info("Takeover: NPC {:X} {}; {}", apActor->formID, acpHow,
@@ -454,7 +460,7 @@ void RunTrails() noexcept
  */
 const char* AnimationDrivenText(Actor* apActor) noexcept
 {
-    const std::optional<bool> cAnimationDriven = GraphAnimationDriven(apActor);
+    const std::optional<bool> cAnimationDriven = Takeover::GraphAnimationDriven(apActor);
     return cAnimationDriven ? (*cAnimationDriven ? "true" : "false") : "absent";
 }
 

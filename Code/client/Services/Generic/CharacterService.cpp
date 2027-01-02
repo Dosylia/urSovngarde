@@ -109,6 +109,7 @@
 #include <Messages/NotifyActorTeleport.h>
 
 #include <World.h>
+#include <PlayerCopyHealth.h>
 #include <Games/Memory.h>
 #include <Forms/ActorValueInfo.h>
 #include <Games/TES.h>
@@ -636,6 +637,28 @@ TESNPC* SentNpc(World& aWorld, const GameId& acId) noexcept
     return Cast<TESNPC>(TESForm::GetById(aWorld.GetModSystem().GetGameId(acId)));
 }
 
+/**
+ * Tell whether one of this game's own actors is the NPC the server sends, and not another one under a number used again, as after the server was restarted.
+ *
+ * @param aWorld The world.
+ * @param acActor The actor.
+ * @param acMessage The character the server sends.
+ * @return True when it was made from the same NPC, and from the same pick of its level list; false for a player.
+ */
+bool IsActorOfSentNpc(World& aWorld, const Actor& acActor, const CharacterSpawnRequest& acMessage) noexcept
+{
+    const TESNPC* pSent = acMessage.IsPlayer ? nullptr : SentNpc(aWorld, acMessage.BaseId);
+    const TESNPC* pBase = Cast<TESNPC>(acActor.baseForm);
+    if (!pSent || !pBase)
+        return false;
+
+    // A levelled actor's base is made at run time, so its owner sends the NPC it was made from, or the template of its base.
+    const bool cSameNpc = pBase == pSent || LeveledNpcSystem::GetOriginalBase(&acActor) == pSent || (pBase->IsTemporary() && pBase->GetTemplateBase() == pSent);
+    const TESNPC* pOwnPick = acActor.GetLeveledPick();
+    const TESNPC* pSentPick = SentNpc(aWorld, acMessage.LeveledNpcPickId);
+    return cSameNpc && (!pOwnPick || !pSentPick || pOwnPick == pSentPick);
+}
+
 // The base a copy of the owner's temporary actor is made from: the owner's leveled pick, else the template base.
 // A leveled base with a pick is built the game's way, so the copy keeps what the pick does not give it.
 // Example: a cart passenger "Miner" takes only its looks from a list that picked a Dawnguard soldier, and keeps its own name and outfit.
@@ -1107,9 +1130,8 @@ ActorValues StandingValues(const ActorValues& acValues, const uint32_t aFormId) 
     auto it = values.ActorValuesList.find(ActorValueInfo::kHealth);
     if (it == values.ActorValuesList.end())
         return values;
-    float floor = 25.f;
-    if (const auto max = values.ActorMaxValuesList.find(ActorValueInfo::kHealth); max != values.ActorMaxValuesList.end() && max->second > 0.f)
-        floor = std::max(floor, max->second * 0.25f);
+    const auto max = values.ActorMaxValuesList.find(ActorValueInfo::kHealth);
+    const float floor = PlayerCopyHealth::LeastAtStart(max != values.ActorMaxValuesList.end() ? max->second : 0.f);
     if (it->second < floor)
     {
         spdlog::info("Remote player {:X} copy would have spawned with the owner's health {:.0f} (a copy that starts down never gets up); started at {:.0f} instead", aFormId, it->second, floor);
@@ -1423,7 +1445,7 @@ void CharacterService::ReconcileActorData(
         // Equipping and unequipping read the actor's AI process: an actor not loaded here has none, and the game crashes on it.
         if (!apActor->HasLoadedProcess())
         {
-            PendingInventory pending{acActorData.InitialInventory, apActor, 0, aOwnershipEpoch, aIsLocalOwner};
+            PendingInventory pending{acActorData.InitialInventory, apActor, 0, aOwnershipEpoch};
             if (const auto* pRemote = m_world.try_get<RemoteComponent>(aEntity))
                 pending.ServerId = pRemote->Id;
             else if (const auto* pLocal = m_world.try_get<LocalComponent>(aEntity))
@@ -1436,7 +1458,7 @@ void CharacterService::ReconcileActorData(
             m_pendingInventories.erase(apActor->formID);
             const Inventory currentInventory = apActor->GetActorInventory();
             if (currentInventory.Entries != acActorData.InitialInventory.Entries || currentInventory.CurrentMagicEquipment != acActorData.InitialInventory.CurrentMagicEquipment)
-                apActor->SetActorInventory(acActorData.InitialInventory, aIsLocalOwner);
+                apActor->SetActorInventory(acActorData.InitialInventory);
         }
     }
 
@@ -2613,13 +2635,11 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
             s_handedAway.erase(handed);
 
             Actor* pOwn = Cast<Actor>(TESForm::GetById(cOwnId));
-            TESNPC* pSentBase = acMessage.BaseId != GameId{} ? Cast<TESNPC>(TESForm::GetById(m_world.GetModSystem().GetGameId(acMessage.BaseId))) : nullptr;
-            const bool cSameKind = pOwn && pSentBase && pOwn->baseForm == pSentBase;
 
             const auto view = m_world.view<FormIdComponent>();
             const auto cOwnEntity = Utils::FindByFormId(view, cOwnId);
 
-            if (pOwn && !pOwn->IsDeleted() && cSameKind)
+            if (pOwn && !pOwn->IsDeleted() && IsActorOfSentNpc(m_world, *pOwn, acMessage))
             {
                 pActor = pOwn;
                 entity = cOwnEntity ? *cOwnEntity : m_world.create();
@@ -6039,7 +6059,7 @@ void CharacterService::ApplyPendingInventories() noexcept
         const Inventory& cContent = it->second.Content;
         const Inventory current = pActor->GetActorInventory();
         if (current.Entries != cContent.Entries || current.CurrentMagicEquipment != cContent.CurrentMagicEquipment)
-            pActor->SetActorInventory(cContent, it->second.AsOwner);
+            pActor->SetActorInventory(cContent);
         spdlog::info("Inventory of {:X} applied now that the actor is loaded here", it->first);
         it = m_pendingInventories.erase(it);
     }
@@ -6210,10 +6230,8 @@ static std::optional<bool> IsWeaponStillInSheath([[maybe_unused]] Actor* apActor
     if (!pRight || pRight->formType != FormType::Weapon)
         return std::nullopt;
     const auto* pWeapon = static_cast<const TESObjectWEAP*>(pRight);
-    if (pWeapon->IsSwung())
-        return VRBodySync::HasWeaponInSheath(apActor);
-    if (pWeapon->GetKind() == TESObjectWEAP::Kind::Bow)
-        return VRBodySync::HasBowInSheath(apActor);
+    if (pWeapon->IsSwung() || pWeapon->IsBow())
+        return VRBodySync::HasHeldWeaponInSheath(apActor);
 #endif
     return std::nullopt;
 }

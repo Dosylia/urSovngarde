@@ -281,11 +281,12 @@ struct Actor : TESObjectREFR
     /**
      * Give this actor the items of an inventory, worn ones worn, and its spells in hand; an NPC keeps its quest items as well.
      * The items are left alone when the actor already has exactly these.
+     * An NPC's worn items are equipped as the game equips them, a weapon in hand that stays is left there, and the game equips nothing of its own meanwhile.
+     * A player's copy gets its worn items marked worn, and its hands from InventoryService::ApplyHandEquipment.
      *
      * @param acInventory The items to have.
-     * @param aAsOwner True when the actor is this game's own from now on: its worn items are equipped as the game equips them, a weapon in hand that stays is left there, and the game equips nothing of its own meanwhile.
      */
-    void SetActorInventory(const Inventory& acInventory, bool aAsOwner = false) noexcept;
+    void SetActorInventory(const Inventory& acInventory) noexcept;
     void SetMagicEquipment(const MagicEquipment& acEquipment) noexcept;
     void SetEssentialEx(bool aSet) noexcept;
     void SetNoBleedoutRecovery(bool aSet) noexcept;

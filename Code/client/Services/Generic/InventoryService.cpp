@@ -369,6 +369,26 @@ static void ApplyItemChange(Actor* apActor, const NotifyEquipmentChanges& acChan
 }
 
 /**
+ * Tell whether an equipment change put something where a shield goes: a weapon, a torch or a spell in the left hand, or a weapon held in both.
+ *
+ * @param acChange The change.
+ * @return True when it did.
+ */
+static bool FillsLeftHand(const NotifyEquipmentChanges& acChange) noexcept
+{
+    const auto& modSystem = World::Get().GetModSystem();
+    TESForm* pItem = acChange.ItemId ? TESForm::GetById(modSystem.GetGameId(acChange.ItemId)) : nullptr;
+    if (!pItem || acChange.Unequip || acChange.IsShout || pItem->formType == FormType::Armor)
+        return false;
+    // A torch goes in the left hand whatever slot its message names.
+    if (pItem->formType == FormType::Light)
+        return true;
+    const auto& defaultObjects = DefaultObjectManager::Get();
+    const bool cLeftSlot = TESForm::GetById(modSystem.GetGameId(acChange.EquipSlotId)) == defaultObjects.leftEquipSlot;
+    return cLeftSlot || EquipManager::FillsBothHands(pItem);
+}
+
+/**
  * Make a character another game runs wear what its owner's game says: the one item that changed, or its hands for a message without one, then the shield.
  *
  * @param acMessage The change, with the owner's list of worn items.
@@ -411,7 +431,7 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
 
     // The owner's game can have put its shield away or taken it up without a change of its own, as for a torch before the server knew the NPC.
     if (cIsCopy)
-        NpcEquipmentCheck::ApplyShield(pActor, acMessage.CurrentInventory);
+        NpcEquipmentCheck::ApplyShield(pActor, acMessage.CurrentInventory, !FillsLeftHand(acMessage));
 }
 
 /**
@@ -517,6 +537,9 @@ void InventoryService::RunNakedNPCBugChecks() noexcept
         ScopedInventoryOverride sio;
 
         RecentModelChanges::Note(pActor, RecentModelChanges::Kind::ItemsChanged);
+        // A copy loses what its owner gave it: the reset puts the items it starts with in their place.
+        spdlog::info("NakedCheck: {} {:X} wears nothing on its body; its starting items are given back (try {} of {})", pExtension->IsRemote() ? "copy" : "own NPC", pActor->formID,
+                     resets + 1, cMaxResets);
         pActor->ResetInventory(false);
 
         if (++resets == cMaxResets)

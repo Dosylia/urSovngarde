@@ -212,12 +212,13 @@ bool GiveIfMissing(Actor* apCopy, TESForm* apItem) noexcept
  *
  * @param apActor The copy.
  * @param acOwnerEquipment The equipment its owner's game sent.
+ * @param aMayPutOn False to only take one off: right after something else went into the left hand, the owner's list can still have the shield.
  */
-void ApplyShield(Actor* apActor, const Inventory& acOwnerEquipment) noexcept
+void ApplyShield(Actor* apActor, const Inventory& acOwnerEquipment, const bool aMayPutOn) noexcept
 {
     TESObjectARMO* pWanted = WornShield(acOwnerEquipment);
     TESObjectARMO* pWorn = WornShield(apActor->GetWornArmor());
-    if (pWanted == pWorn)
+    if (pWanted == pWorn || (pWanted && !aMayPutOn))
         return;
     if (!pWanted && HasUnknownWornItem(acOwnerEquipment))
         return;

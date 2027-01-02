@@ -32,6 +32,20 @@ struct InterpolationSystem
     static bool OnFoot(const Actor* apActor) noexcept;
     // How fast an actor's legs go while it is on its feet, 0 when it is not.
     static float FootSpeed(Actor* apActor) noexcept;
-    // How fast its owner's last two reports have a copy going, in units a second, 0 for one stopped here for going quiet.
+    /**
+     * Tell how fast a copy's owner last reported it going, up and down included.
+     *
+     * @param aFormId The copy's form id.
+     * @param acInterpolationComponent Its owner's reports.
+     * @return Units a second; 0 with too few reports, or for a copy that went quiet and was stopped.
+     */
     static float ReportedSpeed(uint32_t aFormId, const InterpolationComponent& acInterpolationComponent) noexcept;
+    /**
+     * Tell how fast a copy's owner last reported it going across the ground, as a lift or a fall is no walk.
+     *
+     * @param aFormId The copy's form id.
+     * @param acInterpolationComponent Its owner's reports.
+     * @return Units a second; 0 with too few reports, or for a copy that went quiet and was stopped.
+     */
+    static float ReportedGroundSpeed(uint32_t aFormId, const InterpolationComponent& acInterpolationComponent) noexcept;
 };

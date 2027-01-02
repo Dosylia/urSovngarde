@@ -60,6 +60,8 @@ struct MagicService
     void OnNotifySpellCast(const NotifySpellCast& acMessage) const noexcept;
     /**
      * @brief Sends local interruption of spell cast to the server.
+     * Only for a character this game runs and the server knows; the others are left out without a line in the log.
+     * @param acEvent Who stopped casting, and from which hand or source.
      */
     void OnInterruptCastEvent(const InterruptCastEvent& acEvent) const noexcept;
     /**

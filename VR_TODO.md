@@ -20,6 +20,19 @@ repos' `TODO.md`: `C:\dev\urSovngarde-launcher` and `C:\dev\urSovngarde-hub`.
 
 ## Waiting on a test or action
 
+- [ ] **The other game's NPCs and weapons, found by the sync audit after the play of 2027-01-01. Fixed (client only, same protocol), rig-tested on FUS, not seen in play.**
+  Build v1.9.84-26-g63d20adb-dirty.32efb89. Each test named here failed on a build without the fix and passes on this one:
+  - T-398, an NPC that arrives without the weapon it should hold: `live-npc-joins-armed`.
+  - T-400, an NPC that stays seated or lying and slides after someone joins: `live-npc-joins-seated`.
+  - T-403, a bandit or other random NPC doubled after a reconnect: `live-temp-rejoin`.
+  - T-406, a player's bow that stays on the back when it is taken out with a sword drawn: `live-copy-swaps-to-bow`. Crossbows are not covered.
+  - T-395, the follow-up to the guard's shield: `live-npc-shield-away` covers the shield as a whole, not the follow-up alone.
+  Not proven: T-399, an NPC that walks on the spot. `live-npc-steps-lost` failed on the old build, then passed once and failed four times on the first builds with the fix; its last two runs, on 04e45f7 and on this build, passed.
+  In play: does an NPC beside you stand empty-handed, sit in the air, stand there twice or walk on the spot after the other player joins or reconnects? Draw a bow with a sword out: does the other player see it in your hand?
+- [ ] **T-404: a bandit from a level list has another race and size in each game.** Not fixed. Seen once, two games on the rig, 2027-01-02 (`npc-look`: race 13746, size 1030 against race 13744, size 1000; base F62D7, pick 3DE69).
+  Likely: the pick takes its looks from a list of its own, which each game rolls again when it builds the copy. Next: a red test with that base and pick.
+- [ ] **T-405: eight rig tests still give no answer.** `live-creatures` (the lurker), `live-scene-sync`, `-owner`, `-rejoin`, `live-copy-line-saved`, `live-takeover-replayed-idle`, `live-npc-fight-switch`, `live-weapon-grip-left` (needs the left-handed setting).
+  On a build without their fixes (2027-01-02), 14 of 19 tests failed as they must. `live-copy-came-dead` and `live-copy-player-knock` passed there, so they do not catch their bug; `live-leader-claim-near`, `live-revive-copy` and `live-takeover-walk` were invalid.
 - [ ] **T-264: a downed player sees how long is left, and the party is told where they lie. New (client only, same protocol), rig-tested on FUS, not seen in play.**
   Down: a bar near the top of the view drains over the server's `uDownedSeconds` (60), under "You are down: 45 s to be revived"; after a revive "X revived you" shows for 4 s. The flat game shows the same words as a HUD line every 15 s.
   Party: 5 s after "X is down" and then every 15 s, a HUD line such as "X is down, 35 m ahead on your left, 40 s left", with "and above you" or "and below you" from 3 m, "right next to you", or "out of sight" while their body is not loaded.

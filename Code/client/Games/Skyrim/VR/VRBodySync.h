@@ -219,22 +219,12 @@ bool HeadsetPose(glm::vec3& aPosition, glm::vec3& aForward, glm::vec3& aRight) n
 bool IsRigParked(const PlayerCharacter* apPlayer) noexcept;
 
 /**
- * Whether a weapon hangs first in one of the sheaths a right-hand weapon is put in (sword, dagger, axe, mace, back), as the game's draw moves it from there.
- * The draw moves the sheath's first child slot only, so a scabbard ("Scb") or an empty first slot does not count.
- * A skeleton's weapon styles (XPMSE: sword on the back, left hip, ...) move these same nodes under another parent, so the names find the sheath in every style.
- *
- * @param apActor The actor.
- * @return True when such a sheath's first slot holds a weapon; false without one, or without 3D.
- */
-bool HasWeaponInSheath(Actor* apActor) noexcept;
-
-/**
- * Whether a bow hangs first in the node a bow is put away on, as HasWeaponInSheath tells it for the weapons that are swung.
+ * Whether the weapon an actor's right hand has, by the game's own list, still hangs where it is put away: a bow on its own node, any other in a right-hand weapon's sheath.
  *
  * @param apActor The actor.
  * @return True when it does; false without one, or without 3D.
  */
-bool HasBowInSheath(Actor* apActor) noexcept;
+bool HasHeldWeaponInSheath(Actor* apActor) noexcept;
 
 /**
  * Whether a weapon hangs below an attach node, found by the form id its 3D is named with ("Weapon  (00012EB7)").

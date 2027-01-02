@@ -84,21 +84,51 @@ EquipManager* EquipManager::Get() noexcept
     return *s_singleton.Get();
 }
 
+namespace
+{
+/**
+ * Give the equip slot an item names for itself.
+ *
+ * @param apItem The item or spell.
+ * @return The slot, or null for an item that has none.
+ */
+TESForm* OwnSlot(TESForm* apItem) noexcept
+{
+    const auto* pEquipType = Cast<BGSEquipType>(apItem);
+    return pEquipType ? reinterpret_cast<TESForm*>(pEquipType->unk4) : nullptr; // BGSEquipType::equipSlot
+}
+} // namespace
+
+/**
+ * Tell whether an item fills both hands: a bow, a two-handed weapon or a spell cast with both.
+ *
+ * @param apItem The item or spell.
+ * @return True when its own equip slot is neither hand's nor the voice's.
+ */
+bool EquipManager::FillsBothHands(TESForm* apItem) noexcept
+{
+    const DefaultObjectManager& defaultObjects = DefaultObjectManager::Get();
+    const TESForm* pOwnSlot = apItem ? OwnSlot(apItem) : nullptr;
+    return pOwnSlot && pOwnSlot != defaultObjects.eitherEquipSlot && pOwnSlot != defaultObjects.leftEquipSlot && pOwnSlot != defaultObjects.rightEquipSlot &&
+           pOwnSlot != defaultObjects.voiceEquipSlot;
+}
+
+/**
+ * Give the slot to equip an item in for one hand: a bow or a two-handed weapon takes its own both-hands slot, anything else (a one-handed weapon, a shield, a torch) the hand's slot.
+ * Leaving the slot to the game would put a second one-handed weapon in whichever hand is free.
+ *
+ * @param apItem The item.
+ * @param aLeft True for the left hand.
+ * @return The slot to pass to Equip.
+ */
 TESForm* EquipManager::HandSlot(TESForm* apItem, const bool aLeft) noexcept
 {
     const DefaultObjectManager& defaultObjects = DefaultObjectManager::Get();
     if (aLeft)
         return defaultObjects.leftEquipSlot;
     // Only a weapon takes its own slot: a shield or a torch keeps the hand's slot a take-over always gave it.
-    if (!apItem || apItem->formType != FormType::Weapon)
-        return defaultObjects.rightEquipSlot;
-    if (const auto* pEquipType = Cast<BGSEquipType>(apItem))
-    {
-        auto* pOwnSlot = reinterpret_cast<TESForm*>(pEquipType->unk4); // BGSEquipType::equipSlot
-        if (pOwnSlot && pOwnSlot != defaultObjects.eitherEquipSlot && pOwnSlot != defaultObjects.leftEquipSlot && pOwnSlot != defaultObjects.rightEquipSlot)
-            return pOwnSlot;
-    }
-    return defaultObjects.rightEquipSlot;
+    const bool cTakesOwnSlot = apItem && apItem->formType == FormType::Weapon && FillsBothHands(apItem);
+    return cTakesOwnSlot ? OwnSlot(apItem) : defaultObjects.rightEquipSlot;
 }
 
 void* EquipManager::Equip(Actor* apActor, TESForm* apItem, ExtraDataList* apExtraDataList, int aCount, TESForm* apSlot, bool abQueueEquip, bool abForceEquip, bool abPlaySound, bool abApplyNow)
@@ -189,17 +219,19 @@ void* TP_MAKE_THISCALL(EquipHook, EquipManager, Actor* apActor, TESForm* apItem,
         return nullptr;
 
     // At each weapon removed from an actor the game equips the best one left, now or a frame later, which would take the one in hand off.
-    if (ScopedOwnerInventoryOverride::IsOverriden() && !ScopedOwnEquipOverride::IsOverriden())
+    // The cover item this game's own mod puts on a copy is let through, as below.
+    const auto pExtension = apActor->GetExtension();
+    const bool cIsOwnCover = pExtension->IsRemote() && BodyCoverItem::MayCopyPutOn(*apActor, apItem, apData->bQueueEquip);
+    if (ScopedNpcInventoryOverride::IsOverriden() && !ScopedOwnEquipOverride::IsOverriden() && !cIsOwnCover)
         return nullptr;
 
-    const auto pExtension = apActor->GetExtension();
     if (pExtension->IsRemote())
     {
         spdlog::debug("Actor[{:X}]::Equip(), item form id: {:X}", apActor->formID, apItem->formID);
         if (!ScopedEquipOverride::IsOverriden())
         {
             // Only the owner's game dresses a copy, except for the cover item this game's own mod puts on it (live-copy-body-cover).
-            if (!BodyCoverItem::MayCopyPutOn(*apActor, apItem, apData->bQueueEquip))
+            if (!cIsOwnCover)
                 return nullptr;
             if (!apData->bQueueEquip)
                 spdlog::info("BodyCover: copy {:X} puts its cover item on", apActor->formID);
