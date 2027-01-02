@@ -41,11 +41,11 @@ namespace CrashLog
 void Line(const char* acpLine, spdlog::level::level_enum aLevel = spdlog::level::err) noexcept;
 } // namespace CrashLog
 
-/** TEMPORARY (T-241): the crash handler's naming of code addresses, for the movie call watch (MovieCallWatch.cpp). */
+/** TEMPORARY (T-242): the crash handler's naming of code addresses, for the watch on the door code (ActivateEntryWatch.cpp). */
 namespace CrashAddress
 {
 /**
- * TEMPORARY (T-241): name a code address as "module+offset", or "<alloc base>+offset" for memory without a module.
+ * TEMPORARY (T-242): name a code address as "module+offset", or "<alloc base>+offset" for memory without a module.
  *
  * @param apAddress The code address; one that cannot be queried is named "<unqueryable>".
  * @param apOut Where the name is written, always ended with a zero.

@@ -1,0 +1,37 @@
+# While a menu runs unpaused, its draw, the controller poll and the queued tasks run one after the other.
+#
+#   python Tools\VR\live-check.py live-menu-jobs
+# ticket: T-241
+#
+# A running game draws an open menu on one thread while it polls the controllers and runs the plugins' tasks on two others, and plugins call into the menu from there.
+# A menu's movie used by two threads at once crashes the game.
+# A message box and four menus are opened one after the other with a controller moving over them, and the client counts the moments when two of the three ran side by side.
+# Each stays open longer than the time between two of its lines, so a count is written while the menu is still there.
+# A build from before the count says nothing either way: to see this test fail, leave the waiting out of MenuJobs.cpp and keep the count.
+# A run counts only when (REQUIRE) the menus really ran unpaused.
+log live menu jobs
+waitfor connected 45
+expect known me
+waitfor known other 40
+wait 5
+log DO logmark
+log DO swing right 0.40 -0.40 1.30 -0.50 20000 hold 74000
+log DO papyrus Debug MessageBox global s:MenuJobs
+log DO sleep 11
+log DO menu close MessageBoxMenu
+log DO sleep 2
+log DO menu 11 TweenMenu
+log DO menu 11 FavoritesMenu
+log DO menu 11 InventoryMenu
+log DO menu 11 MagicMenu
+wait 66
+log REQUIRE logged Menu opened while connected: MessageBoxMenu \(runs unpaused\)
+log REQUIRE logged Menu opened while connected: TweenMenu \(runs unpaused\)
+log REQUIRE logged Menu opened while connected: FavoritesMenu \(runs unpaused\)
+log REQUIRE logged Menu opened while connected: InventoryMenu \(runs unpaused\)
+log REQUIRE logged Menu opened while connected: MagicMenu \(runs unpaused\)
+log CHECK absent MenuJobs: the draw, the poll or the tasks ran side by side
+log CHECK absent MenuJobs: .*leaving it alone
+log CHECK game alive
+log done
+stop

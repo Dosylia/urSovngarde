@@ -4,7 +4,7 @@
 // This client hooks that function's entry with MinHook before SKSE loads (TESObjectREFR.cpp), so a plugin hooking the entry
 // later finds our relative jump there; a copy of that jump run from another address lands somewhere else.
 // These lines say who jumps where at the entry and at the door's call to it, and where code memory holds a copy of
-// our jump and where that copy lands. Addresses are named by CrashAddress::Describe, T-241's diagnostic.
+// our jump and where that copy lands. Addresses are named by CrashAddress::Describe.
 #include <ActivateEntryWatch.h>
 
 #ifdef SKYRIMVR

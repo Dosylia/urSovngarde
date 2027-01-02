@@ -10,7 +10,6 @@
 #include <Helpers/PatchCheck.h>
 #include <Interface/Menus/SkillsMenu.h>
 #include <Interface/Menus/MapMenu.h>
-#include <Interface/MovieCallWatch.h> // TEMPORARY (T-241)
 
 static bool g_RequestUnpauseAll{false};
 
@@ -144,7 +143,7 @@ bool IsMenuOpenUnpaused(const BSFixedString& acName) noexcept
     const std::atomic<bool>* pFlag = OpenedUnpausedFlag(acName.AsAscii());
     if (!pFlag || !pFlag->load())
         return false;
-    // The game's own IsMenuOpen, which takes the UI's lock. A flag left from an earlier opening counts only while open.
+    // A flag left from an earlier opening counts only while the menu is open.
     UI* pUI = UI::Get();
     return pUI && pUI->GetMenuOpen(acName);
 }
@@ -209,9 +208,14 @@ bool IsPausingMenuOpen() noexcept
     return false;
 }
 
-// Built on first use: the game's string table does not exist yet when static initializers run.
-static bool IsAllowListMenuOpenUnpaused()
+/**
+ * Check whether any menu is open that the mod let run without pausing the game.
+ *
+ * @return True while one is open.
+ */
+bool IsAnyMenuOpenUnpaused() noexcept
 {
+    // Built on first use: the game's string table does not exist yet when static initializers run.
     static const auto* s_names = []()
     {
         auto* pNames = new std::vector<BSFixedString>();
@@ -239,7 +243,7 @@ static TIsMenuOpen* RealMeleeSwingMenuCheck;
 
 static bool HookMeleeSwingMenuCheck(const UI* apUI, const BSFixedString& acName)
 {
-    return RealMeleeSwingMenuCheck(apUI, acName) || IsAllowListMenuOpenUnpaused();
+    return RealMeleeSwingMenuCheck(apUI, acName) || IsAnyMenuOpenUnpaused();
 }
 
 // PlayerControls' can-process check (0x14072DB00) fails while the game is paused, which is how a paused menu stops
@@ -253,7 +257,7 @@ static TPlayerControlsCanProcess* RealPlayerControlsCanProcess;
 // The one hook on it: MinHook takes a single hook per address, and a second one is silently not installed.
 static bool HookPlayerControlsCanProcess(void* apControls)
 {
-    if (IsAllowListMenuOpenUnpaused())
+    if (IsAnyMenuOpenUnpaused())
         return false;
 
     return TiltedPhoques::ThisCall(RealPlayerControlsCanProcess, apControls);
@@ -350,7 +354,6 @@ static void* UI_AddToActiveQueue_Hook(UI* apSelf, IMenu* apMenu, void* apFoundIt
                 }
 
                 spdlog::info("Menu opened while connected: {} (runs unpaused)", item);
-                MovieCallWatch::LogMenuMovie(item, apMenu->uiMovie); // TEMPORARY (T-241)
                 UnfreezeMenu(apMenu);
             }
         }

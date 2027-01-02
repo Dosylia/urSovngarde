@@ -148,6 +148,13 @@ bool IsMenuOpenUnpaused(const BSFixedString& acName) noexcept;
 // Whether one of those menus is currently open without pausing, whatever the current server setting.
 bool IsOptionalMenuOpenUnpaused() noexcept;
 
+/**
+ * Check whether any menu is open that the mod let run without pausing the game.
+ *
+ * @return True while one is open.
+ */
+bool IsAnyMenuOpenUnpaused() noexcept;
+
 // Whether a menu that pauses by its own flag is open, whether or not it was unpaused for play online.
 bool IsPausingMenuOpen() noexcept;
 
